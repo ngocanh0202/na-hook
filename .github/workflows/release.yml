@@ -29,16 +29,20 @@ jobs:
           files: na-hook.zip
           generate_release_notes: true
   npm-publish:
-    name: Publish to npm
+    name: Publish to npm (Trusted Publishing / OIDC)
     runs-on: ubuntu-latest
     needs: build-and-release
     if: startsWith(github.ref, 'refs/tags/v')   # skip manual workflow_dispatch
+    permissions:
+      contents: read
+      id-token: write        # required: lets the runner prove its identity to npm
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           registry-url: https://registry.npmjs.org
-      - run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # No token needed: npm CLI exchanges the short-lived GitHub OIDC JWT for a
+      # one-time npm auth token. --provenance attaches an attestation linking the
+      # package to this exact run (visible on the npmjs.com page).
+      - run: npm publish --access public --provenance
