@@ -41,13 +41,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          registry-url: https://registry.npmjs.org
-      # Pure OIDC: no token needed. Requires Trusted Publisher configured at
-      # https://www.npmjs.com/package/na-hook → Settings → Publishers.
-      - name: Debug environment
+          cache: npm
+      # setup-node WITHOUT registry-url → no fake token injected.
+      # Create a clean .npmrc with ONLY the registry URL — zero auth entries.
+      # npm v10+ natively supports OIDC Trusted Publishing when no _authToken exists.
+      - name: Create clean .npmrc for OIDC publishing
         run: |
-          echo "GITHUB_REPOSITORY=$GITHUB_REPOSITORY"
-          echo "GITHUB_REF=$GITHUB_REF"
-          echo "GITHUB_WORKFLOW=$GITHUB_WORKFLOW"
-          echo "GITHUB_ACTOR=$GITHUB_ACTOR"
-      - run: npm publish --access public
+          mkdir -p ~/.npm-oidc
+          # Only registry URL, NO auth token lines at all
+          printf 'registry=https://registry.npmjs.org/\n' > ~/.npm-oidc/.npmrc
+          echo "NPM version: $(npm --version)"
+      - name: Publish to npm via OIDC (no NODE_AUTH_TOKEN)
+        run: |
+          NPM_CONFIG_USERCONFIG=~/.npm-oidc/.npmrc NODE_AUTH_TOKEN="" npm publish --access public
