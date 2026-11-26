@@ -1,5 +1,5 @@
 "use strict";
-// Unit + smoke tests for na-frida. Run with:  npm test
+// Unit + smoke tests for na-hook. Run with:  npm test
 const fs = require("fs"), os = require("os"), path = require("path");
 const { execFileSync } = require("child_process");
 
@@ -10,6 +10,7 @@ function ok(cond, msg) { if (cond) { pass++; console.log("  ok   " + msg); } els
 const a = require("../src/autocomplete");
 ok(a.complete("/sc").join() === "/scan", "autocomplete: /sc -> /scan");
 ok(a.complete("/h").includes("/hook") && a.complete("/h").includes("/help"), "autocomplete: /h -> hook + help");
+ok(a.complete("/prof").join() === "/profile", "autocomplete: /prof -> /profile");
 ok(a.complete("/hook l").join() === "/hook lua", "autocomplete: /hook l -> /hook lua (arg)");
 ok(a.hintFor("/") === "Tab = complete   /help = all commands", "hint: bare / shows menu hint");
 ok(a.hintFor("/zzz") === "no matching command", "hint: no match");
@@ -47,13 +48,24 @@ ok(r.runtimes.includes("Lua"), "detect: Lua runtime");
 ok(r.arch === 64, "detect: arch x64 from main exe");
 
 // ---- CLI end-to-end (batch / piped) ----------------------------------
-const cli = path.join(__dirname, "..", "bin", "na-frida.js");
+const cli = path.join(__dirname, "..", "bin", "na-hook.js");
 let out = "";
 try {
   out = execFileSync(process.execPath, [cli, "run", gdir], { input: "/info\n/files\n/quit\n", encoding: "utf8", timeout: 30000 });
 } catch (e) { out = (e.stdout || "") + (e.stderr || ""); }
 ok(/Engine\s*:\s*Unity/.test(out), "cli: /info reports Unity engine");
 ok(/bye\./.test(out), "cli: clean exit (bye.)");
+
+// ---- one-shot profile (for AI) ------------------------------------
+let profOut = "";
+try {
+  profOut = execFileSync(process.execPath, [cli, "profile", gdir, "--json"], { encoding: "utf8", timeout: 30000 });
+} catch (e) { profOut = (e.stdout || "") + (e.stderr || ""); }
+let prof = null;
+try { prof = JSON.parse(profOut); } catch (e) {}
+ok(!!prof, "profile: one-shot --json emits valid JSON");
+ok(!!prof && Array.isArray(prof.engines) && prof.engines.includes("Unity"), "profile: engines includes Unity");
+ok(!!prof && Array.isArray(prof.advice) && prof.advice.length > 0, "profile: advice non-empty");
 
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

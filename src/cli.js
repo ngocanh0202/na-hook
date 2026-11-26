@@ -15,6 +15,9 @@ const bold=s=>c("1",s), dim=s=>c("2",s), cyan=s=>c("36",s), green=s=>c("32",s), 
 const HELP=`
 Available commands:
   /scan [path]                 Detect engine/runtime/arch in a game directory
+  /profile [path] [--json]     Full game profile (scan + PE imports + data files
+                               + suggested next commands). --json = pure JSON,
+                               ready to paste into an AI for per-game advice.
   /info                        Show last scan result
   /files [subdir]              List files under the game dir (find data files)
   /pe <file>                   PE info + import table of an exe/dll
@@ -40,6 +43,27 @@ Available commands:
 
 function human(n){
   for(const u of ["B","KB","MB","GB"]){ if(n<1024||u==="GB") return u==="B"?n+" B":(n/1).toFixed(1)+" "+u; n/=1024; }
+}
+
+// Deterministic advice: map a profile to concrete na-hook commands.
+// (An external AI can refine this per game — see README "Quy trình game mới".)
+function buildAdvice(p){
+  const a=[];
+  if((p.runtimes||[]).includes("Lua")){
+    a.push("Lua runtime detected -> /spawn <main_exe> (or /attach <process name>), then /hook lua, then /resume. Play the game, then /log and /dump out.tsv.");
+  }
+  if((p.engines||[]).includes("Unity")){
+    if(p.il2cpp){ a.push("Unity IL2CPP: mono_* exports are NOT available, so Frida text capture is limited. Prefer AssetRipper on the asset bundles, or /strings GameAssembly.dll to hunt function names."); }
+    else { a.push("Unity Mono detected -> /spawn <main_exe>, /hook unity_mono, /resume."); }
+  }
+  if((p.runtimes||[]).includes(".NET/Mono")) a.push(".NET/Mono runtime present — mono_* hooks (unity_mono) should work.");
+  const imp=p.imports||{};
+  if(imp.lua&&imp.lua.length){ a.push("Main exe imports the Lua C API: "+imp.lua.slice(0,12).join(", ")+" -> /hook lua is the right target (or /hook_exports with these names). "); }
+  if(!(p.engines||[]).length&&!(p.runtimes||[]).length){
+    a.push("No known engine/runtime signature. Fallback: /pe <main_exe> to read its import table, pick string/localization functions, then /hook_exports <names> --arg N --enc ansi; also /strings on the big data_files listed.");
+  }
+  if(!a.length) a.push("No strong signal — start with /files + /pe <main_exe>, then choose /hook generic or /hook_exports.");
+  return a;
 }
 
 class App{
@@ -75,7 +99,7 @@ class App{
     }
     const ok=loadFrida();
     if(ok) console.log(green("\u2713 Đã cài & nạp frida thành công."));
-    else console.error(red("Vẫn không nạp được frida sau khi cài. Thử chạy lại na-frida."));
+    else console.error(red("Vẫn không nạp được frida sau khi cài. Thử chạy lại na-hook."));
     return ok;
   }
 
@@ -123,6 +147,56 @@ class App{
     console.log(dim("time " + _elapsed + "s"));
   }
   cmd_info(){ if(!this.lastScan){ console.log(yellow("no scan yet. run /scan [path]")); return; } console.log(green(detect.formatReport(this.lastScan))); }
+
+  // ---- game profile (for humans and for AI) ------------------------
+  async cmd_profile(arg){
+    const tokens=(arg||"").split(/\s+/).filter(Boolean);
+    const asJson=tokens.includes("--json");
+    const pArg=tokens.find(t=>!t.startsWith("--"))||"";
+    const p=this._resolve(pArg)||this.gameDir;
+    if(!fs.existsSync(p)||!fs.statSync(p).isDirectory()){ console.log(red("not a directory: ")+p); return; }
+    const scan=detect.detect(p);
+    this.lastScan=scan; this.gameDir=p;
+
+    let exeBits=null, imports=null;
+    if(scan.main_exe){
+      try{ const info=pe.readPeInfo(scan.main_exe); exeBits=info.bits||null; }catch(e){}
+      try{
+        const [names,err]=await pe.getImports(scan.main_exe);
+        if(names) imports={ total:names.length,
+          lua:names.filter(n=>/^lua/i.test(n)).slice(0,40),
+          mono:names.filter(n=>/mono/i.test(n)).slice(0,20) };
+      }catch(e){}
+    }
+
+    // big non-code files = likely text/data containers
+    const dataFiles=[];
+    (function walk(dp,depth){ if(depth>4) return; let es; try{es=fs.readdirSync(dp,{withFileTypes:true});}catch(e){return;} for(const ent of es){ const full=path.join(dp,ent.name); if(ent.isDirectory()) walk(full,depth+1); else { try{ const st=fs.statSync(full); const ext=path.extname(ent.name).toLowerCase(); if(st.size>=50*1024&&![".exe",".dll",".so",".bin",".pak",".w3d",".md5"].includes(ext)) dataFiles.push({file:path.relative(p,full),size_kb:Math.round(st.size/1024)}); }catch(e){} } } })(p,0);
+    dataFiles.sort((a,b)=>b.size_kb-a.size_kb);
+
+    const profile={ tool:"na-hook",
+      dir:p,
+      engines:scan.engines,
+      il2cpp:scan.il2cpp===null?null:!!scan.il2cpp,
+      runtimes:scan.runtimes,
+      arch:scan.arch||null,
+      main_exe:scan.main_exe?path.basename(scan.main_exe):null,
+      exe_bits:exeBits,
+      imports:imports,
+      data_files:dataFiles.slice(0,15),
+      notes:scan.notes||[] };
+    profile.advice=buildAdvice(profile);
+
+    if(asJson){ console.log(JSON.stringify(profile,null,2)); return; }
+
+    console.log(bold("GAME PROFILE — ")+p);
+    console.log(detect.formatReport(scan));
+    if(imports) console.log("  imports  : "+imports.total+" total"+(imports.lua.length?" | lua: "+imports.lua.join(", "):"")+(imports.mono.length?" | mono: "+imports.mono.slice(0,8).join(", "):""));
+    if(dataFiles.length){ console.log(bold("  big data files (top "+Math.min(10,dataFiles.length)+"):")); for(const d of dataFiles.slice(0,10)) console.log("    "+String(d.size_kb+" KB").padStart(10)+"  "+d.file); }
+    console.log(bold("\nSuggested next steps (tự động) — hoặc paste /profile --json vào AI để được tư vấn cho đúng game:"));
+    for(const s of profile.advice) console.log(green("  • ")+s);
+    console.log(dim('  JSON: /profile'+(pArg?" "+pArg:"")+" --json"));
+  }
 
   cmd_files(arg){
     const root=this._resolve(arg)||this.gameDir;
@@ -240,7 +314,7 @@ class App{
     if(!m){ return; }
     const name=(m[1]||"").toLowerCase(); let arg=(m[2]||"").trim();
     if(name==="quit"||name==="exit"){ this._quit=true; return; }
-    const H={scan:a=>this.cmd_scan(a),info:()=>this.cmd_info(),files:a=>this.cmd_files(a),pe:a=>this.cmd_pe(a),strings:a=>this.cmd_strings(a),attach:a=>this.cmd_attach(a),spawn:a=>this.cmd_spawn(a),resume:()=>this.cmd_resume(),modules:()=>this.cmd_modules(),hook:a=>this.cmd_hook(a),hook_exports:a=>this.cmd_hook_exports(a),log:a=>this.cmd_log(a),search:a=>this.cmd_search(a),dump:a=>this.cmd_dump(a),events:a=>this.cmd_events(a),help:()=>this.cmd_help()};
+    const H={scan:a=>this.cmd_scan(a),profile:a=>this.cmd_profile(a),info:()=>this.cmd_info(),files:a=>this.cmd_files(a),pe:a=>this.cmd_pe(a),strings:a=>this.cmd_strings(a),attach:a=>this.cmd_attach(a),spawn:a=>this.cmd_spawn(a),resume:()=>this.cmd_resume(),modules:()=>this.cmd_modules(),hook:a=>this.cmd_hook(a),hook_exports:a=>this.cmd_hook_exports(a),log:a=>this.cmd_log(a),search:a=>this.cmd_search(a),dump:a=>this.cmd_dump(a),events:a=>this.cmd_events(a),help:()=>this.cmd_help()};
     const h=H[name];
     if(!h){ console.log(red("unknown command: /")+name+dim("  (see /help)")); return; }
     try{ await h(arg); }catch(e){ console.log(red("error: ")+e.message); }
@@ -248,7 +322,7 @@ class App{
 
   async run(){
     await this._ensureFrida();
-    console.log(bold("na-frida ")+dim("(frida: "+(isFridaOk()?"ok":"NOT INSTALLED")+")"));
+    console.log(bold("na-hook ")+dim("(frida: "+(isFridaOk()?"ok":"NOT INSTALLED")+")"));
     console.log(dim("game dir: ")+this.gameDir);
     if(!isFridaOk()) console.log(yellow("note: frida chưa khả dụng — /attach, /spawn, /hook sẽ không chạy"));
     if(fs.existsSync(this.gameDir)&&fs.statSync(this.gameDir).isDirectory()) this.cmd_scan("");
@@ -279,6 +353,10 @@ function parseArgs(argv){
   if(!argv.length) return {dir:null};
   const first=argv[0];
   if(first==="run") return {dir:argv[1]||null};
+  if(first==="profile"){
+    const rest=argv.slice(1);
+    return {profile:true,dir:rest.find(t=>!t.startsWith("--"))||null,json:rest.includes("--json")};
+  }
   if(first.startsWith("-")) return {help:true};
   const looksPath=path.isAbsolute(first)||/^[A-Za-z]:[\\/]/.test(first)||first.includes("/")||first.includes("\\");
   if(looksPath) return {dir:first};
@@ -287,14 +365,20 @@ function parseArgs(argv){
 }
 
 function main(argv){
-  const {dir,help,bad}=parseArgs(argv);
+  const {dir,help,bad,profile,json}=parseArgs(argv);
   if(help){
-    console.log(bold("na-frida")+" - Frida-based game inspection CLI");
+    console.log(bold("na-hook")+" - Frida-based game inspection CLI");
     console.log("\nUsage:");
-    console.log("  na-frida                       # use current directory");
-    console.log('  na-frida run "C:\\Games\\X"      # a specific directory');
-    console.log('  na-frida "C:\\Games\\X"          # same (positional)');
-    if(bad) console.log(yellow("note: '"+bad+"' is not a directory; use: na-frida run <dir>"));
+    console.log("  na-hook                       # use current directory");
+    console.log('  na-hook run "C:\\Games\\X"      # a specific directory');
+    console.log('  na-hook "C:\\Games\\X"          # same (positional)');
+    console.log('  na-hook profile [dir] [--json] # one-shot game profile (no frida needed, for AI)');
+    if(bad) console.log(yellow("note: '"+bad+"' is not a directory; use: na-hook run <dir>"));
+    return 0;
+  }
+  if(profile){
+    const app=new App(dir);
+    app.cmd_profile((dir||"")+(json?" --json":"")).catch(e=>{ console.error(red(e.stack||e.message)); process.exitCode=1; });
     return 0;
   }
   const app=new App(dir);

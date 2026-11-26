@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-and-release:
-    name: Build na-frida.zip + publish release
+    name: Build na-hook.zip + publish release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,12 +19,12 @@ jobs:
         run: npm ci
       - name: Run tests (gate the release)
         run: npm test
-      - name: Build na-frida.zip (exclude node_modules / .git / .github)
+      - name: Build na-hook.zip (exclude node_modules / .git / .github)
         run: |
-          zip -rq na-frida.zip . \
+          zip -rq na-hook.zip . \
             -x '*/node_modules/*' -x '.git/*' -x '.github/*'
       - name: Create GitHub Release + attach zip (used by install.ps1 / install.sh)
         uses: softprops/action-gh-release@v2
         with:
-          files: na-frida.zip
+          files: na-hook.zip
           generate_release_notes: true

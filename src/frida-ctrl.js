@@ -29,7 +29,7 @@ class FridaCtrl{
     this.session=null; this.script=null; this.pid=null; this.target_name=null;
     this._spawned=false; this.captures=[]; this.events=[]; this._seen=new Set(); this.maxc=200000;
   }
-  _require(){ if(!FRIDA_OK) throw new Error("frida not installed. Run: npm i -g na-frida  (or: npm i frida)"); }
+  _require(){ if(!FRIDA_OK) throw new Error("frida not installed. Run: npm i -g na-hook  (or: npm i frida)"); }
 
   async attach(name){
     this._require();

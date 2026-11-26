@@ -2,7 +2,7 @@
 // Pure command-completion + hint logic (no I/O, unit-testable).
 
 const COMMANDS = [
-  "/scan","/info","/files","/pe","/strings",
+  "/scan","/profile","/info","/files","/pe","/strings",
   "/attach","/spawn","/resume","/modules",
   "/hook","/hook_exports","/log","/search","/dump","/events",
   "/help","/quit"
@@ -11,6 +11,7 @@ const COMMANDS = [
 // Fixed sub-argument hints for a few commands (others take free-form args).
 const ARG_HINTS = {
   hook: ["lua","unity_mono","generic","auto"],
+  profile: ["--json"],
 };
 
 // Returns full-line completions for the given input line.

@@ -1,4 +1,4 @@
-# na-frida — CLI Frida để "mổ" game (npm / npx)
+# na-hook — CLI Frida để "mổ" game (npm / npx)
 
 CLI dựa trên **Frida** (Node.js). Gõ 1 lệnh là tự:
 nhận diện engine → attach/spawn → hook đúng tầng (Lua / Unity-Mono / export tùy ý)
@@ -8,13 +8,13 @@ nhận diện engine → attach/spawn → hook đúng tầng (Lua / Unity-Mono /
 
 ```bash
 # Cách 1: dùng thử ngay qua npx (tải + chạy, không cần cài global)
-npx na-frida
-npx na-frida run "C:\Games\Reverse 1999"
+npx na-hook
+npx na-hook run "C:\Games\Reverse 1999"
 
 # Cách 2: cài global rồi gọi thẳng lệnh
-npm i -g na-frida
-na-frida                 # dùng thư mục hiện tại (cwd)
-na-frida run "C:\Games\Reverse 1999"   # hoặc: na-frida "C:\Games\Reverse 1999"
+npm i -g na-hook
+na-hook                 # dùng thư mục hiện tại (cwd)
+na-hook run "C:\Games\Reverse 1999"   # hoặc: na-hook "C:\Games\Reverse 1999"
 ```
 
 > `frida` là dependency nên tự được cài theo. Nếu muốn bảng import trong `/pe`,
@@ -23,9 +23,9 @@ na-frida run "C:\Games\Reverse 1999"   # hoặc: na-frida "C:\Games\Reverse 1999
 ### Hai kiểu gọi (đúng như bạn yêu cầu)
 | Lệnh | Ý nghĩa |
 |---|---|
-| `na-frida` | Trỏ vào **thư mục hiện tại** (nơi bạn đang đứng) |
-| `na-frida run "C:\Games\Reverse 1999"` | Trỏ vào **thư mục khác** |
-| `na-frida "C:\Games\Reverse 1999"` | Tương đương `run` (positional) |
+| `na-hook` | Trỏ vào **thư mục hiện tại** (nơi bạn đang đứng) |
+| `na-hook run "C:\Games\Reverse 1999"` | Trỏ vào **thư mục khác** |
+| `na-hook "C:\Games\Reverse 1999"` | Tương đương `run` (positional) |
 
 Mở app sẽ tự `/scan` thư mục đó, in engine/arch/runtime, rồi vào REPL:
 
@@ -39,6 +39,7 @@ fg> /help
 | Lệnh | Ý nghĩa |
 |---|---|
 | `/scan [path]` | Nhận diện engine/runtime/arch |
+| `/profile [path] [--json]` | **Hồ sơ game đầy đủ**: scan + import table của exe chính + file data lớn + gợi ý lệnh tiếp theo. `--json` = JSON thuần, paste thẳng vào AI |
 | `/info` | Xem lại kết quả scan |
 | `/files [subdir]` | Liệt kê file theo size (tìm file data) |
 | `/pe <file>` | Info PE + bảng import (hiện `lua_*`, `mono*`) |
@@ -60,10 +61,54 @@ fg> /help
 
 `/help` · `/quit`
 
+## Quy trình làm việc với một game mới (scan → AI → hook)
+
+Mỗi game khác nhau, đúng — nhưng na-hook chỉ làm phần **phổ quát**: nhận diện engine theo dấu vết file/thư mục, đọc import table PE, liệt kê file data. Phần **cá nhân hóa** (game này nên hook hàm nào, arg thứ mấy, encoding gì) do AI quyết định dựa trên hồ sơ game.
+
+### Bước 1 — Quét & tạo hồ sơ game
+```bash
+na-hook profile "C:\Games\X"            # đọc cho người
+na-hook profile "C:\Games\X" --json     # JSON thuần (cho AI) — không cần frida, không cần chạy game
+```
+Hoặc trong REPL: `/profile [path] [--json]`.
+
+Hồ sơ gồm: engine (Unity/Unreal/Godot/Electron), IL2CPP hay Mono, runtime (Lua/.NET/V8…), kiến trúc 32/64, tên exe chính, các hàm `lua_*`/`mono*` trong import table, top file data lớn.
+
+### Bước 2 — Dúi hồ sơ vào AI để được tư vấn đúng game
+Paste JSON + prompt này (ChatGPT/Claude/Gemini… đều được):
+```
+Bạn là chuyên gia reverse engineering game Windows. Dưới đây là hồ sơ na-hook
+của một game:
+<JSON>
+Hãy cho tôi chuỗi lệnh na-hook CỤ THỂ, đúng thứ tự, để bắt text của game này
+(đối thoại, menu, mô tả vật phẩm). Chỉ dùng các lệnh có thật: /attach,
+/spawn, /resume, /modules, /hook <lua|unity_mono|generic|auto>,
+/hook_exports <tên,...> [--arg N] [--enc ansi|utf16], /log, /search,
+/dump. Nếu hồ sơ thiếu thông tin thì nói rõ lệnh nào tôi cần chạy thêm để
+bổ sung (vd /pe <file>, /strings <file>).
+```
+
+### Bước 3 — Chạy đúng lệnh AI chỉ định trong REPL
+```bash
+na-hook "C:\Games\X"
+fg> /spawn reverse1999.exe      # theo hướng dẫn của AI
+fg> /hook lua
+fg> /resume
+   ...chơi game, đi qua nội dung...
+fg> /log 50
+fg> /dump en_strings.tsv
+```
+
+### Bước 4 — Chưa bắt được gì? Thang leo fallback
+1. `/files` → chọn file data lớn chưa rõ định dạng → `/strings <file> 6` xem có text không.
+2. `/pe <exe>` → đọc import table, tìm hàm lạ (không phải `lua_*`/`mono*`) → `/hook_exports <tên> --arg 1 --enc utf16` thử từng arg/encoding.
+3. Unity **IL2CPP** → Frida khó; chuyển **AssetRipper** dump asset bundle (na-hook vẫn dùng được để xác nhận IL2CPP qua `/profile`).
+4. Game pack text vào file riêng (.pak/.assetbundle) → giải nén bằng tool chuyên dụng, na-hook chỉ phụ trách phần dynamic trong RAM.
+
 ## Luồng cho R1999 (game có Lua)
 
 ```
-na-frida run "C:\Games\Reverse 1999"
+na-hook run "C:\Games\Reverse 1999"
 fg> /hook lua
 fg> /attach reverse1999.exe        (hoặc /spawn "C:\...\reverse1999.exe" rồi /resume)
    ...chơi game, đi qua nội dung...
@@ -93,7 +138,7 @@ lua_tolstring	Timekeeper, we must go.
 
 ## Cấu trúc
 ```
-bin/na-frida.js        # entry (shebang) - lệnh `na-frida`
+bin/na-hook.js        # entry (shebang) - lệnh `na-hook`
 src/cli.js             # REPL + lệnh /...
 src/detect.js          # nhận diện engine/runtime/arch
 src/pe.js              # PE header, string, import table
@@ -107,32 +152,33 @@ src/hooks/{lua,unity_mono,generic}.js   # agent scripts (Frida)
 - Chỉ **đọc/ghi log trong RAM**, không sửa file game trên đĩa.
 
 ## License
-MIT
+- **na-hook**: MIT (xem `LICENSE`)
+- **Thư viện bên thứ ba**: xem [`THIRD-PARTY.md`](THIRD-PARTY.md). Lưu ý quan trọng: **Frida** là *LGPL-2.0 WITH WxWindows-exception-3.1* (dual: commercial) — na-hook chỉ **nạp nó ở runtime qua npm, không sửa đổi, không phân phối lại**, nên code MIT của na-hook không bị ảnh hưởng bởi copyleft.
 
 ## Cài đặt (Install) — không cần giữ thư mục code
 
 One-liner kiểu `iex (irm …)` chỉ chạy được khi package được **host ở một URL công khai**.
-Có 2 cách, cả hai đều cho lệnh `na-frida` dùng toàn cục (không cần folder):
+Có 2 cách, cả hai đều cho lệnh `na-hook` dùng toàn cục (không cần folder):
 
 ### Cách A — Publish lên npm (khuyến nghị, gọn nhất)
 ```powershell
 # làm 1 lần (cần tài khoản npm):
 npm login
-npm publish            # chạy trong thư mục na-frida/
+npm publish            # chạy trong thư mục na-hook/
 ```
 Sau đó bất kỳ ai cài bằng:
 ```powershell
-npm install -g na-frida     # ra lệnh `na-frida` toàn cục, tự kèm frida
-npm update -g na-frida      # cập nhật sau này
+npm install -g na-hook     # ra lệnh `na-hook` toàn cục, tự kèm frida
+npm update -g na-hook      # cập nhật sau này
 ```
 
 ### Cách B — GitHub Releases + script cài (đúng kiểu iex/irm bạn hỏi)
-1. Push repo [`ngocanh0202/na-frida`](https://github.com/ngocanh0202/na-frida) lên GitHub.
-2. Tạo **Release**, đính kèm file `na-frida.zip`.
+1. Push repo [`ngocanh0202/na-hook`](https://github.com/ngocanh0202/na-hook) lên GitHub.
+2. Tạo **Release**, đính kèm file `na-hook.zip`.
 3. Chạy:
 ```powershell
-iex (irm https://raw.githubusercontent.com/ngocanh0202/na-frida/main/install.ps1)
+iex (irm https://raw.githubusercontent.com/ngocanh0202/na-hook/main/install.ps1)
 ```
-(macOS/Linux: `curl -fsSL https://raw.githubusercontent.com/ngocanh0202/na-frida/main/install.sh | bash`)
+(macOS/Linux: `curl -fsSL https://raw.githubusercontent.com/ngocanh0202/na-hook/main/install.sh | bash`)
 
-> Script tự tải zip mới nhất từ Release, cài vào thư mục riêng (`%LOCALAPPDATA%\na-frida`, tự kèm frida) và tạo lệnh `na-frida` toàn cục. Chạy lại script = cập nhật.
+> Script tự tải zip mới nhất từ Release, cài vào thư mục riêng (`%LOCALAPPDATA%\na-hook`, tự kèm frida) và tạo lệnh `na-hook` toàn cục. Chạy lại script = cập nhật.
