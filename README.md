@@ -52,7 +52,7 @@ fg> /help
 | `/spawn <exe> [args]` | Khởi động game với Frida inject (tạm dừng) |
 | `/resume` | Chạy tiếp sau spawn + hook |
 | `/modules` | Liệt kê module của tiến trình |
-| `/hook <lua\|unity_mono\|generic\|auto>` | Nạp script hook |
+| `/hook <lua\|unity_mono\|unreal\|godot\|generic\|auto>` | Nạp script hook |
 | `/hook_exports <n1,n2,...> [--arg N] [--enc ansi\|utf16]` | Hook export tùy ý theo tên (điểm mở rộng) |
 | `/log [n]` | Xem n chuỗi bắt được gần nhất |
 | `/search <pattern>` | Tìm trong dữ liệu đã bắt (regex/substring) |
@@ -82,7 +82,7 @@ của một game:
 <JSON>
 Hãy cho tôi chuỗi lệnh na-hook CỤ THỂ, đúng thứ tự, để bắt text của game này
 (đối thoại, menu, mô tả vật phẩm). Chỉ dùng các lệnh có thật: /attach,
-/spawn, /resume, /modules, /hook <lua|unity_mono|generic|auto>,
+/spawn, /resume, /modules, /hook <lua|unity_mono|unreal|godot|generic|auto>,
 /hook_exports <tên,...> [--arg N] [--enc ansi|utf16], /log, /search,
 /dump. Nếu hồ sơ thiếu thông tin thì nói rõ lệnh nào tôi cần chạy thêm để
 bổ sung (vd /pe <file>, /strings <file>).
@@ -134,7 +134,8 @@ lua_tolstring	Timekeeper, we must go.
 | Lua (R1999, Genshin…) | `/hook lua` — sẵn có, tốt |
 | Unity **Mono** | `/hook unity_mono` |
 | Unity **IL2CPP** | Frida khó → dùng **AssetRipper** dump assetbundle |
-| Unreal C++ / native | `/hook generic` + `/hook_exports`, hoặc `/strings` file `.ini/.txt` |
+| Unreal C++ / native | `/hook unreal` — tự động hook FString/FText/MessageBox |
+| Godot (GDNative/GDExtension) | `/hook godot` — tự động hook godot_print/godot_push_error |
 
 ## MCP Server — cho AI agent (Claude, opencode, Hermes…)
 
@@ -173,7 +174,7 @@ na-hook mcp                    # chạy MCP server (stdio)
 | `frida_spawn` {exe, args?} | Chạy game với Frida inject (tạm dừng) |
 | `frida_resume` {} | Chạy tiếp sau spawn + hook |
 | `list_modules` {} | Module đã load của process |
-| `load_hook` {target} | Nạp hook: lua / unity_mono / generic / auto |
+| `load_hook` {target} | Nạp hook: lua / unity_mono / unreal / godot / generic / auto |
 | `hook_exports` {names, arg?, enc?} | Hook export tùy ý theo tên |
 | `get_captures` {limit?} | Xem chuỗi đã bắt được |
 | `search_captures` {pattern} | Tìm trong capture (regex/substring) |
@@ -189,7 +190,7 @@ src/detect.js          # nhận diện engine/runtime/arch
 src/pe.js              # PE header, string, import table
 src/frida-ctrl.js      # attach/spawn/hook/buffer
 src/mcp-server.js      # MCP server (stdio) cho AI agent
-src/hooks/{lua,unity_mono,generic}.js   # agent scripts (Frida)
+src/hooks/{lua,unity_mono,unreal,godot,generic}.js   # agent scripts (Frida)
 ```
 
 ## Lưu ý an toàn & giới hạn

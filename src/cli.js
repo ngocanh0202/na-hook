@@ -57,6 +57,12 @@ function buildAdvice(p){
     if(p.il2cpp){ a.push("Unity IL2CPP: mono_* exports are NOT available, so Frida text capture is limited. Prefer AssetRipper on the asset bundles, or /strings GameAssembly.dll to hunt function names."); }
     else { a.push("Unity Mono detected -> /spawn <main_exe>, /hook unity_mono, /resume."); }
   }
+  if((p.engines||[]).includes("Unreal")){
+    a.push("Unreal Engine detected -> /spawn <main_exe>, /hook unreal, /resume. Hooks FString/FText string functions.");
+  }
+  if((p.engines||[]).includes("Godot")){
+    a.push("Godot engine detected -> /spawn <main_exe>, /hook godot, /resume. Hooks godot_print/godot_push_error exports.");
+  }
   if((p.runtimes||[]).includes(".NET/Mono")) a.push(".NET/Mono runtime present — mono_* hooks (unity_mono) should work.");
   const imp=p.imports||{};
   if(imp.lua&&imp.lua.length){ a.push("Main exe imports the Lua C API: "+imp.lua.slice(0,12).join(", ")+" -> /hook lua is the right target (or /hook_exports with these names). "); }
@@ -77,7 +83,9 @@ class App{
   _autoHookTarget(){
     const s=this.lastScan||{};
     if((s.runtimes||[]).includes("Lua")) return "lua";
-    if((s.engines||[]).includes("Unity")) return "unity_mono";
+    if((s.engines||[]).includes("Unity") && !s.il2cpp) return "unity_mono";
+    if((s.engines||[]).includes("Unreal")) return "unreal";
+    if((s.engines||[]).includes("Godot")) return "godot";
     return "generic";
   }
 
