@@ -42,16 +42,46 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # DIAGNOSTIC: Check OIDC environment and npm config before publishing
+      - name: Diagnose OIDC readiness
+        run: |
+          echo "=== OIDC Environment Variables ==="
+          echo "ACTIONS_ID_TOKEN_REQUEST_URL: $([ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && echo 'SET ✓' || echo 'NOT SET ✗')"
+          echo "ACTIONS_ID_TOKEN_REQUEST_TOKEN: $([ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ] && echo 'SET ✓' || echo 'NOT SET ✗')"
+          echo ""
+          echo "=== NPM Version ==="
+          npm --version
+          node --version
+          echo ""
+          echo "=== .npmrc files found ==="
+          echo "--- project .npmrc ---"
+          cat .npmrc 2>/dev/null || echo "(none)"
+          echo "--- global ~/.npmrc ---"
+          cat ~/.npmrc 2>/dev/null || echo "(none)"
+          echo "--- user config ~/.npm-oidc/.npmrc ---"
+          cat ~/.npm-oidc/.npmrc 2>/dev/null || echo "(not created yet)"
+          echo ""
+          echo "=== npm config get registry ==="
+          npm config get registry
+          echo "=== npm config get //registry.npmjs.org/:_authToken ==="
+          npm config get '//registry.npmjs.org/:_authToken' 2>/dev/null || echo "(not set)"
+          echo ""
+          echo "=== NODE_AUTH_TOKEN env var ==="
+          echo "NODE_AUTH_TOKEN: '${NODE_AUTH_TOKEN:-UNSET}'"
+          echo "NPM_TOKEN: '${NPM_TOKEN:-UNSET}'"
+          echo ""
+          echo "=== GITHUB_TOKEN permissions (from runner) ==="
+          # This is what the runner reports — if id-token is missing, OIDC won't work
+          curl -s -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&resource=repo&audience=api.github.com" 2>&1 | head -5 || echo "(could not verify token)"
       # setup-node WITHOUT registry-url → no fake token injected.
       # Create a clean .npmrc with ONLY the registry URL — zero auth entries.
       # npm v10+ natively supports OIDC Trusted Publishing when no _authToken exists.
       - name: Create .npmrc for OIDC publishing
         run: |
           mkdir -p ~/.npm-oidc
-          # _authToken=npm_oidc_token is the special placeholder that tells
-          # npm v10.8+ to use OIDC Trusted Publishing instead of a real token.
           printf '//registry.npmjs.org/:_authToken=npm_oidc_token\n' > ~/.npm-oidc/.npmrc
-          echo "NPM version: $(npm --version)"
+          echo "Created ~/.npm-oidc/.npmrc:"
+          cat ~/.npm-oidc/.npmrc
       - name: Publish to npm via OIDC (no NODE_AUTH_TOKEN)
         run: |
           NPM_CONFIG_USERCONFIG=~/.npm-oidc/.npmrc NODE_AUTH_TOKEN="" npm publish --access public
