@@ -208,16 +208,30 @@ One-liner kiểu `iex (irm …)` chỉ chạy được khi package được **ho
 Có 2 cách, cả hai đều cho lệnh `na-hook` dùng toàn cục (không cần folder):
 
 ### Cách A — Publish lên npm (khuyến nghị, gọn nhất)
-```powershell
-# làm 1 lần (cần tài khoản npm):
-npm login
-npm publish            # chạy trong thư mục na-hook/
-```
-Sau đó bất kỳ ai cài bằng:
+
+**Người dùng cuối** cài bằng:
 ```powershell
 npm install -g na-hook     # ra lệnh `na-hook` toàn cục, tự kèm frida
 npm update -g na-hook      # cập nhật sau này
 ```
+
+**Maintainer — phát hành bản mới:**
+
+```bash
+# 1. Sửa code trên main, push lên GitHub
+git add . && git commit -m "feat: ..." && git push origin main
+
+# 2. Tag version mới (semver: v0.4.0, v0.5.0, v1.0.0…)
+git tag v0.4.0
+git push origin v0.4.0
+
+# → GitHub Actions tự chạy:
+#    - Build na-hook.zip + tạo GitHub Release
+#    - Bump package.json version từ tag
+#    - Publish lên npm qua OIDC Trusted Publishing (không cần token)
+```
+
+> **Workflow:** [`.github/workflows/release.yml`](.github/workflows/release.yml) — push tag `v*.*.*` trigger tự động publish. Không cần cài đặt secret `NPM_TOKEN`, dùng GitHub OIDC + npm Trusted Publishing (native, bảo mật hơn).
 
 ### Cách B — GitHub Releases + script cài (đúng kiểu iex/irm bạn hỏi)
 1. Push repo [`ngocanh0202/na-hook`](https://github.com/ngocanh0202/na-hook) lên GitHub.
