@@ -46,13 +46,18 @@ jobs:
       - name: Bump package.json version
         run: |
           VERSION="${GITHUB_REF#refs/tags/v}"
-          echo "Bumping version to $VERSION"
-          npm --no-git-tag-version version "$VERSION"
-          git add package.json
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "chore: bump version to $VERSION" || echo "No changes to commit"
-          git push origin HEAD:main
+          CURRENT=$(node -p "require('./package.json').version")
+          echo "Tag version: $VERSION, current package.json: $CURRENT"
+          if [ "$CURRENT" != "$VERSION" ]; then
+            npm --no-git-tag-version version "$VERSION"
+            git add package.json
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "chore: bump version to $VERSION"
+            git push origin HEAD:main
+          else
+            echo "Version already matches tag — skipping bump"
+          fi
       # setup-node WITHOUT registry-url → no fake token injected.
       # Upgrade to npm 11 for native OIDC Trusted Publishing support.
       - name: Upgrade to npm 11 (native OIDC)
