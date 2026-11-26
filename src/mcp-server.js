@@ -74,6 +74,21 @@ const TOOLS = [
   T("dump_captures",
     "Export all captures as TSV (fn<TAB>text) to a file on disk.",
     { out_file: { type: "string", description: "Output path (absolute or relative to game dir)" } }, ["out_file"]),
+  T("translate_get_info",
+    "Read a translation JSON file and return summary info without injecting. Use before injection to verify the file.",
+    { translation_file: { type: "string", description: "Path to translation JSON file (absolute or relative to game dir)" } }, ["translation_file"]),
+  T("translate_inject",
+    "Inject translations into a running Frida session using inject_text.js hook. The game must be attached and resumed first.",
+    { translation_file: { type: "string", description: "Path to translation JSON file" }, encoding: { type: "string", enum: ["utf8", "utf16"], description: "String encoding mode (default utf8)" } }),
+  T("dll_proxy_generate",
+    "Generate C++ DLL proxy source code for intercepting game function calls and redirecting strings through a translation map.",
+    { functions: { type: "array", items: { type: "string" }, description: "List of function names to create proxies for" }, translation_file: { type: "string", description: "Path to translation JSON file (embedded in proxy)" } }),
+  T("dll_proxy_save",
+    "Save generated C++ DLL proxy source to a file and optionally create build scripts.",
+    { cpp_source: { type: "string", description: "C++ source code to save" }, output_path: { type: "string", description: "Output .cpp file path" }, create_build_script: { type: "boolean", description: "Create build.bat/build.sh scripts (default false)" } }, ["cpp_source", "output_path"]),
+  T("translate_list_hooks",
+    "List all available Frida hooks including translation-related ones. Use to discover which hooks are available for your game.",
+    {}),
 ];
 
 async function handleTool(app, name, args){
@@ -106,6 +121,41 @@ async function handleTool(app, name, args){
     case "get_captures": return captureText(() => app.cmd_log(args.limit ? String(args.limit) : ""));
     case "search_captures": return captureText(() => app.cmd_search(args.pattern));
     case "dump_captures":  return captureText(() => app.cmd_dump(args.out_file));
+    case "translate_get_info": return captureText(() => {
+      const p = app._resolve(args.translation_file);
+      if (!require("fs").existsSync(p)) throw new Error("file not found: " + args.translation_file);
+      const data = JSON.parse(require("fs").readFileSync(p, "utf8"));
+      const count = data.strings ? data.strings.length : 0;
+      console.log("translation file: " + path.basename(args.translation_file));
+      console.log(count + " entries loaded");
+    });
+    case "translate_inject": return captureText(async () => {
+      const enc = args.encoding || "utf8";
+      await app.fc.injectFromMap(args.translation_file, enc);
+    });
+    case "dll_proxy_generate": return captureText(() => {
+      const { DllProxyGenerator } = require("./dll-proxy-gen");
+      const gen = new DllProxyGenerator();
+      const cppSource = gen.generate(args.functions || [], args.translation_file || "");
+      console.log("generated C++ source: " + cppSource.length + " bytes");
+    });
+    case "dll_proxy_save": return captureText(() => {
+      const { DllProxyGenerator } = require("./dll-proxy-gen");
+      const gen = new DllProxyGenerator();
+      gen.save(args.cpp_source, args.output_path);
+      console.log("saved: " + args.output_path);
+      if (args.create_build_script) {
+        const buildScript = gen.generateBuildScript(path.dirname(args.output_path), args.output_path);
+        const buildPath = args.output_path.replace(/\.cpp$/, ".bat");
+        require("fs").writeFileSync(buildPath, buildScript, "utf8");
+        console.log("build script: " + buildPath);
+      }
+    });
+    case "translate_list_hooks": return captureText(() => {
+      const hooks = app.fc.availableHooks ? app.fc.availableHooks() : [];
+      console.log(hooks.length + " hooks available:");
+      for (const h of hooks) console.log("  " + h);
+    });
     default: throw new Error("unknown tool: " + name);
   }
 }

@@ -102,6 +102,20 @@ class FridaCtrl{
     const js=_EXPORT_HOOK_TEMPLATE.replace("__NAMES__",JSON.stringify(names)).replace("__ENC__",JSON.stringify(enc)).replace("__ARG__",String(parseInt(argindex,10)));
     await this._loadJs(js);
   }
+
+  /** Inject translations at runtime using inject_text.js hook. */
+  async injectFromMap(filePath, encMode="utf8"){
+    this._require();
+    const mapData = JSON.parse(fs.readFileSync(filePath,"utf8"));
+    const template = fs.readFileSync(path.join(HOOK_DIR,"inject_text.js"),"utf8");
+    const mapJson = JSON.stringify(mapData);
+    const script = template
+      .replace("var TRANSLATION_MAP = {};", "var TRANSLATION_MAP = "+mapJson+";")
+      .replace('var ENC_MODE = "utf8";', 'var ENC_MODE = '+JSON.stringify(encMode)+';')
+      .replace("// populated from host via placeholder replacement", "built-in from injectFromMap");
+    await this._loadJs(script);
+  }
+
   availableHooks(){ return fs.readdirSync(HOOK_DIR).filter(f=>f.endsWith(".js")).map(f=>f.slice(0,-3)).sort(); }
 
   async modules(){

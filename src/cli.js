@@ -33,6 +33,10 @@ Available commands:
                                Load a hook script (auto = pick by detection)
   /hook_exports <n1,n2,...> [--arg N] [--enc ansi|utf16]
                                Hook arbitrary exported functions by name
+
+  /translate <file>            Inject translations from a JSON file (default utf8)
+  /inject <file> [utf8|utf16]  Inject translations with explicit encoding mode
+
   /log [n]                     Show last n captured strings (default 50)
   /search <pattern>            Search captured strings (regex or substring)
   /dump <out.txt>              Export captures as TSV:  fn<TAB>text
@@ -313,6 +317,36 @@ class App{
     if(!ev.length){ console.log(yellow("no events")); return; }
     for(const [ts,kind,text] of ev) console.log("  ["+(kind==="info"?green(kind):red(kind))+"] "+text);
   }
+
+  async cmd_translate(arg){
+    const parts=(arg||"").trim().split(/\s+/).filter(Boolean);
+    if(!parts.length){ console.log(yellow("usage: /translate <translations.json>")); return; }
+    const p=this._resolve(parts[0]);
+    if(!fs.existsSync(p)||!fs.statSync(p).isFile()){ console.log(red("no file: ")+p); return; }
+    try{
+      const data=JSON.parse(fs.readFileSync(p,"utf8"));
+      const count=data.strings?data.strings.length:0;
+      console.log(bold("translation file: ")+path.basename(p));
+      console.log(green(count+" entries loaded"));
+      await this.fc.injectFromMap(p,"utf8");
+    }catch(e){ console.log(red("error: ")+e.message); }
+  }
+
+  async cmd_inject(arg){
+    const parts=(arg||"").trim().split(/\s+/).filter(Boolean);
+    if(!parts.length){ console.log(yellow("usage: /inject <translations.json> [utf8|utf16]")); return; }
+    const p=this._resolve(parts[0]);
+    const encMode=/^(utf8|utf16)$/i.test(parts[1]||"")?parts[1].toLowerCase():"utf8";
+    if(!fs.existsSync(p)||!fs.statSync(p).isFile()){ console.log(red("no file: ")+p); return; }
+    try{
+      const data=JSON.parse(fs.readFileSync(p,"utf8"));
+      const count=data.strings?data.strings.length:0;
+      console.log(bold("translation file: ")+path.basename(p));
+      console.log(green(count+" entries loaded, encoding: "+encMode));
+      await this.fc.injectFromMap(p,encMode);
+    }catch(e){ console.log(red("error: ")+e.message); }
+  }
+
   cmd_help(){ console.log(HELP); }
 
   async dispatch(line){
@@ -323,7 +357,7 @@ class App{
     if(!m){ return; }
     const name=(m[1]||"").toLowerCase(); let arg=(m[2]||"").trim();
     if(name==="quit"||name==="exit"){ this._quit=true; return; }
-    const H={scan:a=>this.cmd_scan(a),profile:a=>this.cmd_profile(a),info:()=>this.cmd_info(),files:a=>this.cmd_files(a),pe:a=>this.cmd_pe(a),strings:a=>this.cmd_strings(a),attach:a=>this.cmd_attach(a),spawn:a=>this.cmd_spawn(a),resume:()=>this.cmd_resume(),modules:()=>this.cmd_modules(),hook:a=>this.cmd_hook(a),hook_exports:a=>this.cmd_hook_exports(a),log:a=>this.cmd_log(a),search:a=>this.cmd_search(a),dump:a=>this.cmd_dump(a),events:a=>this.cmd_events(a),help:()=>this.cmd_help()};
+    const H={scan:a=>this.cmd_scan(a),profile:a=>this.cmd_profile(a),info:()=>this.cmd_info(),files:a=>this.cmd_files(a),pe:a=>this.cmd_pe(a),strings:a=>this.cmd_strings(a),attach:a=>this.cmd_attach(a),spawn:a=>this.cmd_spawn(a),resume:()=>this.cmd_resume(),modules:()=>this.cmd_modules(),hook:a=>this.cmd_hook(a),hook_exports:a=>this.cmd_hook_exports(a),translate:a=>this.cmd_translate(a),inject:a=>this.cmd_inject(a),log:a=>this.cmd_log(a),search:a=>this.cmd_search(a),dump:a=>this.cmd_dump(a),events:a=>this.cmd_events(a),help:()=>this.cmd_help()};
     const h=H[name];
     if(!h){ console.log(red("unknown command: /")+name+dim("  (see /help)")); return; }
     try{ await h(arg); }catch(e){ console.log(red("error: ")+e.message); }
