@@ -67,5 +67,48 @@ ok(!!prof, "profile: one-shot --json emits valid JSON");
 ok(!!prof && Array.isArray(prof.engines) && prof.engines.includes("Unity"), "profile: engines includes Unity");
 ok(!!prof && Array.isArray(prof.advice) && prof.advice.length > 0, "profile: advice non-empty");
 
-console.log("\n" + pass + " passed, " + fail + " failed");
-process.exit(fail ? 1 : 0);
+// ---- MCP server (stdio JSON-RPC) ------------------------------------
+const { spawn: spawnProc } = require("child_process");
+function mcpTest() {
+  return new Promise((resolve) => {
+    let done = false;
+    const child = spawnProc(process.execPath, [path.join(__dirname, "..", "bin", "na-hook-mcp.js")], { stdio: ["pipe", "pipe", "pipe"] });
+    let buf = "";
+    const queue = [], waiters = [];
+    child.stdout.on("data", (d) => {
+      buf += d.toString();
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (!line) continue;
+        let m; try { m = JSON.parse(line); } catch (e) { continue; }
+        if (m.id != null) { const w = waiters.shift(); if (w) w(m); else queue.push(m); }
+      }
+    });
+    const next = () => new Promise((res) => { if (queue.length) res(queue.shift()); else waiters.push(res); });
+    const sendReq = (id, method, params) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+    setTimeout(() => { if (!done) { done = true; child.kill(); resolve(); } }, 20000); // watchdog
+    (async () => {
+      try {
+        sendReq(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "0" } });
+        const init = await next();
+        ok(init.result && init.result.serverInfo && init.result.serverInfo.name === "na-hook", "mcp: initialize returns serverInfo");
+        child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+        sendReq(2, "tools/list", {});
+        const tl = await next();
+        const names = ((tl.result && tl.result.tools) || []).map((t) => t.name);
+        ok(names.includes("game_profile") && names.includes("load_hook"), "mcp: tools/list exposes na-hook tools");
+        sendReq(3, "tools/call", { name: "game_profile", arguments: { dir: gdir } });
+        const tc = await next();
+        const text = ((tc.result && tc.result.content) || []).map((c) => c.text).join("");
+        ok(/Unity/.test(text), "mcp: game_profile reports Unity engine");
+      } catch (e) { fail++; console.log("  FAIL mcp: " + e.message); }
+      if (!done) { done = true; child.kill(); resolve(); }
+    })();
+  });
+}
+
+mcpTest().then(() => {
+  console.log("\n" + pass + " passed, " + fail + " failed");
+  process.exit(fail ? 1 : 0);
+});

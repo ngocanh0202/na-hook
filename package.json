@@ -1,9 +1,10 @@
 {
   "name": "na-hook",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Frida-based game inspection CLI: detect engine/runtime, hook string APIs (Lua / Unity-Mono / custom exports), capture & dump text.",
   "bin": {
-    "na-hook": "bin/na-hook.js"
+    "na-hook": "bin/na-hook.js",
+    "na-hook-mcp": "bin/na-hook-mcp.js"
   },
   "main": "src/cli.js",
   "scripts": {
@@ -35,6 +36,7 @@
     "lua",
     "unity",
     "reversing",
-    "cli"
+    "cli",
+    "mcp"
   ]
 }

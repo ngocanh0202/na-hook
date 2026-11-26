@@ -6,6 +6,7 @@ const pe=require("./pe");
 const {FridaCtrl,loadFrida,isFridaOk}=require("./frida-ctrl");
 const auto=require("./autocomplete");
 const {spawnSync}=require("child_process");
+const mcp=require("./mcp-server");
 
 // ---- minimal colour (plain when not a TTY) -------------------------
 const USE_COLOR=process.stdout.isTTY;
@@ -365,6 +366,7 @@ function parseArgs(argv){
 }
 
 function main(argv){
+  if(argv[0]==="mcp"){ mcp.runMcpServer(); return 0; }
   const {dir,help,bad,profile,json}=parseArgs(argv);
   if(help){
     console.log(bold("na-hook")+" - Frida-based game inspection CLI");
@@ -372,6 +374,7 @@ function main(argv){
     console.log("  na-hook                       # use current directory");
     console.log('  na-hook run "C:\\Games\\X"      # a specific directory');
     console.log('  na-hook "C:\\Games\\X"          # same (positional)');
+    console.log("  na-hook mcp                     # run MCP server (stdio) for AI agents");
     console.log('  na-hook profile [dir] [--json] # one-shot game profile (no frida needed, for AI)');
     if(bad) console.log(yellow("note: '"+bad+"' is not a directory; use: na-hook run <dir>"));
     return 0;
