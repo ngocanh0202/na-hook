@@ -42,7 +42,8 @@ jobs:
         with:
           node-version: 20
           registry-url: https://registry.npmjs.org
-      # No token needed: npm CLI exchanges the short-lived GitHub OIDC JWT for a
-      # one-time npm auth token. --provenance attaches an attestation linking the
-      # package to this exact run (visible on the npmjs.com page).
+      # Token authenticates; --provenance adds a sigstore attestation.
+      # Once Trusted Publishing is configured on npmjs.com, remove NODE_AUTH_TOKEN.
       - run: npm publish --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
