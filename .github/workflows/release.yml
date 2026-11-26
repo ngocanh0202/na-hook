@@ -45,11 +45,12 @@ jobs:
       # setup-node WITHOUT registry-url → no fake token injected.
       # Create a clean .npmrc with ONLY the registry URL — zero auth entries.
       # npm v10+ natively supports OIDC Trusted Publishing when no _authToken exists.
-      - name: Create clean .npmrc for OIDC publishing
+      - name: Create .npmrc for OIDC publishing
         run: |
           mkdir -p ~/.npm-oidc
-          # Only registry URL, NO auth token lines at all
-          printf 'registry=https://registry.npmjs.org/\n' > ~/.npm-oidc/.npmrc
+          # _authToken=npm_oidc_token is the special placeholder that tells
+          # npm v10.8+ to use OIDC Trusted Publishing instead of a real token.
+          printf '//registry.npmjs.org/:_authToken=npm_oidc_token\n' > ~/.npm-oidc/.npmrc
           echo "NPM version: $(npm --version)"
       - name: Publish to npm via OIDC (no NODE_AUTH_TOKEN)
         run: |
