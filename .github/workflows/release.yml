@@ -42,8 +42,6 @@ jobs:
         with:
           node-version: 20
           registry-url: https://registry.npmjs.org
-      # Token authenticates; --provenance adds a sigstore attestation.
-      # Once Trusted Publishing is configured on npmjs.com, remove NODE_AUTH_TOKEN.
+      # Pure OIDC: no token needed. Requires Trusted Publisher configured at
+      # https://www.npmjs.com/package/na-hook → Settings → Publishers.
       - run: npm publish --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
