@@ -54,12 +54,66 @@ fg> /help
 | `/modules` | Liệt kê module của tiến trình |
 | `/hook <lua\|unity_mono\|unreal\|godot\|generic\|auto>` | Nạp script hook |
 | `/hook_exports <n1,n2,...> [--arg N] [--enc ansi\|utf16]` | Hook export tùy ý theo tên (điểm mở rộng) |
+
+### Dịch runtime (translation workflow)
+| Lệnh | Ý nghĩa |
+|---|---|
+| `/translate <file>` | Inject translations từ file JSON (mặc định utf8) |
+| `/inject <file> [utf8\|utf16]` | Inject translations với encoding tùy chọn |
+
+### Khác
+| Lệnh | Ý nghĩa |
+|---|---|
 | `/log [n]` | Xem n chuỗi bắt được gần nhất |
 | `/search <pattern>` | Tìm trong dữ liệu đã bắt (regex/substring) |
 | `/dump <out.txt>` | Xuất ra TSV: `fn \t text` |
 | `/events [n]` | Log info/error của hook |
 
 `/help` · `/quit`
+
+## Quy trình dịch game 6 bước (translation workflow)
+
+na-hook hỗ trợ pipeline dịch runtime hoàn chỉnh: **phát hiện tag → bắt chuỗi → dịch có bảo toàn tag → inject runtime**.
+
+### Bước 1 — Quét & tạo hồ sơ game
+```bash
+na-hook profile "C:\Games\X" --json     # JSON thuần (cho AI)
+```
+
+### Bước 2 — Attach + hook để bắt chuỗi
+```bash
+fg> /spawn reverse1999.exe
+fg> /hook lua
+fg> /resume
+    ...chơi game...
+fg> /log 50
+fg> /dump en_strings.tsv
+```
+
+### Bước 3 — Phát hiện tag engine (Unity `$C$`, Unreal `#`, Godot `%`)
+```bash
+fg> /hook tag_detect   # tự động phân loại chuỗi theo engine
+```
+
+### Bước 4 — Dịch với bảo toàn tag
+Tạo file `translations.json` (dùng AI dịch, giữ nguyên tag):
+```json
+{ "strings": [
+  { "key": "The clock has stopped.", "value": "Đồng hồ đã dừng lại." },
+  { "key": "$C$Timekeeper, we must go.$C$", "value": "$C$Người giữ thời gian, chúng ta phải đi.$C$" }
+]}
+```
+
+### Bước 5 — Inject runtime
+```bash
+fg> /inject translations.json utf8
+    # hoặc: /translate translations.json (utf8 mặc định)
+```
+
+### Bước 6 — Kiểm tra
+Chơi game → text đã được dịch sang tiếng Việt, tag engine được giữ nguyên.
+
+---
 
 ## Quy trình làm việc với một game mới (scan → AI → hook)
 
@@ -137,6 +191,19 @@ lua_tolstring	Timekeeper, we must go.
 | Unreal C++ / native | `/hook unreal` — tự động hook FString/FText/MessageBox |
 | Godot (GDNative/GDExtension) | `/hook godot` — tự động hook godot_print/godot_push_error |
 
+### Hook dịch thuật
+| Hook | Mục đích |
+|---|---|
+| `/hook tag_detect` | Phân loại chuỗi theo tag engine (`$C#`, `%%`, `##`…) |
+| **Translation workflow** | Inject runtime: tạo `translations.json` → `/inject translations.json utf8` |
+
+### DLL Proxy (không cần Frida)
+Tự sinh C++ DLL proxy để intercept string functions tại mức native:
+```bash
+# Dùng MCP tool dll_proxy_generate hoặc gọi trực tiếp từ code
+```
+Proxy tự động load translation map và thay thế text khi game gọi các hàm được chỉ định.
+
 ## MCP Server — cho AI agent (Claude, opencode, Hermes…)
 
 na-hook có sẵn **MCP server** (stdio, zero dependency) — mọi AI agent nói được Model Context Protocol đều điều khiển na-hook trực tiếp: quét game → nhận profile + gợi ý → spawn/hook → đọc capture. Người dùng chỉ cần nói với AI bằng ngôn ngữ tự nhiên.
@@ -162,7 +229,7 @@ na-hook mcp                    # chạy MCP server (stdio)
 
 **Hermes / client MCP khác**: mọi client hỗ trợ transport **stdio** đều dùng cùng cấu hình `command + args` ở trên.
 
-### Tools (15)
+### Tools (19)
 | Tool | Ý nghĩa |
 |---|---|
 | `game_profile` {dir?} | **Bắt đầu bằng tool này** — hồ sơ game đầy đủ + gợi ý lệnh |
@@ -179,8 +246,15 @@ na-hook mcp                    # chạy MCP server (stdio)
 | `get_captures` {limit?} | Xem chuỗi đã bắt được |
 | `search_captures` {pattern} | Tìm trong capture (regex/substring) |
 | `dump_captures` {out_file} | Xuất TSV `fn⇥text` ra file |
+| **`translate_get_info`** {translation_file} | Đọc file dịch, xem số lượng entry mà chưa inject |
+| **`translate_inject`** {translation_file, encoding?} | Inject translations vào game đang chạy (utf8/utf16) |
+| **`dll_proxy_generate`** {functions, translation_file?} | Tạo C++ DLL proxy để intercept string functions |
+| **`dll_proxy_save`** {cpp_source, output_path, create_build_script?} | Lưu C++ source + tạo build script |
+| **`translate_list_hooks`** {} | Liệt kê tất cả hook có sẵn (bao gồm translation hooks) |
 
 > Ví dụ hội thoại: *"Quét giúp tôi game ở D:\Games\R1999 và bắt text tiếng Anh của nó"* → AI tự gọi `game_profile` → đọc advice → `frida_spawn` → `load_hook lua` → `frida_resume` → sau đó `get_captures`/`dump_captures`.
+>
+> Ví dụ dịch game: *"Dịch game này sang tiếng Việt"* → AI gọi `game_profile` → `frida_spawn` → `load_hook lua` → `frida_resume` → `get_captures` → dùng AI dịch → `translate_inject {translation_file}`.
 
 ## Cấu trúc
 ```
@@ -188,9 +262,13 @@ bin/na-hook.js        # entry (shebang) - lệnh `na-hook`
 src/cli.js             # REPL + lệnh /...
 src/detect.js          # nhận diện engine/runtime/arch
 src/pe.js              # PE header, string, import table
-src/frida-ctrl.js      # attach/spawn/hook/buffer
-src/mcp-server.js      # MCP server (stdio) cho AI agent
+src/frida-ctrl.js      # attach/spawn/hook/buffer + injectFromMap()
+src/mcp-server.js      # MCP server (stdio) cho AI agent (19 tools)
+src/translate.js       # Translation I/O: createMap, loadMap, formatPairs
+src/dll-proxy-gen.js   # C++ DLL proxy generator (intercept string functions)
 src/hooks/{lua,unity_mono,unreal,godot,generic}.js   # agent scripts (Frida)
+src/hooks/tag_detect.js              # Phát hiện tag engine ($C#, %%...)
+src/hooks/inject_text.js             # Inject translations runtime (UTF-8/UTF-16)
 ```
 
 ## Lưu ý an toàn & giới hạn
