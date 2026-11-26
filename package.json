@@ -1,0 +1,40 @@
+{
+  "name": "na-frida",
+  "version": "0.1.0",
+  "description": "Frida-based game inspection CLI: detect engine/runtime, hook string APIs (Lua / Unity-Mono / custom exports), capture & dump text.",
+  "bin": {
+    "na-frida": "bin/na-frida.js"
+  },
+  "main": "src/cli.js",
+  "scripts": {
+    "start": "node bin/na-frida.js",
+    "test": "node test/smoke.js"
+  },
+  "engines": {
+    "node": ">=16"
+  },
+  "dependencies": {
+    "frida": "^16.7.19"
+  },
+  "optionalDependencies": {
+    "pe-library": "^2.0.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ngocanh0202/na-frida.git"
+  },
+  "homepage": "https://github.com/ngocanh0202/na-frida#readme",
+  "bugs": {
+    "url": "https://github.com/ngocanh0202/na-frida/issues"
+  },
+  "license": "MIT",
+  "keywords": [
+    "frida",
+    "game",
+    "strings",
+    "lua",
+    "unity",
+    "reversing",
+    "cli"
+  ]
+}
