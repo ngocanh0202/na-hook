@@ -44,4 +44,10 @@ jobs:
           registry-url: https://registry.npmjs.org
       # Pure OIDC: no token needed. Requires Trusted Publisher configured at
       # https://www.npmjs.com/package/na-hook → Settings → Publishers.
-      - run: npm publish --access public --provenance
+      - name: Debug environment
+        run: |
+          echo "GITHUB_REPOSITORY=$GITHUB_REPOSITORY"
+          echo "GITHUB_REF=$GITHUB_REF"
+          echo "GITHUB_WORKFLOW=$GITHUB_WORKFLOW"
+          echo "GITHUB_ACTOR=$GITHUB_ACTOR"
+      - run: npm publish --access public
