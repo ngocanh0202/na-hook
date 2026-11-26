@@ -54,6 +54,7 @@ fg> /help
 | `/modules` | Liệt kê module của tiến trình |
 | `/hook <lua\|unity_mono\|unreal\|godot\|generic\|auto>` | Nạp script hook |
 | `/hook_exports <n1,n2,...> [--arg N] [--enc ansi\|utf16]` | Hook export tùy ý theo tên (điểm mở rộng) |
+| `/list_hooks` | Liệt kê tất cả hook scripts có sẵn |
 
 ### Dịch runtime (translation workflow)
 | Lệnh | Ý nghĩa |

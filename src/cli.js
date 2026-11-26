@@ -32,7 +32,9 @@ Available commands:
   /hook <lua|unity_mono|generic|auto>
                                Load a hook script (auto = pick by detection)
   /hook_exports <n1,n2,...> [--arg N] [--enc ansi|utf16]
-                               Hook arbitrary exported functions by name
+                               Hook arbitrary exported functions by name (N=0-based arg index)
+
+  /list_hooks                  List all available hook scripts
 
   /translate <file>            Inject translations from a JSON file (default utf8)
   /inject <file> [utf8|utf16]  Inject translations with explicit encoding mode
@@ -284,6 +286,8 @@ class App{
     if(!tokens.length){ console.log(yellow("usage: /hook_exports <n1,n2,...> [--arg N] [--enc ansi|utf16]")); return; }
     let names=tokens[0], enc="ansi", aidx=1;
     for(let i=1;i<tokens.length;i++){ if(tokens[i]==="--arg"&&i+1<tokens.length){aidx=parseInt(tokens[++i],10);} else if(tokens[i]==="--enc"&&i+1<tokens.length){enc=tokens[++i];} }
+    if(isNaN(aidx)||aidx<0){ console.log(red("invalid --arg: must be a non-negative integer (default 1)")); return; }
+    if(aidx>20){ console.log(yellow("warning: --arg "+aidx+" is unusually high — most string functions use arg 1 or 2")); }
     try{ await this.fc.hookExports(names,enc,aidx); console.log(green("hooking exports (arg="+aidx+", enc="+enc+"): ")+names); for(const [ts,kind,text] of this.fc.lastEvents(5)) console.log("  ["+kind+"] "+text); }
     catch(e){ console.log(red("hook_exports failed: ")+e.message); }
   }
@@ -316,6 +320,13 @@ class App{
     const ev=this.fc.lastEvents(n);
     if(!ev.length){ console.log(yellow("no events")); return; }
     for(const [ts,kind,text] of ev) console.log("  ["+(kind==="info"?green(kind):red(kind))+"] "+text);
+  }
+
+  cmd_list_hooks(){
+    const hooks=this.fc.availableHooks();
+    if(!hooks.length){ console.log(yellow("no hook scripts found")); return; }
+    console.log(bold(hooks.length+" hook scripts available:"));
+    for(const h of hooks) console.log("  /hook "+cyan(h));
   }
 
   async cmd_translate(arg){
@@ -357,7 +368,7 @@ class App{
     if(!m){ return; }
     const name=(m[1]||"").toLowerCase(); let arg=(m[2]||"").trim();
     if(name==="quit"||name==="exit"){ this._quit=true; return; }
-    const H={scan:a=>this.cmd_scan(a),profile:a=>this.cmd_profile(a),info:()=>this.cmd_info(),files:a=>this.cmd_files(a),pe:a=>this.cmd_pe(a),strings:a=>this.cmd_strings(a),attach:a=>this.cmd_attach(a),spawn:a=>this.cmd_spawn(a),resume:()=>this.cmd_resume(),modules:()=>this.cmd_modules(),hook:a=>this.cmd_hook(a),hook_exports:a=>this.cmd_hook_exports(a),translate:a=>this.cmd_translate(a),inject:a=>this.cmd_inject(a),log:a=>this.cmd_log(a),search:a=>this.cmd_search(a),dump:a=>this.cmd_dump(a),events:a=>this.cmd_events(a),help:()=>this.cmd_help()};
+    const H={scan:a=>this.cmd_scan(a),profile:a=>this.cmd_profile(a),info:()=>this.cmd_info(),files:a=>this.cmd_files(a),pe:a=>this.cmd_pe(a),strings:a=>this.cmd_strings(a),attach:a=>this.cmd_attach(a),spawn:a=>this.cmd_spawn(a),resume:()=>this.cmd_resume(),modules:()=>this.cmd_modules(),hook:a=>this.cmd_hook(a),hook_exports:a=>this.cmd_hook_exports(a),list_hooks:()=>this.cmd_list_hooks(),translate:a=>this.cmd_translate(a),inject:a=>this.cmd_inject(a),log:a=>this.cmd_log(a),search:a=>this.cmd_search(a),dump:a=>this.cmd_dump(a),events:a=>this.cmd_events(a),help:()=>this.cmd_help()};
     const h=H[name];
     if(!h){ console.log(red("unknown command: /")+name+dim("  (see /help)")); return; }
     try{ await h(arg); }catch(e){ console.log(red("error: ")+e.message); }
