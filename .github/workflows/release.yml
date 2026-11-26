@@ -22,7 +22,7 @@ jobs:
       - name: Build na-hook.zip (exclude node_modules / .git / .github)
         run: |
           zip -rq na-hook.zip . \
-            -x '*/node_modules/*' -x '.git/*' -x '.github/*'
+            -x 'node_modules/*' -x '*/node_modules/*' -x '.git/*' -x '.github/*'
       - name: Create GitHub Release + attach zip (used by install.ps1 / install.sh)
         uses: softprops/action-gh-release@v2
         with:
