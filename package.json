@@ -1,6 +1,6 @@
 {
   "name": "na-hook",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Frida-based game inspection CLI: detect engine/runtime, hook string APIs (Lua / Unity-Mono / custom exports), capture & dump text.",
   "bin": {
     "na-hook": "bin/na-hook.js",
