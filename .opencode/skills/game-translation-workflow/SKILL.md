@@ -1,6 +1,6 @@
 ---
 name: game-translation-workflow
-description: Use when translating a Windows game with na-hook. Covers the full 6-step pipeline: profile game → capture strings with Frida hooks → detect engine tags → translate with tag preservation → inject at runtime → verify. Also covers DLL Proxy generation for persistent injection without Frida.
+description: "Use when translating a Windows game with na-hook. Covers the full 6-step pipeline: profile game -> capture strings with Frida hooks -> detect engine tags -> translate with tag preservation -> inject at runtime -> verify. Also covers DLL Proxy generation for persistent injection without Frida."
 ---
 
 # Game Translation Workflow Skill
