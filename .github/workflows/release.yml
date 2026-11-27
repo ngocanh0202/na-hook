@@ -80,4 +80,12 @@ jobs:
           npm --version
       - name: Publish to npm via OIDC (native Trusted Publishing)
         run: |
+          NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          # Re-running a tag (e.g. after amending the release commit) must not fail:
+          # npm never allows publishing over an existing version.
+          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "$NAME@$VERSION is already on npm — skipping publish"
+            exit 0
+          fi
           NODE_AUTH_TOKEN="" npm publish --access public
