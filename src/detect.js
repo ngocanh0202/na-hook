@@ -100,6 +100,13 @@ function detect(root){
   for(const [eng,res_] of Object.entries(ENGINE_DIR_RE)) for(const d of dirtree) if(res_.some(r=>r.test(d))) hit(eng,"dir:"+d);
   // Unreal: *.pak files together with a Binaries/Win64 folder
   if([...files].some(f=>f.endsWith(".pak")) && [...dirtree].some(d=>/(^|\/)binaries\/win(64|32)$/.test(d))) hit("Unreal","pak+binaries");
+  // Engines whose text lives in plain/packed data files (best translated at file level)
+  if([...files].some(f=>f.endsWith(".pck"))) hit("Godot","*.pck");
+  if(files.has("rmmz_core.js")) hit("RPG Maker MZ","rmmz_core.js");
+  else if(files.has("rpg_core.js")||files.has("rpg_managers.js")) hit("RPG Maker MV","rpg_core.js");
+  if([...files].some(f=>/^game\.rgss(ad|2a|3a)$/.test(f)||/^rgss\d.*\.dll$/.test(f))) hit("RPG Maker XP/VX/Ace","rgss");
+  if([...dirtree].some(d=>/(^|\/)renpy$/.test(d))&&([...files].some(f=>/\.(rpyc|rpa|rpy)$/.test(f)))) hit("Ren'Py","renpy/ + .rpyc/.rpa");
+  if([...files].some(f=>f.endsWith(".xp3"))) hit("Kirikiri","*.xp3");
   res.engines=Object.keys(engHits).sort();
   res.engine_evidence=engHits;
 

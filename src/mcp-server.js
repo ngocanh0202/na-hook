@@ -24,7 +24,9 @@ function captureText(fn){
   return Promise.resolve()
     .then(fn)
     .then(() => ({ text: lines.join("\n") || "(no output)", ok: true }),
-            (e) => ({ text: String((e && e.stack) || e), ok: false }))
+            // keep everything the command printed before failing (e.g. rejected entries),
+            // then the error message; a stack trace only for unexpected (non-Error) failures
+            (e) => ({ text: (lines.length ? lines.join("\n") + "\n" : "") + "ERROR: " + ((e && e.message) || String(e)), ok: false }))
     .finally(() => { console.log = oLog; console.error = oErr; console.warn = oWarn; });
 }
 
@@ -81,6 +83,17 @@ const TOOLS = [
   T("validate_translations",
     "Validate a translations.json: placeholder mismatches ({0}, %s ...) are ERRORS (they can crash the game), markup tags/newlines and length blow-ups are warnings; also reports progress. Run after every translation batch and before translate_inject.",
     { translation_file: { type: "string" } }, ["translation_file"]),
+  T("translation_batch",
+    "Get the next batch of entries to translate as JSON: index, key, current value, required tags, source_fn, context (previous/next string), matching glossary terms and hints. Use with translation_apply; works even when your client cannot write files.",
+    { translation_file: { type: "string" },
+      limit: { type: "number", description: "Entries per batch (default 50, max 500)" },
+      offset: { type: "number", description: "Skip this many matching entries (default 0)" },
+      only: { type: "string", enum: ["untranslated", "flagged", "all"], description: "untranslated (default), flagged = entries with validation errors/warnings, all" } }, ["translation_file"]),
+  T("translation_apply",
+    "Write translations into translations.json: entries [{key (or index), value}]. Each entry is validated; entries breaking placeholders are REJECTED (not written) and reported so you can resend them. Optional glossary [{term, translation, note}] is merged and then checked on every entry (warnings).",
+    { translation_file: { type: "string" },
+      entries: { type: "array", items: { type: "object", properties: { key: { type: "string" }, index: { type: "number" }, value: { type: "string" } }, required: ["value"] } },
+      glossary: { type: "array", items: { type: "object", properties: { term: { type: "string" }, translation: { type: "string" }, note: { type: "string" } }, required: ["term", "translation"] } } }, ["translation_file"]),
   T("translate_get_info", "Alias of validate_translations (kept for compatibility).",
     { translation_file: { type: "string" } }, ["translation_file"]),
   T("translate_inject",
@@ -88,6 +101,10 @@ const TOOLS = [
     { translation_file: { type: "string", description: "Path to translations.json (absolute or relative to game dir)" },
       encoding: { type: "string", enum: ["utf8", "utf16"], description: "Kept for compatibility; each hooked API already uses its own encoding" } }, ["translation_file"]),
   T("translate_list_hooks", "List the capture hook scripts available for load_hook.", {}),
+
+  T("font_check",
+    "Check .ttf/.otf/.ttc fonts in the game folder for the 134 Vietnamese letters. Missing glyphs = text shows boxes in game. Run before injecting; report problems and the advice to the user.",
+    { dir: { type: "string", description: "Folder to scan (default game dir)" } }),
 
   // ---- DLL proxy (persistent, no Frida while playing) ----
   T("dll_proxy_scan",
@@ -148,12 +165,19 @@ async function handleTool(app, name, args){
     });
     case "validate_translations":
     case "translate_get_info": return captureText(() => app.cmd_validate(app._resolve(need("translation_file"))));
+    case "translation_batch": return captureText(() => app.translationBatch({ file: need("translation_file"),
+      offset: Number(args.offset) || 0, limit: Number(args.limit) || 50, only: args.only || "untranslated" }));
+    case "translation_apply": return captureText(() => {
+      if (!Array.isArray(args.entries) && !Array.isArray(args.glossary)) throw new Error("give entries and/or glossary");
+      return app.translationApply({ file: need("translation_file"), entries: args.entries || [], glossary: args.glossary || null });
+    });
     case "translate_inject": return captureText(() => app.injectFile(app._resolve(need("translation_file")), args.encoding || "utf8"));
     case "translate_list_hooks": return captureText(() => {
       const hooks = app.fc.availableHooks();
       console.log(hooks.length + " capture hooks (load_hook): " + hooks.join(", ") + ", auto");
       console.log("translation injection: translate_inject (uses inject_text.js internally)");
     });
+    case "font_check": return captureText(() => app.cmd_fonts(args.dir ? app._resolve(args.dir) : ""));
     case "dll_proxy_scan": return captureText(() => app.cmd_proxy_scan(args.dir ? app._resolve(args.dir) : ""));
     case "dll_proxy_generate": return captureText(() => {
       const { DllProxyGenerator } = require("./dll-proxy-gen");
@@ -186,7 +210,7 @@ function runMcpServer(){
           protocolVersion: pv,
           capabilities: { tools: { listChanged: false } },
           serverInfo: SERVER_INFO,
-          instructions: "na-hook: translate offline Windows games. Workflow: 1) game_profile. 2) frida_spawn (or frida_attach) -> load_hook -> frida_resume; ask the HUMAN to play through menus/dialogue, then get_captures. 3) export_translations out_file=translations.json (merges, never loses values). 4) Translate in batches by editing `value` (keep every tag/placeholder of `key`; use a consistent glossary), then validate_translations. 5) translate_inject; ask the human to check in-game; get_captures source=untranslated -> export_translations source=untranslated -> translate -> translate_inject again. 6) Optional persistent install without Frida: dll_proxy_scan -> dll_proxy_generate (human builds + installs). Fonts without Vietnamese glyphs show boxes: report it, na-hook cannot fix fonts. Never use on games with anti-cheat. Frida status: " + (isFridaOk() ? "ok" : "NOT INSTALLED (static + translation-file + DLL proxy tools still work)") + ".",
+          instructions: "na-hook: translate offline Windows games. Workflow: 1) game_profile. 2) frida_spawn (or frida_attach) -> load_hook -> frida_resume; ask the HUMAN to play through menus/dialogue, then get_captures. 3) export_translations out_file=translations.json (merges, never loses values). 4) Loop: translation_batch -> translate (keep every tag/placeholder of `key`, follow the glossary, add new names/terms via translation_apply glossary) -> translation_apply (resend rejected entries). Then validate_translations. Run font_check: missing Vietnamese glyphs = boxes in game. 5) translate_inject; ask the human to check in-game; get_captures source=untranslated -> export_translations source=untranslated -> translate -> translate_inject again. 6) Optional persistent install without Frida: dll_proxy_scan -> dll_proxy_generate (human builds + installs). Fonts without Vietnamese glyphs show boxes: report it, na-hook cannot fix fonts. Never use on games with anti-cheat. Frida status: " + (isFridaOk() ? "ok" : "NOT INSTALLED (static + translation-file + DLL proxy tools still work)") + ".",
         });
         return;
       }

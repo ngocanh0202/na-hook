@@ -15,6 +15,7 @@ const TAG_SOURCES = [
   "\\{[A-Za-z_][A-Za-z0-9_]*\\}",
   "%(?:[0-9]+\\$)?[-+0#]*[0-9]*(?:\\.[0-9]+)?(?:hh|h|ll|l|L|z|j|t)?[diuoxXeEfFgGcsp]",
   "%%",
+  "\\\\[A-Za-z]{1,2}\\[[0-9A-Za-z_]*\\]",   // RPG Maker style \C[2] \N[1] \V[3]
   "\\\\[nrt]",
   "\\[\\/?[A-Za-z_][A-Za-z0-9_]*(?:=[^\\]]*)?\\]",
   "<\\/?[A-Za-z][^<>]*>",
@@ -162,6 +163,7 @@ class TranslateModule {
    */
   validate(map) {
     const list = Array.isArray(map) ? map : (map && map.strings) || [];
+    const glossary = (!Array.isArray(map) && map && Array.isArray(map.glossary)) ? map.glossary : [];
     const errors = [], warnings = [];
     const seen = new Set();
     let translated = 0;
@@ -181,12 +183,104 @@ class TranslateModule {
         const msg = `${label}: tag ${t} appears ${a}x in key but ${b}x in value`;
         if (FORMAT_RE.test(t) && t !== "%%") errors.push(msg); else warnings.push(msg);
       }
+      for (const g of this._glossaryHits(key, glossary)) {
+        if (g.translation && value.toLowerCase().indexOf(g.translation.toLowerCase()) < 0) {
+          warnings.push(`${label}: glossary term "${g.term}" should be translated as "${g.translation}"`);
+        }
+      }
       if (value.length > Math.max(key.length * 2, key.length + 10)) {
         warnings.push(`${label}: value is ${(value.length / key.length).toFixed(1)}x longer than key — possible UI overflow`);
       }
     });
     return { valid: errors.length === 0, errors, warnings,
              stats: { total: list.length, translated, untranslated: list.length - translated } };
+  }
+
+  /**
+   * Next slice of work for a translator (human or AI).
+   * opts: { offset=0, limit=50, only="untranslated"|"all"|"flagged" }
+   * Returns { total, untranslated, matched, offset, items:[{index,key,value,tags,source_fn,
+   *           context:{prev,next}, glossary:[{term,translation,note}], hint}] }
+   */
+  batch(data, opts) {
+    opts = opts || {};
+    const list = data.strings || [], glossary = data.glossary || [];
+    const only = opts.only || "untranslated";
+    const limit = Math.max(1, Math.min(500, opts.limit || 50)), offset = Math.max(0, opts.offset || 0);
+    let flagged = null;
+    if (only === "flagged") {
+      flagged = new Set();
+      const v = this.validate({ strings: list, glossary });
+      for (const m of v.errors.concat(v.warnings)) { const n = /^Entry (\d+)/.exec(m); if (n) flagged.add(+n[1]); }
+    }
+    const idx = [];
+    list.forEach((e, i) => {
+      if (only === "untranslated" && e.value) return;
+      if (only === "flagged" && !flagged.has(i)) return;
+      idx.push(i);
+    });
+    const items = idx.slice(offset, offset + limit).map((i) => {
+      const e = list[i], key = e.key || "";
+      const hint = [];
+      if (key.length <= 24 && !/[.!?。]$/.test(key) && key.indexOf("\n") < 0) hint.push("short UI label: keep it short");
+      if (/%|\{/.test(key)) hint.push("template: keep placeholders, numbers/names are filled in at runtime");
+      return { index: i, key, value: e.value || "", tags: this.preserveTags(key).tags, source_fn: e.source_fn || "",
+        context: { prev: i > 0 ? list[i - 1].key : null, next: i + 1 < list.length ? list[i + 1].key : null },
+        glossary: this._glossaryHits(key, glossary), hint: hint.join("; ") };
+    });
+    return { total: list.length, untranslated: list.filter((e) => !e.value).length, matched: idx.length, offset, items };
+  }
+
+  /**
+   * Apply translations [{key, value}] (or {index, value}) and glossary updates
+   * [{term, translation, note}] to `data` in place. Entries whose value breaks a
+   * placeholder are rejected (not written). Returns { applied, rejected, warnings, unknown }.
+   */
+  apply(data, entries, glossaryUpdates) {
+    data.strings = data.strings || [];
+    const byKey = new Map(data.strings.map((e, i) => [e.key, i]));
+    if (Array.isArray(glossaryUpdates) && glossaryUpdates.length) {
+      data.glossary = data.glossary || [];
+      for (const g of glossaryUpdates) {
+        if (!g || !g.term) continue;
+        const ex = data.glossary.find((x) => x.term.toLowerCase() === String(g.term).toLowerCase());
+        if (ex) Object.assign(ex, { translation: g.translation != null ? g.translation : ex.translation, note: g.note != null ? g.note : ex.note });
+        else data.glossary.push({ term: String(g.term), translation: String(g.translation || ""), note: g.note ? String(g.note) : "" });
+      }
+    }
+    let applied = 0; const rejected = [], warnings = [], unknown = [];
+    for (const it of entries || []) {
+      const i = it.index != null && data.strings[it.index] ? it.index : byKey.get(it.key);
+      if (i === undefined) { unknown.push(it.key != null ? it.key : "#" + it.index); continue; }
+      const e = data.strings[i], value = String(it.value == null ? "" : it.value);
+      const v = this.validate({ strings: [{ key: e.key, value }], glossary: data.glossary || [] });
+      if (!v.valid) { rejected.push({ index: i, key: e.key, errors: v.errors.map((m) => m.replace(/^Entry 0 "[^"]*": /, "")) }); continue; }
+      e.value = value; applied++;
+      for (const w of v.warnings) warnings.push(`#${i} ` + w.replace(/^Entry 0 /, ""));
+    }
+    if (data.metadata) data.metadata.updated = new Date().toISOString();
+    return { applied, rejected, warnings, unknown };
+  }
+
+  /** Glossary entries whose term occurs in `text` (case-insensitive, whole word for Latin terms). */
+  _glossaryHits(text, glossary) {
+    const out = [];
+    const low = String(text || "").toLowerCase();
+    for (const g of glossary || []) {
+      if (!g || !g.term) continue;
+      const t = String(g.term).toLowerCase();
+      const word = /^[a-z0-9 '\-]+$/.test(t);
+      const hit = word ? new RegExp("(^|[^a-z0-9])" + t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "($|[^a-z0-9])").test(low) : low.indexOf(t) >= 0;
+      if (hit) out.push({ term: g.term, translation: g.translation || "", note: g.note || "" });
+    }
+    return out;
+  }
+
+  /** Write JSON atomically (temp file + rename) so a crash never truncates the translation file. */
+  writeFile(filePath, data) {
+    const tmp = filePath + ".tmp-" + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf8");
+    fs.renameSync(tmp, filePath);
   }
 
   // ---- internal helpers ----

@@ -20,6 +20,8 @@ const pe = require("./pe");
 const { TranslateModule } = require("./translate");
 
 const TSV_NAME = "na-hook-translations.tsv";
+// C++ template matcher shared with tests (kept in sync with src/template-match.js).
+const MATCHER_CPP_PATH = path.join(__dirname, "proxy-template-match.cpp");
 const LOG_NAME = "na-hook-proxy.log";
 
 // Functions we know how to intercept safely (all __cdecl on x86).
@@ -143,7 +145,7 @@ class DllProxyGenerator {
 
   _cpp({ fns, origName, dllName }) {
     const decl = fns.map((f) => `typedef ${SUPPORTED[f].typedef.replace("(*)", "(*t_" + f + ")")};\nstatic t_${f} o_${f} = nullptr;`).join("\n");
-    const resolve = fns.map((f) => `    o_${f} = (t_${f})GetProcAddress(g_orig, "${f}");\n    if (!o_${f}) logf("missing export in original: ${f}");`).join("\n");
+    const resolve = fns.map((f) => `    o_${f} = (t_${f})(void*)GetProcAddress(g_orig, "${f}");\n    if (!o_${f}) logf("missing export in original: ${f}");`).join("\n");
     const bodies = fns.map((f) => SUPPORTED[f].body("o_" + f)).join("\n\n");
     return `// na-hook DLL proxy for ${dllName} — generated, do not edit by hand.
 // Forwards every export to ${origName}; intercepts: ${fns.join(", ")}.
@@ -153,8 +155,14 @@ class DllProxyGenerator {
 #include <cstdio>
 #include <cstdarg>
 #include <cstring>
+#include <cstdlib>
 #include <string>
+#include <vector>
+#include <map>
+#include <deque>
+#include <algorithm>
 #include <unordered_map>
+#include <unordered_set>
 
 static HMODULE g_self = nullptr;
 static HMODULE g_orig = nullptr;
@@ -163,6 +171,15 @@ static std::unordered_map<std::string, std::string> g_map;   // read-only after 
 static std::wstring g_dir;
 
 ${decl}
+
+${fs.readFileSync(MATCHER_CPP_PATH, "utf8").replace(/\r\n/g, "\n")}
+
+// Results of template matches are unbounded ("Diem: 1", "Diem: 2", ...): keep
+// the most recent DYN_MAX strings alive (pointers handed to the game must stay valid).
+static SRWLOCK g_dynLock = SRWLOCK_INIT;
+static std::unordered_set<std::string> g_dyn;
+static std::deque<std::string> g_dynOrder;
+static const size_t DYN_MAX = 20000;
 
 static void logf(const char* fmt, ...) {
   FILE* f = _wfopen((g_dir + L"\\\\${LOG_NAME}").c_str(), L"ab");
@@ -196,8 +213,11 @@ static size_t loadTranslations(const std::wstring& file) {
     if (!line.empty() && line.back() == '\\r') line.pop_back();
     size_t tab = line.find('\\t');
     if (tab == std::string::npos || tab == 0 || tab + 1 >= line.size()) continue;
-    g_map[unescape(line.substr(0, tab))] = unescape(line.substr(tab + 1));
+    std::string k = unescape(line.substr(0, tab)), v = unescape(line.substr(tab + 1));
+    tplAdd(k, v);
+    g_map[k] = v;
   }
+  tplFinalize();
   return g_map.size();
 }
 
@@ -211,7 +231,7 @@ static BOOL CALLBACK initOnce(PINIT_ONCE, PVOID, PVOID*) {
   if (!g_orig) { logf("FATAL: cannot load ${origName} (error %lu)", GetLastError()); return TRUE; }
 ${resolve}
   size_t count = loadTranslations(g_dir + ${wlit("\\" + TSV_NAME)});
-  logf("na-hook proxy ready: %u translations, intercepting ${fns.join(", ")}", (unsigned)count);
+  logf("na-hook proxy ready: %u translations (%u templates), intercepting ${fns.join(", ")}", (unsigned)count, (unsigned)g_tpls.size());
   return TRUE;
 }
 
@@ -220,8 +240,21 @@ static void ensureInit() { InitOnceExecuteOnce(&g_once, initOnce, nullptr, nullp
 
 static const std::string* lookup(const char* s, size_t n) {
   if (!s || !n || g_map.empty()) return nullptr;
-  auto it = g_map.find(std::string(s, n));
-  return it == g_map.end() ? nullptr : &it->second;
+  std::string key(s, n);
+  auto it = g_map.find(key);
+  if (it != g_map.end()) return &it->second;
+  if (g_tpls.empty()) return nullptr;
+  std::string out;
+  if (!tplTranslate(key, out)) return nullptr;
+  AcquireSRWLockExclusive(&g_dynLock);
+  auto ins = g_dyn.insert(out);
+  if (ins.second) {
+    g_dynOrder.push_back(out);
+    if (g_dynOrder.size() > DYN_MAX) { g_dyn.erase(g_dynOrder.front()); g_dynOrder.pop_front(); }
+  }
+  const std::string* r = &*ins.first;   // node-based set: address stays valid until evicted
+  ReleaseSRWLockExclusive(&g_dynLock);
+  return r;
 }
 
 ${bodies}
@@ -314,6 +347,7 @@ echo Restored original ${dllName}.
 4. uninstall.bat  -> restores the original DLL.
 
 Intercepted: ${fns.join(", ")}. Everything else is forwarded to ${origName}.
+Keys with placeholders ("Score: %d") also translate dynamic text ("Score: 120").
 Update translations: re-export ${TSV_NAME} (na-hook export_translations, format proxy_tsv) and copy it next to ${dllName}.
 Note: this changes files in the game folder (reversible with uninstall.bat). A game update or
 "verify files" will restore the original DLL. Never use on games with anti-cheat.
@@ -340,4 +374,4 @@ function scanProxyCandidates(root, maxDepth = 4) {
   return out;
 }
 
-module.exports = { DllProxyGenerator, SUPPORTED, TSV_NAME, LOG_NAME, scanProxyCandidates };
+module.exports = { DllProxyGenerator, SUPPORTED, TSV_NAME, LOG_NAME, MATCHER_CPP_PATH, scanProxyCandidates };

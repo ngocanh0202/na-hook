@@ -6,7 +6,7 @@ const COMMANDS = [
   "/attach","/spawn","/resume","/modules",
   "/hook","/hook_exports","/list_hooks","/log","/search","/dump","/events",
   "/export","/validate","/inject","/translate","/untranslated",
-  "/proxy_scan","/dll_proxy",
+  "/fonts","/proxy_scan","/dll_proxy",
   "/help","/quit"
 ];
 

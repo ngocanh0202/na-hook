@@ -12,6 +12,8 @@ Every tool returns `isError: true` on failure: stop, read the message, fix the c
 
 Call `game_profile` and read engines, `il2cpp`, runtimes, imports, `main_exe` and `exe_candidates`. If the notes say the main exe is ambiguous, ask the user which exe starts the game.
 
+`game_profile` also returns `routes` (recommended route per engine with tools and steps) and `fonts`. Follow `routes` when it says `files` or `external_tool`: explain the steps to the user instead of forcing Frida.
+
 | Profile says | Route |
 |---|---|
 | Lua runtime / `lua_*` imports or a Lua DLL | Frida: `load_hook lua`. Persistent: DLL proxy |
@@ -37,16 +39,24 @@ Call `game_profile` and read engines, `il2cpp`, runtimes, imports, `main_exe` an
 
 ## 3. Translate (your job)
 
-- Work in batches of 50 to 100 entries; edit only `value`; never change `key`.
+Loop until `translation_batch` returns no items:
+1. `translation_batch {translation_file, limit: 50}`: items with context (previous/next string), required tags, glossary hits and hints.
+2. Translate them. New character names / places / skills: add them to the glossary in the same call.
+3. `translation_apply {translation_file, entries: [{key, value}], glossary: [{term, translation, note}]}`. Rejected entries (placeholder mismatch) are NOT written: fix and resend only those.
+4. Every few batches: `translation_batch {only: "flagged"}` to review warnings (glossary not followed, dropped tags, too long).
+
+Rules:
+- Edit only `value`; never change `key`.
 - Keep every token of `key` exactly, same count: `{0}` `{0:N0}` `{name}` `%s` `%d` `%.2f` `%1$s` `%%` `\n` `[color=...]` `[/color]` `[b]` `<color=...>` `</size>` `<br/>` `</>`.
 - Keep a glossary (character names, places, skills, pronoun choices) in the per-game agent doc and apply it consistently.
-- Keys with placeholders are templates: `"Score: %d"` -> `"Điểm: %d"` also translates `Score: 120` at runtime (Frida inject only, not the DLL proxy). When untranslated captures show many variants of one sentence with different numbers/names, add ONE template key instead of every variant.
+- Keys with placeholders are templates: `"Score: %d"` -> `"Điểm: %d"` also translates `Score: 120` at runtime (Frida inject and DLL proxy). When untranslated captures show many variants of one sentence with different numbers/names, add ONE template key instead of every variant.
 - Keep UI labels short (buttons, tabs): a value much longer than the key overflows.
 - Leave `value` empty when unsure (it is simply not injected); do not invent.
 - After each batch: `validate_translations {translation_file}`. Errors (placeholder mismatch, duplicate key) must be fixed; warnings must be reviewed.
 
 ## 4. Inject and iterate
 
+0. `font_check`: if fonts lack Vietnamese letters, tell the user before testing (boxes in game) and relay the advice.
 1. `translate_inject {translation_file}` (validates first; refuses on errors)
 2. Ask the user to check in game. Report: boxes instead of letters = font lacks Vietnamese glyphs (na-hook cannot fix fonts); cut-off text = shorten.
 3. `get_captures {source: "untranslated"}` lists strings shown since injection that have no translation.
@@ -59,6 +69,7 @@ Call `game_profile` and read engines, `il2cpp`, runtimes, imports, `main_exe` an
 3. The user (on Windows) runs `build.bat` (MSVC or MinGW-w64), then `install.bat` (renames the game DLL to `<name>_orig.dll`; reversible with `uninstall.bat`), launches the game, and checks `na-hook-proxy.log`.
 4. Later updates: `export_translations {out_file: "<proxy dir>/na-hook-translations.tsv", source: "translations.json"}` and copy it next to the game DLL.
 
+The proxy applies templates too ("Score: %d" also translates "Score: 120").
 Tell the user clearly: the proxy changes one file in the game folder, a game update or file verification restores the original, and only calls crossing the DLL boundary are translated.
 
 ## Keep state

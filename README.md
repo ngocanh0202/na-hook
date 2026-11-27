@@ -77,6 +77,7 @@ fg> /help
 | `/inject <tr.json> [utf8\|utf16]` | Validate rồi inject (Frida). Hook capture vẫn chạy song song |
 | `/translate <tr.json>` | = `/inject <file> utf8` |
 | `/untranslated [n]` | Chuỗi game đã hiển thị trong lúc inject nhưng chưa có bản dịch |
+| `/fonts [dir]` | Kiểm tra font .ttf/.otf/.ttc của game có đủ 134 chữ cái tiếng Việt không |
 | `/proxy_scan [dir]` | Tìm DLL có thể bọc proxy (export `lua_tolstring`, `mono_string_new*`…) |
 | `/dll_proxy <game.dll> [--fns a,b] [--tr tr.json] [--out dir]` | Sinh project DLL proxy |
 
@@ -132,6 +133,7 @@ Chạy lại `/export translations.json` bao nhiêu lần cũng được: chuỗ
 ```bash
 fg> /validate translations.json
 ```
+Với AI agent qua MCP: vòng `translation_batch` → dịch → `translation_apply` (glossary nằm trong `translations.json`, mục `glossary`). Entry sai placeholder bị từ chối, agent gửi lại riêng các entry đó.
 Token được kiểm tra: `{0}` `{0:N0}` `{name}`, printf (`%s` `%d` `%.2f` `%1$s` `%%`), `\n` `\t`, BBCode (`[b]`, `[color=…]`, `[/color]`), rich text/HTML (`<color=…>`, `</size>`, `<br/>`, Unreal `</>`).
 Thiếu/thừa placeholder = **lỗi** (có thể làm game crash khi format); tag markup, xuống dòng, bản dịch quá dài = cảnh báo.
 
@@ -147,7 +149,7 @@ fg> /export translations.json --from untranslated
 Hook inject: `lua_tolstring` (cập nhật cả `*len`), `mono_string_new`, `mono_string_new_len`, `DrawTextW` / `TextOutW` / `ExtTextOutW` (bản `*A` chỉ nhận bản dịch thuần ASCII).
 
 ### Bước 6 — Kiểm tra trong game
-- Chữ hiện ô vuông → font của game không có glyph tiếng Việt (na-hook không sửa font; cần mod font riêng).
+- Chữ hiện ô vuông → font không có glyph tiếng Việt. Chạy `/fonts` (MCP `font_check`): liệt kê font thiếu chữ nào và cách thay theo engine. na-hook không tự sửa font.
 - Tràn khung UI → rút gọn bản dịch (xem cảnh báo của `/validate`).
 
 ### Xuất cho team / cộng đồng
@@ -235,6 +237,10 @@ lua_tolstring	Timekeeper, we must go.
 | **Unreal** | `/hook unreal` (thử nghiệm) | ✖ | ✖ | Game shipping thường không export `FString`; nên dùng `.locres` / UE4SS |
 | **Godot** | `/hook godot` (thử nghiệm) | ✖ | ✖ | Nên dùng file dịch `.translation` / CSV trong `.pck` |
 | **Native / GDI** | `/hook generic`, `/hook_exports` | ✅ `DrawTextW`/`TextOutW`/`ExtTextOutW` | ✖ | |
+| **RPG Maker MV/MZ** | ✖ | ✖ | ✖ | Dịch thẳng `data/*.json` (giữ mã `\C[n]`, `\N[n]` — `/validate` kiểm tra) |
+| **RPG Maker XP/VX/Ace**, **Ren'Py**, **Kirikiri** | ✖ | ✖ | ✖ | Dùng tool riêng (Translator++, Ren'Py `tl/`, patch.xp3) |
+
+`/profile` (MCP `game_profile`) trả thêm `routes`: hướng dịch khuyến nghị cho từng engine phát hiện được (dịch file, tool cộng đồng, Frida, DLL proxy) kèm các bước, và `fonts`: tóm tắt độ phủ tiếng Việt của font.
 
 ### DLL Proxy (không cần Frida khi chơi)
 
@@ -250,7 +256,7 @@ Project gồm `lua51_proxy.cpp`, `lua51.def` (forward **mọi** export sang `lua
 4. Cập nhật bản dịch: `/export na-hook-translations.tsv --from translations.json` rồi chép đè cạnh DLL
 5. Gỡ: `uninstall.bat`
 
-Giới hạn: proxy chỉ khớp **chính xác** (chưa hỗ trợ template chuỗi động như khi inject bằng Frida); chỉ chặn được lời gọi **đi qua ranh giới DLL** (từ exe/DLL khác); lời gọi nội bộ trong DLL gốc không bị chặn. Proxy **có sửa thư mục game** (đổi tên 1 DLL, gỡ được); cập nhật game / "verify files" sẽ khôi phục DLL gốc.
+Proxy cũng khớp **template** cho chuỗi động (`Score: %d` → `Score: 120`), cùng luật với Frida inject (bộ khớp C++ được test đối chiếu với bản JS). Giới hạn: chỉ chặn được lời gọi **đi qua ranh giới DLL** (từ exe/DLL khác); lời gọi nội bộ trong DLL gốc không bị chặn. Proxy **có sửa thư mục game** (đổi tên 1 DLL, gỡ được); cập nhật game / "verify files" sẽ khôi phục DLL gốc.
 
 ---
 
@@ -290,7 +296,7 @@ Thủ công:
 
 **Hermes / client MCP khác**: mọi client hỗ trợ transport **stdio** đều dùng cùng cấu hình `command + args` ở trên.
 
-### Tools (21)
+### Tools (24)
 
 | Tool | Ý nghĩa |
 |---|---|
@@ -310,9 +316,12 @@ Thủ công:
 | `dump_captures` {out_file} | Xuất TSV thô `fn⇥text` |
 | `export_translations` {out_file, source?, format?, language?} | Tạo/merge `translations.json`, hoặc xuất CSV / PO / proxy TSV |
 | `validate_translations` {translation_file} | Kiểm tra placeholder/tag + tiến độ (lỗi → `isError`) |
+| `translation_batch` {translation_file, limit?, offset?, only?} | Lô entry cần dịch (JSON) kèm ngữ cảnh câu trước/sau, tag bắt buộc, thuật ngữ glossary, gợi ý độ dài |
+| `translation_apply` {translation_file, entries, glossary?} | Ghi bản dịch vào file (client không ghi file được vẫn dùng được); entry sai placeholder bị **từ chối** và báo lại; glossary được lưu trong file và kiểm tra trên mọi entry |
 | `translate_get_info` {translation_file} | Alias của `validate_translations` |
 | `translate_inject` {translation_file} | Validate + inject (Frida); gọi lại để nạp bản dịch mới |
 | `translate_list_hooks` {} | Liệt kê hook capture |
+| `font_check` {dir?} | Độ phủ chữ tiếng Việt của font trong thư mục game |
 | `dll_proxy_scan` {dir?} | Tìm DLL bọc proxy được |
 | `dll_proxy_generate` {original_dll, functions?, translation_file?, out_dir?} | Sinh project DLL proxy (cpp/def/build/install/uninstall/tsv) |
 
@@ -336,6 +345,10 @@ src/frida-ctrl.js         # attach/spawn, 2 script slot (capture + inject), inje
 src/mcp-server.js         # MCP server (stdio) cho AI agent (21 tools)
 src/translate.js          # Translation I/O: export JSON(merge)/CSV/PO/proxy TSV, validate, tag extraction
 src/dll-proxy-gen.js      # DLL proxy project generator (forward exports + intercept lua/mono text)
+src/proxy-template-match.cpp  # C++ template matcher nhúng vào proxy
+src/template-match.js     # Template matcher (Frida inject + test)
+src/fonts.js              # Đọc cmap TTF/OTF/TTC, kiểm tra chữ tiếng Việt
+src/routes.js             # Gợi ý hướng dịch theo engine (file, tool cộng đồng, Frida, proxy)
 src/autocomplete.js       # Tab completion cho REPL
 src/hooks/
   generic.js              # Hook export ứng viên chung (*string*, *localiz*…)
@@ -345,7 +358,7 @@ src/hooks/
   godot.js                # Hook Godot exports (thử nghiệm)
   tag_detect.js           # Capture + phân loại tag ({0}, %d, \n, [color=], <size=>…)
   inject_text.js          # Inject translations runtime — dùng cho /inject & translate_inject
-test/                     # smoke, translate, inject (Frida giả lập), workflow (+ MCP end-to-end), fixtures/lua51.dll
+test/                     # smoke, translate, inject (Frida giả lập), workflow (+ MCP end-to-end), proxy-cpp (C++ vs JS), fixtures/lua51.dll
 ```
 
 ---

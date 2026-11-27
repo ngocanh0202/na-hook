@@ -103,6 +103,7 @@ function fakeSession() {
   ok(/lua_gettop=lua51_orig\.lua_gettop @1/.test(def) && /lua_tolstring=proxy_lua_tolstring @3/.test(def), "dll proxy: .def forwards with original ordinals");
   const cpp = fs.readFileSync(path.join(out, "lua51_proxy.cpp"), "utf8");
   ok(/extern "C" const char\* proxy_lua_tolstring\(void\* L, int idx, size_t\* len\)/.test(cpp) && /InitOnceExecuteOnce/.test(cpp) && !/decltype/.test(cpp), "dll proxy: real signature, lazy init, no decltype");
+  ok(/tplTranslate\(key, out\)/.test(cpp) && /\(void\*\)GetProcAddress/.test(cpp) && !/\$\{/.test(cpp), "dll proxy: template matcher embedded, clean GetProcAddress casts");
   ok(["build.bat", "install.bat", "uninstall.bat", "README.txt", "na-hook-translations.tsv"].every((f) => fs.existsSync(path.join(out, f))), "dll proxy: build/install/uninstall/readme/tsv written");
   ok(/vcvarsall\.bat" x64/.test(fs.readFileSync(path.join(out, "build.bat"), "utf8")), "dll proxy: build.bat targets the DLL architecture");
   e = await throwsAsync(() => new DllProxyGenerator().generate({ originalDll: path.join(game, "lua51.dll"), functions: ["lua_pushnumber"] }));
@@ -129,6 +130,55 @@ function fakeSession() {
     r = det.detect(ue);
     ok(r.engines.includes("Unreal") && /Hero-Win64-Shipping\.exe$/.test(r.main_exe), "detect: Unreal shipping exe chosen over root launcher stub");
     ok(Array.isArray(r.exe_candidates) && r.exe_candidates.length === 2, "detect: exe_candidates exposed for the agent");
+  }
+
+  // ---- fonts: Vietnamese coverage from the cmap table ----
+  {
+    const fonts = require("../src/fonts");
+    // Minimal sfnt with only a cmap (format 4): one segment per code point -> glyph 1.
+    function buildFont(chars, ttc) {
+      const cps = [...new Set(Array.from(chars).map((c) => c.codePointAt(0)))].sort((x, y) => x - y).concat(0xFFFF);
+      const seg = cps.length, sub = Buffer.alloc(16 + seg * 8);
+      sub.writeUInt16BE(4, 0); sub.writeUInt16BE(sub.length, 2); sub.writeUInt16BE(seg * 2, 6);
+      cps.forEach((cp, i) => {
+        sub.writeUInt16BE(cp, 14 + i * 2);                               // endCode
+        sub.writeUInt16BE(cp, 16 + seg * 2 + i * 2);                     // startCode
+        sub.writeUInt16BE(cp === 0xFFFF ? 1 : (1 - cp) & 0xFFFF, 16 + seg * 4 + i * 2); // idDelta
+      });
+      const cmap = Buffer.concat([Buffer.from([0, 0, 0, 1, 0, 3, 0, 1, 0, 0, 0, 12]), sub]);
+      const dir = Buffer.alloc(28); dir.writeUInt32BE(0x00010000, 0); dir.writeUInt16BE(1, 4);
+      dir.write("cmap", 12, "latin1"); dir.writeUInt32BE(28, 20); dir.writeUInt32BE(cmap.length, 24);
+      let font = Buffer.concat([dir, cmap]);
+      if (ttc) {   // TrueType collection header pointing at the font
+        const h = Buffer.alloc(16); h.write("ttcf", 0, "latin1"); h.writeUInt32BE(0x00010000, 4); h.writeUInt32BE(1, 8); h.writeUInt32BE(16, 12);
+        font = Buffer.concat([h, font]); font.writeUInt32BE(28 + 16, 16 + 20);
+      }
+      return font;
+    }
+    const fdir = path.join(root, "Fonts Game", "fonts"); fs.mkdirSync(fdir, { recursive: true });
+    const ascii = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    fs.writeFileSync(path.join(fdir, "latin.ttf"), buildFont(ascii + "àé"));
+    fs.writeFileSync(path.join(fdir, "full.otf"), buildFont(ascii + fonts.VI_CHARS.join("")));
+    fs.writeFileSync(path.join(fdir, "col.ttc"), buildFont(ascii + fonts.VI_CHARS.join(""), true));
+    fs.writeFileSync(path.join(fdir, "broken.ttf"), Buffer.from("not a font at all, really"));
+    const res = Object.fromEntries(fonts.checkFonts(path.join(root, "Fonts Game")).map((f) => [path.basename(f.file), f]));
+    ok(res["latin.ttf"] && !res["latin.ttf"].ok && res["latin.ttf"].covered === 2 && /ả/.test(res["latin.ttf"].missing_sample), "fonts: Latin-only font flagged (2/134), missing letters listed");
+    ok(res["full.otf"] && res["full.otf"].ok && res["full.otf"].covered === 134, "fonts: full Vietnamese coverage recognised");
+    ok(res["col.ttc"] && res["col.ttc"].ok, "fonts: TrueType collection (.ttc) parsed");
+    ok(res["broken.ttf"] && res["broken.ttf"].error, "fonts: corrupt file reported, not thrown");
+  }
+
+  // ---- routes per engine ----
+  {
+    const { recommendRoutes } = require("../src/routes");
+    const r1 = recommendRoutes({ engines: ["Unity"], il2cpp: true, runtimes: [] });
+    ok(r1[0].engine === "Unity-IL2CPP" && /XUnity/.test(r1[0].tools.join()), "routes: IL2CPP -> XUnity.AutoTranslator");
+    const r2 = recommendRoutes({ engines: ["RPG Maker MZ"], runtimes: [] });
+    ok(r2[0].route === "files" && /\\C\[2\]/.test(r2[0].steps.join(" ")), "routes: RPG Maker -> translate data/*.json, keep \\C[n] codes");
+    ok(recommendRoutes({ engines: [], runtimes: ["Lua"] })[0].engine === "Lua" && recommendRoutes({ engines: [], runtimes: [] })[0].engine === "Native", "routes: Lua / Native fallbacks");
+    const det = require("../src/detect");
+    const rp = path.join(root, "RenPy"); fs.mkdirSync(path.join(rp, "renpy"), { recursive: true }); fs.mkdirSync(path.join(rp, "game")); fs.writeFileSync(path.join(rp, "game", "script.rpyc"), "x");
+    ok(det.detect(rp).engines.includes("Ren'Py"), "detect: Ren'Py");
   }
 
   // ---- mcp-config never destroys a config ----
@@ -175,6 +225,24 @@ function mcp() {
       ok(r.err === false && fs.existsSync(path.join(game, "team sheet.csv")), "mcp: export_translations csv to a path with spaces");
       r = await tool("game_profile", {});
       ok(r.err === false && /GAME PROFILE/.test(r.text) && /My Game/.test(r.text), "mcp: game_profile on a dir with spaces");
+      // batch -> apply loop (client without file access)
+      const bf = path.join(root, "batch tr.json");
+      fs.writeFileSync(bf, JSON.stringify({ metadata: {}, strings: [
+        { key: "Start Game", value: "" }, { key: "The Timekeeper waits.", value: "" }, { key: "Score: %d", value: "" }, { key: "\\C[2]Warning\\C[0]", value: "" } ] }));
+      r = await tool("translation_batch", { translation_file: bf, limit: 2 });
+      const bj = JSON.parse(r.text.slice(0, r.text.lastIndexOf("}") + 1));
+      ok(r.err === false && bj.items.length === 2 && bj.items[0].context.next === "The Timekeeper waits." && /more: .*offset=2/.test(r.text), "mcp: translation_batch returns items with context + paging hint");
+      r = await tool("translation_apply", { translation_file: bf,
+        glossary: [{ term: "Timekeeper", translation: "Người Giữ Thời Gian" }],
+        entries: [{ key: "Start Game", value: "Bắt đầu" }, { index: 1, value: "Thủ thư đang chờ." }, { key: "Score: %d", value: "Điểm: %s" }, { key: "\\C[2]Warning\\C[0]", value: "Cảnh báo" }] });
+      const saved = JSON.parse(fs.readFileSync(bf, "utf8"));
+      ok(r.err === true && /1 rejected/.test(r.text) && saved.strings[0].value === "Bắt đầu" && saved.strings[2].value === "" && /tag \\C\[2\] appears 1x/.test(r.text), "mcp: translation_apply writes valid entries, rejects broken placeholders (isError), warns on dropped \\C[n] codes");
+      ok(/glossary term "Timekeeper"/.test(r.text) && saved.glossary.length === 1, "mcp: glossary stored and checked against translations");
+      r = await tool("translation_batch", { translation_file: bf, only: "flagged" });
+      const fl = JSON.parse(r.text.slice(0, r.text.lastIndexOf("}") + 1)).items.map((x) => x.index);
+      ok(fl.join() === "1,3", "mcp: translation_batch only=flagged lists entries with warnings (glossary, dropped tags)");
+      r = await tool("font_check", { dir: path.join(root, "Fonts Game") });
+      ok(r.err === false && /✗ fonts.latin\.ttf/.test(r.text) && /✓ fonts.full\.otf/.test(r.text), "mcp: font_check reports per-font coverage");
       r = await tool("dll_proxy_scan", {});
       ok(r.err === false && /lua51\.dll/.test(r.text), "mcp: dll_proxy_scan finds candidate");
       r = await tool("dll_proxy_generate", { original_dll: "lua51.dll", translation_file: "translations.json", out_dir: "proxy out" });

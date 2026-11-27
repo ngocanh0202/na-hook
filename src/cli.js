@@ -9,6 +9,8 @@ const {spawnSync}=require("child_process");
 const mcp=require("./mcp-server");
 const {TranslateModule}=require("./translate");
 const {DllProxyGenerator,SUPPORTED,scanProxyCandidates}=require("./dll-proxy-gen");
+const {recommendRoutes}=require("./routes");
+const fonts=require("./fonts");
 
 // ---- minimal colour (plain when not a TTY) -------------------------
 const USE_COLOR=process.stdout.isTTY;
@@ -46,6 +48,7 @@ Available commands:
   /translate <tr.json>         Same as /inject <file> utf8
   /untranslated [n]            Strings seen while injecting that have no translation
 
+  /fonts [dir]                 Check game fonts for Vietnamese glyph coverage
   /proxy_scan [dir]            Find DLLs a translation proxy can wrap (lua/mono)
   /dll_proxy <game.dll> [--fns a,b] [--tr tr.json] [--out dir]
                                Generate a DLL proxy project (build/install/uninstall)
@@ -93,6 +96,9 @@ function buildAdvice(p){
   if((p.runtimes||[]).includes(".NET/Mono")) a.push(".NET/Mono runtime present — mono_* hooks (unity_mono) should work.");
   const imp=p.imports||{};
   if(imp.lua&&imp.lua.length){ a.push("Main exe imports the Lua C API: "+imp.lua.slice(0,12).join(", ")+" -> /hook lua is the right target (or /hook_exports with these names). "); }
+  for(const e of ["RPG Maker MV","RPG Maker MZ","RPG Maker XP/VX/Ace","Ren'Py","Kirikiri"]){
+    if((p.engines||[]).includes(e)) a.push(e+" detected: text lives in data/script files, translate those directly (see routes). Frida is not the right tool here.");
+  }
   if(!(p.engines||[]).length&&!(p.runtimes||[]).length){
     a.push("No known engine/runtime signature. Fallback: /pe <main_exe> to read its import table, pick string/localization functions, then /hook_exports <names> --arg N --enc ansi; also /strings on the big data_files listed.");
   }
@@ -229,6 +235,8 @@ class App{
       imports:imports,
       data_files:dataFiles.slice(0,15),
       notes:scan.notes||[] };
+    profile.routes=recommendRoutes(profile);
+    try{ profile.fonts=fonts.checkFonts(p).slice(0,20); }catch(e){ profile.fonts=[]; }
     profile.advice=buildAdvice(profile).map(x=>profile.main_exe?x.split("<main_exe>").join('"'+profile.main_exe+'"'):x);
 
     if(asJson){ console.log(JSON.stringify(profile,null,2)); return; }
@@ -239,6 +247,16 @@ class App{
     if(dataFiles.length){ console.log(bold("  big data files (top "+Math.min(10,dataFiles.length)+"):")); for(const d of dataFiles.slice(0,10)) console.log("    "+String(d.size_kb+" KB").padStart(10)+"  "+d.file); }
     console.log(bold("\nSuggested next steps (tự động) — hoặc paste /profile --json vào AI để được tư vấn cho đúng game:"));
     for(const s of profile.advice) console.log(green("  • ")+s);
+    if(profile.fonts.length){
+      const bad=profile.fonts.filter(f=>!f.ok);
+      console.log(bold("  fonts     : ")+profile.fonts.length+" file(s), "+(bad.length?yellow(bad.length+" without full Vietnamese coverage"):green("all cover Vietnamese"))+dim("  (/fonts for details)"));
+    } else console.log(bold("  fonts     : ")+dim("no loose .ttf/.otf (fonts are inside engine assets) — check Vietnamese rendering in game"));
+    console.log(bold("\nRecommended route per engine:"));
+    for(const r of profile.routes){
+      console.log("  "+cyan(r.engine)+"  route="+r.route+dim("  (frida: "+r.frida+")"));
+      console.log(dim("    tools: ")+r.tools.join("; "));
+      for(const st of r.steps) console.log(dim("    - ")+st);
+    }
     console.log(dim('  JSON: /profile'+(pArg?" "+pArg:"")+" --json"));
   }
 
@@ -437,6 +455,34 @@ class App{
     console.log(green("OK")+(r.warnings.length?dim(" ("+r.warnings.length+" warnings)"):""));
   }
 
+  /** Next batch of entries to translate (JSON, for AI agents). opts: {file, offset, limit, only} */
+  translationBatch({ file, offset=0, limit=50, only="untranslated" }){
+    const p=this._resolve(file);
+    if(!fs.existsSync(p)) throw new Error("no file: "+p);
+    const t=new TranslateModule();
+    const r=t.batch(t.readFile(p),{offset,limit,only});
+    console.log(JSON.stringify(r,null,1));
+    if(r.matched>offset+r.items.length) console.log("more: call again with offset="+(offset+r.items.length));
+    return r;
+  }
+
+  /** Write translations / glossary into the file. opts: {file, entries:[{key|index,value}], glossary:[{term,translation,note}]} */
+  translationApply({ file, entries=[], glossary=null }){
+    const p=this._resolve(file);
+    if(!fs.existsSync(p)) throw new Error("no file: "+p);
+    const t=new TranslateModule();
+    const data=t.readFile(p);
+    const r=t.apply(data,entries,glossary);
+    t.writeFile(p,data);
+    const v=t.validate(data);
+    console.log("applied "+r.applied+" / "+(entries||[]).length+(glossary&&glossary.length?", glossary now "+data.glossary.length+" terms":"")+" — progress "+v.stats.translated+"/"+v.stats.total);
+    for(const x of r.rejected) console.log("REJECTED #"+x.index+" "+JSON.stringify(x.key)+": "+x.errors.join("; "));
+    for(const k of r.unknown) console.log("UNKNOWN key (not in file): "+JSON.stringify(k));
+    for(const w of r.warnings.slice(0,30)) console.log("warning "+w);
+    if(r.rejected.length||r.unknown.length) throw new Error(r.rejected.length+" rejected, "+r.unknown.length+" unknown — fix and resend those entries only ("+r.applied+" applied)");
+    return r;
+  }
+
   cmd_untranslated(arg){
     const n=/^\d+$/.test(arg||"")?parseInt(arg,10):50;
     const m=this.fc.misses;
@@ -476,6 +522,19 @@ class App{
     console.log(bold("next: ")+"run build.bat, then install.bat (renames the game DLL; undo with uninstall.bat)");
   }
 
+  cmd_fonts(arg){
+    const root=this._resolve(pathArg(arg));
+    if(!fs.existsSync(root)||!fs.statSync(root).isDirectory()) throw new Error("not a directory: "+root);
+    const list=fonts.checkFonts(root);
+    if(!list.length) console.log(yellow("no .ttf/.otf/.ttc files under ")+root+yellow(" — fonts are packed in engine assets."));
+    for(const f of list){
+      if(f.error) console.log("  "+red("? ")+f.file+dim("  ("+f.error+")"));
+      else console.log("  "+(f.ok?green("✓ "):red("✗ "))+f.file+"  "+f.covered+"/"+f.total+" Vietnamese letters"+(f.ok?"":dim("  missing e.g. ")+f.missing_sample));
+    }
+    console.log(bold("tips:"));
+    for(const t of fonts.FONT_ADVICE) console.log(dim("  - ")+t);
+  }
+
   cmd_help(){ console.log(HELP); }
 
   async dispatch(line){
@@ -486,7 +545,7 @@ class App{
     if(!m){ return; }
     const name=(m[1]||"").toLowerCase(); let arg=(m[2]||"").trim();
     if(name==="quit"||name==="exit"){ this._quit=true; return; }
-    const H={scan:a=>this.cmd_scan(a),profile:a=>this.cmd_profile(a),info:()=>this.cmd_info(),files:a=>this.cmd_files(a),pe:a=>this.cmd_pe(a),strings:a=>this.cmd_strings(a),attach:a=>this.cmd_attach(a),spawn:a=>this.cmd_spawn(a),resume:()=>this.cmd_resume(),modules:()=>this.cmd_modules(),hook:a=>this.cmd_hook(a),hook_exports:a=>this.cmd_hook_exports(a),list_hooks:()=>this.cmd_list_hooks(),translate:a=>this.cmd_translate(a),inject:a=>this.cmd_inject(a),export:a=>this.cmd_export(a),validate:a=>this.cmd_validate(a),untranslated:a=>this.cmd_untranslated(a),proxy_scan:a=>this.cmd_proxy_scan(a),dll_proxy:a=>this.cmd_dll_proxy(a),log:a=>this.cmd_log(a),search:a=>this.cmd_search(a),dump:a=>this.cmd_dump(a),events:a=>this.cmd_events(a),help:()=>this.cmd_help()};
+    const H={scan:a=>this.cmd_scan(a),profile:a=>this.cmd_profile(a),info:()=>this.cmd_info(),files:a=>this.cmd_files(a),pe:a=>this.cmd_pe(a),strings:a=>this.cmd_strings(a),attach:a=>this.cmd_attach(a),spawn:a=>this.cmd_spawn(a),resume:()=>this.cmd_resume(),modules:()=>this.cmd_modules(),hook:a=>this.cmd_hook(a),hook_exports:a=>this.cmd_hook_exports(a),list_hooks:()=>this.cmd_list_hooks(),translate:a=>this.cmd_translate(a),inject:a=>this.cmd_inject(a),export:a=>this.cmd_export(a),validate:a=>this.cmd_validate(a),untranslated:a=>this.cmd_untranslated(a),proxy_scan:a=>this.cmd_proxy_scan(a),fonts:a=>this.cmd_fonts(a),dll_proxy:a=>this.cmd_dll_proxy(a),log:a=>this.cmd_log(a),search:a=>this.cmd_search(a),dump:a=>this.cmd_dump(a),events:a=>this.cmd_events(a),help:()=>this.cmd_help()};
     const h=H[name];
     if(!h){ console.log(red("unknown command: /")+name+dim("  (see /help)")); return; }
     try{ await h(arg); }catch(e){ console.log(red("error: ")+e.message); }
