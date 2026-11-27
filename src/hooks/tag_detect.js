@@ -7,20 +7,18 @@ var seen = {};
 
 // Tag patterns to detect in game strings.
 var tagPatterns = [
-  { name: "placeholder_int", re: /\{[0-9]+\}/g },
-  { name: "placeholder_printf", re: /%[0-9$.]*[diufFescxX]/g },
-  { name: "newline", re: /\\n/g },
-  { name: "color_tag", re: /\[[a-z]+=[^\]]*\]/gi },
-  { name: "font_tag", re: /\[font=[^\]]*\]/gi },
-  { name: "html_br", re: /<br\s*\/?>/gi },
-  { name: "html_size", re: /<size\s*=\s*["'][^"']*["']/gi },
-  { name: "escape_seq", re: /\\[nrt\\"']/g }
+  { name: "placeholder_brace", re: /\{[0-9]+(?::[^}]*)?\}|\{[A-Za-z_][A-Za-z0-9_]*\}/g },
+  { name: "placeholder_printf", re: /%(?:[0-9]+\$)?[-+0#]*[0-9]*(?:\.[0-9]+)?(?:hh|h|ll|l|L|z|j|t)?[diuoxXeEfFgGcsp]|%%/g },
+  { name: "escape_seq", re: /\\[nrt]/g },
+  { name: "bbcode", re: /\[\/?[A-Za-z_][A-Za-z0-9_]*(?:=[^\]]*)?\]/g },
+  { name: "rich_text", re: /<\/?[A-Za-z][^<>]*>|<\/>/g }
 ];
 
 function okText(s) {
   if (!s || s.length < minLen) return false;
   if (!/[A-Za-z\u00C0-\u024F]/.test(s)) return false;
-  if (/^[\\/.a-zA-Z0-9_\-]+$/.test(s) && s.indexOf(" ") < 0) return false;
+  // single tokens: keep words like "Options"; drop paths, snake_case, dotted ids, camelCase
+  if (s.indexOf(" ") < 0 && /[\\/._]|[a-z][A-Z]|^[a-z0-9]+$/.test(s)) return false;
   return true;
 }
 
@@ -56,10 +54,13 @@ function find(n) {
   var p = find("lua_tolstring");
   if (p) {
     Interceptor.attach(p, {
-      onEnter: function (a) { this.len = a[2].toInt32(); },
+      // arg 2 is an OUT pointer (size_t *len), filled in by the time we leave.
+      onEnter: function (a) { this.lenPtr = a[2]; },
       onLeave: function (r) {
         try {
-          var l = this.len;
+          if (r.isNull()) return;
+          var lp = this.lenPtr;
+          var l = (lp && !lp.isNull()) ? lp.readUSize() : 0;
           var s = (l > 0) ? r.readUtf8String(l) : r.readUtf8String();
           if (okText(s)) rep("lua_tolstring", s);
         } catch (e) {}
@@ -103,44 +104,28 @@ function find(n) {
   send({ type: "info", text: "Unity/Mono tag hook. fns: " + (hooked.join(", ") || "none") });
 })();
 
-// ---- Unreal FString hooks ----
+// ---- Generic display hooks (Windows GDI) ----
+// DrawText(hdc, text, cch, ...) text=1 len=2 | TextOut(hdc, x, y, text, cch) text=3 len=4
+// ExtTextOut(hdc, x, y, opts, rect, text, cch, dx) text=5 len=6.  W = UTF-16, A = ANSI.
 (function () {
   var hooked = [];
-  var p = find("FString:: operator wchar_t const*()");
-  if (!p) p = find("_ZNK7FString14GetCStrEv");
-  if (p) {
+  [["DrawTextA", 1, 2, "a"], ["DrawTextW", 1, 2, "w"], ["TextOutA", 3, 4, "a"], ["TextOutW", 3, 4, "w"],
+   ["ExtTextOutA", 5, 6, "a"], ["ExtTextOutW", 5, 6, "w"]].forEach(function (d) {
+    var p = find(d[0]);
+    if (!p) return;
     Interceptor.attach(p, {
-      onLeave: function (r) {
-        try { var s = r.readUtf16String(); if (okText(s)) rep("FString", s); } catch (e) {}
+      onEnter: function (args) {
+        try {
+          var t = args[d[1]]; if (t.isNull()) return;
+          var l = args[d[2]].toInt32();
+          var s = d[3] === "w" ? (l > 0 ? t.readUtf16String(l) : t.readUtf16String())
+                               : (l > 0 ? t.readUtf8String(l) : t.readUtf8String());
+          if (okText(s)) rep(d[0], s);
+        } catch (e) {}
       }
     });
-    hooked.push("FString");
-  }
-  send({ type: "info", text: "Unreal FString tag hook. fns: " + (hooked.join(", ") || "none") });
-})();
-
-// ---- Generic display hooks ----
-(function () {
-  var hooked = [];
-  // Windows GDI text functions
-  var dispFns = ["DrawTextA", "DrawTextW", "TextOutA", "TextOutW", "ExtTextOutA", "ExtTextOutW"];
-  for (var i = 0; i < dispFns.length; i++) {
-    var p = find(dispFns[i]);
-    if (p) {
-      Interceptor.attach(p, {
-        onEnter: function (fn) {
-          return function (args) {
-            try {
-              // arg[1] is usually the text pointer for DrawText/TextOut
-              var s = args[1].readUtf8String();
-              if (okText(s)) rep(fn, s);
-            } catch (e) {}
-          };
-        }(dispFns[i])
-      });
-      hooked.push(dispFns[i]);
-    }
-  }
+    hooked.push(d[0]);
+  });
   send({ type: "info", text: "Display tag hook. fns: " + (hooked.join(", ") || "none") });
 })();
 

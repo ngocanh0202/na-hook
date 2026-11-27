@@ -8,6 +8,44 @@ function isFridaOk(){ return FRIDA_OK; }
 
 const HOOK_DIR=path.join(__dirname,"hooks");
 
+// Substitute a placeholder literally. A function replacer is used on purpose:
+// a plain replacement string would interpret `$&`, `$'`, `` $` `` and `$$`
+// inside translations (e.g. "$C$...") and corrupt the generated script.
+function substitute(src, placeholder, value){
+  if(src.indexOf(placeholder)<0) throw new Error("placeholder not found in hook template: "+placeholder);
+  return src.split(placeholder).join(value);
+}
+
+// frida >= 15 exposes `script.message.connect(handler)`; very old bindings used
+// an EventEmitter-style `script.on("message", handler)`. Support both.
+function connectMessage(script, handler){
+  if(script.message && typeof script.message.connect==="function") script.message.connect(handler);
+  else if(typeof script.on==="function") script.on("message", handler);
+  else throw new Error("unsupported frida Script API: no message signal");
+}
+
+// Flatten a translation file ({strings:[{key,value}]}) into {key: value},
+// dropping entries without a translation.
+function flattenMap(mapData){
+  const out={};
+  const list=(mapData&&Array.isArray(mapData.strings))?mapData.strings:null;
+  if(!list) throw new Error("translation file must contain a \"strings\" array");
+  for(const s of list){
+    if(s&&typeof s.key==="string"&&s.key&&typeof s.value==="string"&&s.value) out[s.key]=s.value;
+  }
+  return out;
+}
+
+/** Build the Frida JS for runtime injection (pure; exported for tests). */
+function buildInjectScript(mapData, encMode="utf8"){
+  if(encMode!=="utf8"&&encMode!=="utf16") throw new Error("encoding must be utf8 or utf16");
+  const flat=flattenMap(mapData);
+  let js=fs.readFileSync(path.join(__dirname,"template-match.js"),"utf8")+"\n"+fs.readFileSync(path.join(HOOK_DIR,"inject_text.js"),"utf8");
+  js=substitute(js,"__TRANSLATION_MAP__",JSON.stringify(flat));
+  js=substitute(js,"__ENC_MODE__",JSON.stringify(encMode));
+  return { js, count:Object.keys(flat).length };
+}
+
 const _EXPORT_HOOK_TEMPLATE = `
 var NAMES = __NAMES__;
 var ENC   = __ENC__;
@@ -26,8 +64,12 @@ send({type:'info', text:"hooked exports: " + NAMES.join(", ")});
 
 class FridaCtrl{
   constructor(){
-    this.session=null; this.script=null; this.pid=null; this.target_name=null;
-    this._spawned=false; this.captures=[]; this.events=[]; this._seen=new Set(); this.maxc=200000;
+    this.session=null; this.pid=null; this.target_name=null;
+    // Two independent script slots so capturing keeps running while translations are injected.
+    this.scripts={ capture:null, inject:null };
+    this._spawned=false; this.captures=[]; this.events=[]; this.tags={}; this._seen=new Set(); this.maxc=200000;
+    this.misses=[]; this._missSeen=new Set(); this.injected=null;
+    this._onMessage=this._onMessage.bind(this);
   }
   _require(){ if(!FRIDA_OK) throw new Error("frida not installed. Run: npm i -g na-hook  (or: npm i frida)"); }
 
@@ -36,7 +78,8 @@ class FridaCtrl{
     const target=/^\d+$/.test(String(name))?parseInt(name,10):name;
     this.session=await frida.attach(target);
     this.target_name=name; this._spawned=false;
-    try{ this.pid=await this._sendOnce("send(Process.id)"); }catch(e){}
+    this.pid=(this.session&&typeof this.session.pid==="number")?this.session.pid:null;
+    if(this.pid==null){ try{ this.pid=await this._sendOnce("send(Process.id)"); }catch(e){} }
     return this.pid;
   }
   async spawn(exe,args=[]){
@@ -47,20 +90,21 @@ class FridaCtrl{
     return this.pid;
   }
   async resume(){ if(this._spawned&&this.pid!=null) await frida.resume(this.pid); }
-  async stop(){ try{ if(this._spawned&&this.pid!=null) await frida.kill(this.pid); }catch(e){} this.detach(); }
-  detach(){
-    try{ if(this.script) this.script.unload(); }catch(e){}
-    try{ if(this.session) this.session.detach(); }catch(e){}
-    this.session=null; this.script=null; this._spawned=false;
+  async stop(){ try{ if(this._spawned&&this.pid!=null) await frida.kill(this.pid); }catch(e){} await this.detach(); }
+  get script(){ return this.scripts.capture||this.scripts.inject; }
+  async detach(){
+    for(const k of Object.keys(this.scripts)){ try{ if(this.scripts[k]) await this.scripts[k].unload(); }catch(e){} this.scripts[k]=null; }
+    try{ if(this.session) await this.session.detach(); }catch(e){}
+    this.session=null; this._spawned=false; this.injected=null;
   }
 
   async _sendOnce(src){
-    const s=this.session.createScript(src); let out=null;
+    const s=await this.session.createScript(src); let out=null;
     await new Promise((res,rej)=>{
-      s.on("message",(m)=>{ if(m&&m.type==="send"){ out=m.payload; try{s.unload();}catch(e){} res(); } });
-      s.on("error",rej);
-      s.load().then(res).catch(rej);
+      connectMessage(s,(m)=>{ if(m&&m.type==="send"){ out=m.payload; res(); } else if(m&&m.type==="error"){ rej(new Error(m.description)); } });
+      s.load().then(()=>setTimeout(res,1000)).catch(rej); // wait briefly for the message
     });
+    try{ await s.unload(); }catch(e){}
     return out;
   }
 
@@ -68,11 +112,16 @@ class FridaCtrl{
     if(msg&&msg.type==="send"){
       const p=msg.payload;
       if(p&&typeof p==="object"){
-        if(p.type==="string"){
+        if(p.type==="string"||p.type==="tags"){
           const t=p.text||"";
+          if(p.type==="tags"&&Array.isArray(p.tags)&&p.tags.length) this.tags[t]=p.tags;
           if(this._seen.has(t)) return;
           if(this.captures.length>=this.maxc) return;
           this._seen.add(t); this.captures.push([Date.now()/1000,p.fn||"",t]);
+        } else if(p.type==="miss"){
+          const t=p.text||"";
+          if(!t||this._missSeen.has(t)||this.misses.length>=this.maxc) return;
+          this._missSeen.add(t); this.misses.push([Date.now()/1000,p.fn||"",t]);
         } else if(p.type==="info"||p.type==="error"){
           this.events.push([Date.now()/1000,p.type,p.text||""]);
         }
@@ -82,16 +131,22 @@ class FridaCtrl{
     }
   }
 
-  async _loadJs(js){
+  /** Load `js` into a slot ("capture" | "inject"), replacing only that slot's previous script. */
+  async _loadJs(js, slot="capture"){
     if(!this.session) throw new Error("not attached. use /attach or /spawn first.");
-    if(this.script){ try{ this.script.unload(); }catch(e){} }
-    this.captures=[]; this._seen=new Set(); this.events=[];
-    this.script=this.session.createScript(js);
-    this.script.on("message",this._onMessage);
-    await this.script.load();
+    const old=this.scripts[slot];
+    if(old){ try{ await old.unload(); }catch(e){} this.scripts[slot]=null; }
+    if(slot==="capture"){ this.captures=[]; this._seen=new Set(); this.tags={}; }
+    else { this.misses=[]; this._missSeen=new Set(); }
+    const s=await this.session.createScript(js);
+    connectMessage(s,this._onMessage);
+    await s.load();
+    this.scripts[slot]=s;
   }
 
   async loadHook(target){
+    if(!/^[a-z0-9_]+$/i.test(target)) throw new Error("invalid hook name: "+target);
+    if(target==="inject_text") throw new Error("inject_text is loaded by /inject (translate_inject), not /hook");
     const p=path.join(HOOK_DIR,target+".js");
     if(!fs.existsSync(p)) throw new Error("no hook script: "+target+" (available: "+this.availableHooks().join(", ")+")");
     await this._loadJs(fs.readFileSync(p,"utf8"));
@@ -99,37 +154,37 @@ class FridaCtrl{
   }
   async hookExports(names,enc="ansi",argindex=1){
     if(typeof names==="string") names=names.split(",").map(s=>s.trim()).filter(Boolean);
-    const js=_EXPORT_HOOK_TEMPLATE.replace("__NAMES__",JSON.stringify(names)).replace("__ENC__",JSON.stringify(enc)).replace("__ARG__",String(parseInt(argindex,10)));
+    let js=substitute(_EXPORT_HOOK_TEMPLATE,"__NAMES__",JSON.stringify(names));
+    js=substitute(js,"__ENC__",JSON.stringify(enc));
+    js=substitute(js,"__ARG__",String(parseInt(argindex,10)));
     await this._loadJs(js);
   }
 
-  /** Inject translations at runtime using inject_text.js hook. */
+  /** Inject translations at runtime using inject_text.js hook. Returns number of usable entries. */
   async injectFromMap(filePath, encMode="utf8"){
-    this._require();
-    const mapData = JSON.parse(fs.readFileSync(filePath,"utf8"));
-    const template = fs.readFileSync(path.join(HOOK_DIR,"inject_text.js"),"utf8");
-    const mapJson = JSON.stringify(mapData);
-    const script = template
-      .replace("var TRANSLATION_MAP = {};", "var TRANSLATION_MAP = "+mapJson+";")
-      .replace('var ENC_MODE = "utf8";', 'var ENC_MODE = '+JSON.stringify(encMode)+';')
-      .replace("// populated from host via placeholder replacement", "built-in from injectFromMap");
-    await this._loadJs(script);
+    const mapData=JSON.parse(fs.readFileSync(filePath,"utf8"));
+    const { js, count }=buildInjectScript(mapData, encMode);
+    await this._loadJs(js,"inject");
+    this.injected={ file:filePath, count, enc:encMode };
+    return count;
   }
 
-  availableHooks(){ return fs.readdirSync(HOOK_DIR).filter(f=>f.endsWith(".js")).map(f=>f.slice(0,-3)).sort(); }
+  /** Unload the injection script (captures keep running). */
+  async stopInject(){
+    const s=this.scripts.inject;
+    if(s){ try{ await s.unload(); }catch(e){} }
+    this.scripts.inject=null; this.injected=null;
+  }
+
+  /** Hook scripts usable with loadHook (inject_text is excluded: it needs a translation map). */
+  availableHooks(){ return fs.readdirSync(HOOK_DIR).filter(f=>f.endsWith(".js")&&f!=="inject_text.js").map(f=>f.slice(0,-3)).sort(); }
 
   async modules(){
     if(!this.session) throw new Error("not attached.");
-    const s=this.session.createScript("send(Process.enumerateModules().map(m=>m.name));");
-    const names=[];
-    await new Promise((res,rej)=>{
-      s.on("message",(m)=>{ if(m&&m.type==="send"){ const p=m.payload; if(Array.isArray(p)) names.push(...p); else names.push(p); } });
-      s.on("error",rej);
-      s.load().then(()=>{ try{s.unload();}catch(e){} res(); }).catch(rej);
-    });
-    return names;
+    const names=await this._sendOnce("send(Process.enumerateModules().map(function(m){ return m.name; }));");
+    return Array.isArray(names)?names:(names!=null?[names]:[]);
   }
   lastEvents(n=20){ return this.events.slice(-n); }
 }
 
-module.exports={FridaCtrl,FRIDA_OK,loadFrida,isFridaOk};
+module.exports={FridaCtrl,FRIDA_OK,loadFrida,isFridaOk,buildInjectScript,flattenMap,connectMessage};

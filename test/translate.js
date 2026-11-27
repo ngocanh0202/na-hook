@@ -64,7 +64,7 @@ t.exportCSV(captures, csvOut);
 ok(fs.existsSync(csvOut), "exportCSV: creates output file");
 const csvLines = fs.readFileSync(csvOut, "utf8").trim().split("\n");
 ok(csvLines.length === 3, "exportCSV: header + 2 data rows");
-ok(csvLines[0].includes("original") && csvLines[0].includes("source_function"), "exportCSV: has correct headers");
+ok(csvLines[0].includes("key") && csvLines[0].includes("source_function"), "exportCSV: has correct headers");
 
 // ---- exportPO ----
 const poOut = path.join(tmpdir, "out.po");

@@ -3,14 +3,13 @@
 CLI + MCP server cho **dịch game Windows** (offline/single-player). Hỗ trợ đa engine, đa runtime, pipeline dịch hoàn chỉnh từ quét game → bắt text → dịch bảo toàn tag → inject runtime. Không sửa file game gốc.
 
 - **Nhận diện engine/runtime** (Unity/Unreal/Godot/Electron, Lua/Mono/IL2CPP/V8, 32/64-bit)
-- **Phân tích tĩnh** (PE header, import table, trích chuỗi từ file data)
-- **Hook động qua Frida** (Lua / Unity-Mono / Unreal / Godot / export tùy ý / generic)
-- **Bắt & lưu chuỗi text runtime** → search / dump ra TSV / JSON / CSV / PO
-- **Pipeline dịch game 6 bước**: phát hiện tag engine → bắt chuỗi → dịch có bảo toàn tag → inject runtime
-- **DLL Proxy** (không cần Frida): sinh C++ DLL intercept hàm string, thay thế bằng bản dịch
-- **MCP Server** (stdio): mọi AI agent (Claude, opencode, Hermes…) điều khiển na-hook bằng ngôn ngữ tự nhiên
-
----
+- **Phân tích tĩnh** (PE header, import/export table, trích chuỗi từ file data)
+- **Hook động qua Frida** (Lua / Unity-Mono chạy ổn; Unreal / Godot / generic ở mức thử nghiệm; export tùy ý)
+- **Bắt & lưu chuỗi text runtime** → search / dump TSV → `translations.json` (merge, không mất bản dịch cũ) / CSV / PO
+- **Kiểm tra bản dịch**: placeholder (`{0}`, `%s`…) sai là lỗi, tag markup/độ dài là cảnh báo
+- **Inject runtime (Frida)**: thay text khi game chạy, vẫn tiếp tục bắt chuỗi chưa dịch
+- **DLL Proxy** (không cần Frida khi chơi): sinh project C++ bọc `lua51.dll` / `mono-2.0-bdwgc.dll`, forward mọi export, kèm build/install/uninstall
+- **MCP Server** (stdio, 21 tools): AI agent (Claude, opencode, Hermes…) điều khiển toàn bộ quy trình
 
 ## Cài đặt & chạy
 
@@ -25,7 +24,7 @@ na-hook                 # dùng thư mục hiện tại (cwd)
 na-hook run "C:\Games\Reverse 1999"   # hoặc: na-hook "C:\Games\Reverse 1999"
 ```
 
-> `frida` là dependency nên tự được cài theo. Nếu muốn bảng import trong `/pe`, thêm: `npm i -g pe-library`.
+> `frida` là dependency nên tự được cài theo. Nếu thiếu, REPL sẽ **hỏi** trước khi cài (không tự cài khi chạy qua pipe/MCP; tắt hẳn bằng `NA_HOOK_NO_AUTOINSTALL=1`). Muốn bảng import trong `/pe`, thêm: `npm i -g pe-library`.
 
 ### Hai kiểu gọi
 
@@ -65,16 +64,23 @@ fg> /help
 | `/spawn <exe> [args]` | Khởi động game với Frida inject (tạm dừng) |
 | `/resume` | Chạy tiếp sau spawn + hook |
 | `/modules` | Liệt kê module của tiến trình |
-| `/hook <lua\|unity_mono\|unreal\|godot\|generic\|auto>` | Nạp script hook |
+| `/hook <lua\|unity_mono\|unreal\|godot\|generic\|tag_detect\|auto>` | Nạp hook capture (thay hook capture cũ, không ảnh hưởng bản dịch đang inject) |
 | `/hook_exports <n1,n2,...> [--arg N] [--enc ansi\|utf16]` | Hook export tùy ý theo tên (điểm mở rộng) |
 | `/list_hooks` | Liệt kê tất cả hook scripts có sẵn |
 
-### Dịch runtime (translation workflow)
+### Dịch (translation workflow)
 
 | Lệnh | Ý nghĩa |
 |---|---|
-| `/translate <file>` | Inject translations từ file JSON (mặc định utf8) |
-| `/inject <file> [utf8\|utf16]` | Inject translations với encoding tùy chọn |
+| `/export <file> [--from captures\|untranslated\|<tr.json>] [--lang vi]` | `.json`: tạo/mở rộng file dịch (**merge**, giữ nguyên `value` đã dịch). `.csv` / `.po`: cho người dịch. `.tsv`: định dạng DLL proxy (cần `--from <tr.json>`) |
+| `/validate <tr.json>` | Kiểm tra placeholder/tag, key trùng, tiến độ dịch |
+| `/inject <tr.json> [utf8\|utf16]` | Validate rồi inject (Frida). Hook capture vẫn chạy song song |
+| `/translate <tr.json>` | = `/inject <file> utf8` |
+| `/untranslated [n]` | Chuỗi game đã hiển thị trong lúc inject nhưng chưa có bản dịch |
+| `/proxy_scan [dir]` | Tìm DLL có thể bọc proxy (export `lua_tolstring`, `mono_string_new*`…) |
+| `/dll_proxy <game.dll> [--fns a,b] [--tr tr.json] [--out dir]` | Sinh project DLL proxy |
+
+> Đường dẫn có dấu cách: đặt trong ngoặc kép, ví dụ `/inject "D:\Games\Reverse 1999\translations.json"`.
 
 ### Xuất dữ liệu / tìm kiếm
 
@@ -89,70 +95,65 @@ fg> /help
 
 ---
 
-## Quy trình dịch game 6 bước (translation workflow)
-
-na-hook hỗ trợ pipeline dịch runtime hoàn chỉnh: **phát hiện tag → bắt chuỗi → dịch có bảo toàn tag → inject runtime**.
+## Quy trình dịch game (translation workflow)
 
 ### Bước 1 — Quét & tạo hồ sơ game
 ```bash
 na-hook profile "C:\Games\X" --json     # JSON thuần (cho AI)
 ```
+`main_exe` được chấm điểm (Unity `<Tên>.exe` cạnh `<Tên>_Data`, Unreal `*-Shipping.exe`, loại crash handler / installer / redist); `exe_candidates` liệt kê các lựa chọn kèm lý do, và profile ghi chú khi không chắc chắn.
 
-### Bước 2 — Attach + hook để bắt chuỗi
+### Bước 2 — Spawn + hook để bắt chuỗi
 ```bash
-fg> /spawn reverse1999.exe
-fg> /hook lua
+fg> /spawn Game.exe
+fg> /hook lua            # hoặc unity_mono / auto; /hook tag_detect = bắt kèm phân loại tag
 fg> /resume
-    ...chơi game...
+    ...chơi qua menu, hội thoại, mô tả vật phẩm...
 fg> /log 50
-fg> /dump en_strings.tsv
 ```
 
-### Bước 3 — Phát hiện tag engine (Unity `$C$`, Unreal `#`, Godot `%`, HTML-like, printf…)
+### Bước 3 — Xuất file dịch
 ```bash
-fg> /hook tag_detect   # tự động phân loại chuỗi theo engine
+fg> /export translations.json --lang vi
 ```
+Mỗi entry: `{ "key": "Score: %d", "value": "", "tags": ["%d"], "source_fn": "lua_tolstring" }`.
+Chạy lại `/export translations.json` bao nhiêu lần cũng được: chuỗi mới được thêm vào cuối, `value` đã dịch giữ nguyên.
 
-### Bước 4 — Dịch với bảo toàn tag
-Tạo file `translations.json` (dùng AI dịch, giữ nguyên tag):
+### Bước 4 — Dịch (AI hoặc người) + kiểm tra
+Điền `value`, **giữ nguyên mọi tag/placeholder** có trong `key`:
 ```json
 { "strings": [
   { "key": "The clock has stopped.", "value": "Đồng hồ đã dừng lại." },
-  { "key": "$C$Timekeeper, we must go.$C$", "value": "$C$Người giữ thời gian, chúng ta phải đi.$C$" },
   { "key": "Score: %d", "value": "Điểm: %d" },
-  { "key": "[color=red]Warning[/color]", "value": "[color=red]Cảnh báo[/color]" }
+  { "key": "[color=red]Warning[/color]", "value": "[color=red]Cảnh báo[/color]" },
+  { "key": "<b>{0}</b> joined", "value": "<b>{0}</b> đã tham gia" }
 ]}
 ```
-na-hook tự động:
-- **Placeholder**: `{0}`, `{1}`…
-- **Printf**: `%s`, `%d`, `%0.2f`…
-- **Escape**: `\n`, `\r`, `\t`
-- **Color/font**: `[color=red]`, `[/color]`, `[font=Arial]`
-- **HTML-like**: `<br>`, `<size=24>`, `</size>`
-
-### Bước 5 — Inject runtime
 ```bash
-fg> /inject translations.json utf8
-    # hoặc: /translate translations.json (utf8 mặc định)
+fg> /validate translations.json
 ```
+Token được kiểm tra: `{0}` `{0:N0}` `{name}`, printf (`%s` `%d` `%.2f` `%1$s` `%%`), `\n` `\t`, BBCode (`[b]`, `[color=…]`, `[/color]`), rich text/HTML (`<color=…>`, `</size>`, `<br/>`, Unreal `</>`).
+Thiếu/thừa placeholder = **lỗi** (có thể làm game crash khi format); tag markup, xuống dòng, bản dịch quá dài = cảnh báo.
 
-### Bước 6 — Kiểm tra
-Chơi game → text đã được dịch sang tiếng Việt, tag engine được giữ nguyên.
+**Chuỗi động**: key có placeholder là *template*. `"Score: %d" → "Điểm: %d"` sẽ dịch luôn `Score: 120` → `Điểm: 120`; `"{0} joined {1}"` khớp `Alice joined Team 2`. Hỗ trợ `%d %i %u %x %f %s %c`, `%1$s` (vị trí), `%%`, `{0}`, `{name}`. Khớp chính xác được ưu tiên trước template.
 
----
-
-### Xuất bản dịch (cho cộng đồng / modder)
-
-Sau khi dịch xong, có thể xuất ra 3 định dạng phổ biến:
+### Bước 5 — Inject runtime (Frida)
 ```bash
-# JSON (mặc định, dùng cho inject)
-fg> /dump translations.json
+fg> /inject translations.json
+fg> /untranslated              # chuỗi mới gặp nhưng chưa dịch
+fg> /export translations.json --from untranslated
+    ...dịch tiếp → /inject translations.json (nạp lại)...
+```
+Hook inject: `lua_tolstring` (cập nhật cả `*len`), `mono_string_new`, `mono_string_new_len`, `DrawTextW` / `TextOutW` / `ExtTextOutW` (bản `*A` chỉ nhận bản dịch thuần ASCII).
 
-# CSV (mở bằng Excel/Google Sheets, cho team dịch)
-fg> /dump translations.csv
+### Bước 6 — Kiểm tra trong game
+- Chữ hiện ô vuông → font của game không có glyph tiếng Việt (na-hook không sửa font; cần mod font riêng).
+- Tràn khung UI → rút gọn bản dịch (xem cảnh báo của `/validate`).
 
-# PO (gettext, cho Crowdin/Weblate/POEditor)
-fg> /dump translations.po
+### Xuất cho team / cộng đồng
+```bash
+fg> /export translations.csv --from translations.json     # Excel / Google Sheets (UTF-8 BOM)
+fg> /export translations.po --from translations.json --lang vi   # Crowdin / Weblate / POEditor
 ```
 
 ---
@@ -226,30 +227,30 @@ lua_tolstring	Timekeeper, we must go.
 
 ## Engine & Hook hỗ trợ
 
-| Engine / Runtime | Hook script | Cách bắt text |
-|---|---|---|
-| **Lua** (R1999, Genshin, HSR…) | `/hook lua` | `lua_tolstring`, `lua_tostring`, `luaL_checklstring`… |
-| **Unity Mono** | `/hook unity_mono` | `mono_string_new`, `mono_string_new_len`, `mono_string_to_utf8`… |
-| **Unity IL2CPP** | *không khuyến nghị Frida* | Dùng **AssetRipper** dump assetbundle; na-hook chỉ xác nhận IL2CPP qua `/profile` |
-| **Unreal C++ / native** | `/hook unreal` | Tự động hook `FString::ToWide`, `FString::ToAnsi`, `FText`… |
-| **Godot (GDNative/GDExtension)** | `/hook godot` | Tự động hook `godot_print`, `godot_push_error`… |
-| **Electron / Node.js** | `/hook generic` + `/hook_exports` | Tìm hàm V8/Node string trong import table |
-| **Custom / Unknown** | `/hook generic` hoặc `/hook_exports` | Liệt kê export ứng viên (`*string*`,`*localiz*`…) rồi chọn |
+| Engine / Runtime | Hook capture | Inject (Frida) | DLL proxy | Ghi chú |
+|---|---|---|---|---|
+| **Lua** (DLL riêng: `lua51.dll`, `xlua.dll`, `tolua.dll`…) | `/hook lua` | ✅ `lua_tolstring` | ✅ `lua_tolstring`, `luaL_checklstring` | Lua link tĩnh vào exe: không có export → dùng `/hook_exports` hoặc file data |
+| **Unity Mono** | `/hook unity_mono` | ✅ `mono_string_new*` | ✅ `mono-2.0-bdwgc.dll` | Chỉ bắt chuỗi tạo qua API native; text trong asset nên dịch ở tầng file (vd. XUnity.AutoTranslator) |
+| **Unity IL2CPP** | ✖ | ✖ | ✖ | Dùng AssetRipper / XUnity.AutoTranslator; na-hook chỉ xác nhận IL2CPP |
+| **Unreal** | `/hook unreal` (thử nghiệm) | ✖ | ✖ | Game shipping thường không export `FString`; nên dùng `.locres` / UE4SS |
+| **Godot** | `/hook godot` (thử nghiệm) | ✖ | ✖ | Nên dùng file dịch `.translation` / CSV trong `.pck` |
+| **Native / GDI** | `/hook generic`, `/hook_exports` | ✅ `DrawTextW`/`TextOutW`/`ExtTextOutW` | ✖ | |
 
-### Hook dịch thuật
+### DLL Proxy (không cần Frida khi chơi)
 
-| Hook | Mục đích |
-|---|---|
-| `/hook tag_detect` | Phân loại chuỗi theo tag engine (`$C#`, `%%`, `##`, `[color=]`, `<size=>`…) |
-| **Translation workflow** | Inject runtime: tạo `translations.json` → `/inject translations.json utf8` |
-
-### DLL Proxy (không cần Frida — chạy độc lập)
-
-Tự sinh C++ DLL proxy để intercept string functions tại mức native:
 ```bash
-# Dùng MCP tool dll_proxy_generate hoặc gọi trực tiếp từ code
+fg> /proxy_scan                                   # DLL nào bọc được?
+fg> /dll_proxy lua51.dll --tr translations.json   # sinh project vào <thư mục DLL>\na-hook-proxy\
 ```
-Proxy tự động load `translations.json` và thay thế text khi game gọi các hàm được chỉ định. Biên dịch `.dll` → bỏ cạnh game exe → chạy game không cần Frida.
+Project gồm `lua51_proxy.cpp`, `lua51.def` (forward **mọi** export sang `lua51_orig.dll`, giữ nguyên ordinal), `build.bat` (MSVC hoặc MinGW-w64, đúng 32/64-bit), `install.bat`, `uninstall.bat`, `na-hook-translations.tsv`.
+
+1. `build.bat` → `lua51.dll` (proxy)
+2. `install.bat` → đổi tên DLL gốc thành `lua51_orig.dll`, chép proxy + bản dịch vào thư mục game
+3. Chạy game bình thường, xem `na-hook-proxy.log` trong thư mục game
+4. Cập nhật bản dịch: `/export na-hook-translations.tsv --from translations.json` rồi chép đè cạnh DLL
+5. Gỡ: `uninstall.bat`
+
+Giới hạn: proxy chỉ khớp **chính xác** (chưa hỗ trợ template chuỗi động như khi inject bằng Frida); chỉ chặn được lời gọi **đi qua ranh giới DLL** (từ exe/DLL khác); lời gọi nội bộ trong DLL gốc không bị chặn. Proxy **có sửa thư mục game** (đổi tên 1 DLL, gỡ được); cập nhật game / "verify files" sẽ khôi phục DLL gốc.
 
 ---
 
@@ -265,6 +266,17 @@ na-hook mcp                    # chạy MCP server (stdio)
 
 ### Cấu hình cho client
 
+Tự động (khuyến nghị):
+```bash
+na-hook mcp-config                    # chọn agent đã cài (opencode / Claude Code / Claude Desktop / Cursor)
+na-hook mcp-config --agent cursor     # không hỏi
+na-hook mcp-config --print            # chỉ in đoạn JSON để tự dán
+na-hook mcp-config --cmd node "D:\tools\na-hook\bin\na-hook-mcp.js"
+```
+Mặc định lệnh được ghi là `node <đường dẫn tuyệt đối tới bin/na-hook-mcp.js>` (chạy được cả khi client không tìm thấy shim `na-hook.cmd`). File config cũ được backup thành `*.na-hook.bak`; file không phải JSON thuần (có comment / JSONC) sẽ **không bị sửa**, na-hook chỉ in đoạn cần dán.
+
+Thủ công:
+
 **Claude Desktop / Claude Code** (`claude_desktop_config.json` hoặc `.mcp.json`):
 ```json
 { "mcpServers": { "na-hook": { "command": "na-hook", "args": ["mcp"] } } }
@@ -278,35 +290,37 @@ na-hook mcp                    # chạy MCP server (stdio)
 
 **Hermes / client MCP khác**: mọi client hỗ trợ transport **stdio** đều dùng cùng cấu hình `command + args` ở trên.
 
-### Tools (19)
+### Tools (21)
 
 | Tool | Ý nghĩa |
 |---|---|
-| `game_profile` {dir?} | **Bắt đầu bằng tool này** — hồ sơ game đầy đủ + gợi ý lệnh |
+| `game_profile` {dir?} | **Bắt đầu bằng tool này** — hồ sơ game + gợi ý bước tiếp theo |
 | `scan` {dir?} | Nhận diện engine/runtime/arch nhanh |
 | `list_files` {subdir?} | File theo size (tìm file data) |
 | `pe_info` {file} | PE header + import table (highlight `lua_*`, `mono*`) |
 | `extract_strings` {file, minlen?} | Trích chuỗi ASCII/UTF16 từ file bất kỳ |
 | `frida_attach` {target} | Attach vào process đang chạy |
-| `frida_spawn` {exe, args?} | Chạy game với Frida inject (tạm dừng) |
+| `frida_spawn` {exe, args?} | Chạy game với Frida (tạm dừng) |
 | `frida_resume` {} | Chạy tiếp sau spawn + hook |
-| `list_modules` {} | Module đã load của process |
-| `load_hook` {target} | Nạp hook: lua / unity_mono / unreal / godot / generic / auto |
+| `list_modules` {} | Module đã load |
+| `load_hook` {target} | Hook capture: `lua` / `unity_mono` / `unreal` / `godot` / `generic` / `tag_detect` / `auto` |
 | `hook_exports` {names, arg?, enc?} | Hook export tùy ý theo tên |
-| `get_captures` {limit?} | Xem chuỗi đã bắt được |
+| `get_captures` {limit?, source?} | Chuỗi đã bắt; `source: "untranslated"` = chuỗi chưa có bản dịch khi đang inject |
 | `search_captures` {pattern} | Tìm trong capture (regex/substring) |
-| `dump_captures` {out_file} | Xuất TSV `fn⇥text` ra file |
-| `translate_get_info` {translation_file} | Đọc file dịch, xem số lượng entry mà chưa inject |
-| `translate_inject` {translation_file, encoding?} | Inject translations vào game đang chạy (utf8/utf16) |
-| `dll_proxy_generate` {functions, translation_file?} | Tạo C++ DLL proxy để intercept string functions |
-| `dll_proxy_save` {cpp_source, output_path, create_build_script?} | Lưu C++ source + tạo build script |
-| `translate_list_hooks` {} | Liệt kê tất cả hook có sẵn (bao gồm translation hooks) |
+| `dump_captures` {out_file} | Xuất TSV thô `fn⇥text` |
+| `export_translations` {out_file, source?, format?, language?} | Tạo/merge `translations.json`, hoặc xuất CSV / PO / proxy TSV |
+| `validate_translations` {translation_file} | Kiểm tra placeholder/tag + tiến độ (lỗi → `isError`) |
+| `translate_get_info` {translation_file} | Alias của `validate_translations` |
+| `translate_inject` {translation_file} | Validate + inject (Frida); gọi lại để nạp bản dịch mới |
+| `translate_list_hooks` {} | Liệt kê hook capture |
+| `dll_proxy_scan` {dir?} | Tìm DLL bọc proxy được |
+| `dll_proxy_generate` {original_dll, functions?, translation_file?, out_dir?} | Sinh project DLL proxy (cpp/def/build/install/uninstall/tsv) |
 
-> **Ví dụ hội thoại**: *"Quét giúp tôi game ở D:\Games\R1999 và bắt text tiếng Anh của nó"* → AI tự gọi `game_profile` → đọc advice → `frida_spawn` → `load_hook lua` → `frida_resume` → sau đó `get_captures`/`dump_captures`.
+Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` để agent biết dừng lại.
+
+> **Ví dụ hội thoại**: *"Dịch game ở D:\Games\R1999 sang tiếng Việt"* → AI gọi `game_profile` → `frida_spawn` → `load_hook lua` → `frida_resume` → **nhờ bạn chơi qua nội dung** → `get_captures` → `export_translations {out_file:"translations.json", language:"vi"}` → dịch theo lô, sửa `value` → `validate_translations` → `translate_inject` → bạn kiểm tra trong game → `get_captures {source:"untranslated"}` → `export_translations {source:"untranslated"}` → lặp lại.
 >
-> **Ví dụ dịch game**: *"Dịch game này sang tiếng Việt"* → AI gọi `game_profile` → `frida_spawn` → `load_hook lua` → `frida_resume` → `get_captures` → dùng AI dịch → `translate_inject {translation_file}`.
->
-> **Ví dụ DLL Proxy**: *"Tạo DLL proxy cho lua_tolstring, lua_tostring từ file dịch translations.json"* → AI gọi `dll_proxy_generate` → `dll_proxy_save` với `create_build_script: true` → bạn build `.dll` → bỏ cạnh game exe.
+> **Ví dụ DLL Proxy**: *"Làm bản dịch cài được, không cần Frida"* → `dll_proxy_scan` → `dll_proxy_generate {original_dll:"lua51.dll", translation_file:"translations.json"}` → bạn chạy `build.bat` rồi `install.bat`.
 
 ---
 
@@ -317,20 +331,21 @@ bin/na-hook.js            # entry (shebang) - lệnh `na-hook`
 bin/na-hook-mcp.js        # entry MCP server - lệnh `na-hook mcp`
 src/cli.js                # REPL + lệnh /...
 src/detect.js             # nhận diện engine/runtime/arch
-src/pe.js                 # PE header, string, import table
-src/frida-ctrl.js         # attach/spawn/hook/buffer + injectFromMap()
-src/mcp-server.js         # MCP server (stdio) cho AI agent (19 tools)
-src/translate.js          # Translation I/O: createMap, loadMap, export JSON/CSV/PO, validate, preserveTags
-src/dll-proxy-gen.js      # C++ DLL proxy generator (intercept string functions)
+src/pe.js                 # PE header, string, import table, export table (getExports)
+src/frida-ctrl.js         # attach/spawn, 2 script slot (capture + inject), injectFromMap()
+src/mcp-server.js         # MCP server (stdio) cho AI agent (21 tools)
+src/translate.js          # Translation I/O: export JSON(merge)/CSV/PO/proxy TSV, validate, tag extraction
+src/dll-proxy-gen.js      # DLL proxy project generator (forward exports + intercept lua/mono text)
 src/autocomplete.js       # Tab completion cho REPL
 src/hooks/
   generic.js              # Hook export ứng viên chung (*string*, *localiz*…)
   lua.js                  # Hook Lua C API (tolstring, tostring, checklstring…)
   unity_mono.js           # Hook Unity Mono (mono_string_new, mono_string_new_len…)
-  unreal.js               # Hook Unreal FString/FText
-  godot.js                # Hook Godot GDNative/GDExtension exports
-  tag_detect.js           # Phát hiện tag engine ($C#, %%, ##, [color=], <size=>…)
-  inject_text.js          # Inject translations runtime (UTF-8/UTF-16) — dùng cho /inject & translate_inject
+  unreal.js               # Hook Unreal FString/FText (thử nghiệm)
+  godot.js                # Hook Godot exports (thử nghiệm)
+  tag_detect.js           # Capture + phân loại tag ({0}, %d, \n, [color=], <size=>…)
+  inject_text.js          # Inject translations runtime — dùng cho /inject & translate_inject
+test/                     # smoke, translate, inject (Frida giả lập), workflow (+ MCP end-to-end), fixtures/lua51.dll
 ```
 
 ---
@@ -339,8 +354,9 @@ src/hooks/
 
 - **IL2CPP**: không export `mono_*` → bắt ít; AssetRipper chắc chắn hơn.
 - **Anti-cheat online** (EAC/BattlEye/Vanguard): inject có thể bị chặn/ban — **chỉ dùng cho game offline/single-player**.
-- Chỉ **đọc/ghi log trong RAM**, không sửa file game trên đĩa.
-- DLL Proxy: cần biên dịch C++ (MSVC/MinGW), bỏ `.dll` cạnh game exe.
+- Frida: chỉ thay đổi trong RAM, không sửa file game trên đĩa.
+- DLL Proxy: cần biên dịch C++ (MSVC/MinGW). Có **đổi tên 1 DLL trong thư mục game** (gỡ bằng `uninstall.bat`).
+- Font: nếu font của game không có dấu tiếng Việt, chữ sẽ thành ô vuông — cần mod font riêng.
 
 ---
 

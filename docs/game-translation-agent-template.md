@@ -90,8 +90,8 @@
 ## 4. Tag Detection Results
 
 ### Tag Analysis Method
-- [ ] `/hook tag_detect` run during gameplay
-- [ ] Post-analysis on captured TSV
+- [ ] `/hook tag_detect` (MCP: `load_hook tag_detect`) run during gameplay
+- [ ] `validate_translations` after each batch
 - [ ] Manual review
 
 ### Tag Patterns Found
@@ -117,6 +117,11 @@
 - **Translator**: {{TRANSLATOR_NAME/AI_MODEL}}
 - **Last Updated**: {{LAST_UPDATE}}
 
+### Glossary (keep consistent across batches)
+| Source term | Translation | Notes (gender, pronoun, context) |
+|-------------|-------------|----------------------------------|
+| {{TERM1}} | {{TRANSLATION1}} | {{NOTE1}} |
+
 ### Translation Status
 | Metric | Count |
 |--------|-------|
@@ -126,7 +131,7 @@
 | Validated | {{VALIDATED}} |
 | With warnings | {{WARNINGS}} |
 
-### Validation Results (last run)
+### Validation Results (last `validate_translations` / `/validate` run)
 ```
 {{VALIDATION_OUTPUT}}
 ```

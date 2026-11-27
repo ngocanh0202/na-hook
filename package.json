@@ -1,7 +1,7 @@
 {
   "name": "na-hook",
-  "version": "0.3.4",
-  "description": "Frida-based game inspection CLI: detect engine/runtime, hook string APIs (Lua / Unity-Mono / custom exports), capture & dump text.",
+  "version": "0.4.0",
+  "description": "Game translation toolkit + MCP server: detect engine, capture text with Frida, build/validate translations, inject at runtime or via a generated DLL proxy.",
   "bin": {
     "na-hook": "bin/na-hook.js",
     "na-hook-mcp": "bin/na-hook-mcp.js"
@@ -9,7 +9,7 @@
   "main": "src/cli.js",
   "scripts": {
     "start": "node bin/na-hook.js",
-    "test": "node test/smoke.js"
+    "test": "node test/smoke.js && node test/translate.js && node test/inject.js && node test/workflow.js"
   },
   "engines": {
     "node": ">=16"

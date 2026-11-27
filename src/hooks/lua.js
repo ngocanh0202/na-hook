@@ -7,7 +7,8 @@ var seen = {};
 function okText(s){
   if(!s || s.length < minLen) return false;
   if(!/[A-Za-z\u00C0-\u024F]/.test(s)) return false;
-  if(/^[\\/.a-zA-Z0-9_\-]+$/.test(s) && s.indexOf(" ") < 0) return false;
+  // single tokens: keep words like "Options"; drop paths, snake_case, dotted ids, camelCase
+  if(s.indexOf(" ") < 0 && /[\\/._]|[a-z][A-Z]|^[a-z0-9]+$/.test(s)) return false;
   return true;
 }
 function rep(fn, s){ if(count>=maxCaptures)return; if(seen[s])return; seen[s]=1;count++; send({type:'string',fn:fn,text:s}); }
@@ -15,8 +16,9 @@ function find(n){ try{ return Module.findExportByName(null,n); }catch(e){ return
 function h(fnName, mode){
   var p=find(fnName); if(!p) return false;
   if(mode==="read_len"){
-    Interceptor.attach(p,{ onEnter:function(a){ this.len=a[2].toInt32(); },
-      onLeave:function(r){ try{ var l=this.len; var s=(l>0)?r.readUtf8String(l):r.readUtf8String(); if(okText(s)) rep(fnName,s); }catch(e){} } });
+    // const char *lua_tolstring(lua_State*, int, size_t *len): arg 2 is an OUT pointer.
+    Interceptor.attach(p,{ onEnter:function(a){ this.lenPtr=a[2]; },
+      onLeave:function(r){ try{ if(r.isNull()) return; var lp=this.lenPtr; var l=(lp&&!lp.isNull())?lp.readUSize():0; var s=(l>0)?r.readUtf8String(l):r.readUtf8String(); if(okText(s)) rep(fnName,s); }catch(e){} } });
   } else if(mode==="read"){
     Interceptor.attach(p,{ onLeave:function(r){ try{ var s=r.readUtf8String(); if(okText(s)) rep(fnName,s); }catch(e){} } });
   } else if(mode==="push_len"){

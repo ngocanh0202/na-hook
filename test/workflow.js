@@ -1,0 +1,187 @@
+"use strict";
+// Translation workflow tests: export/validate/inject via App, DLL proxy generator,
+// and the MCP tools end-to-end (no real game / frida needed). Run: node test/workflow.js
+const fs = require("fs"), os = require("os"), path = require("path");
+const { spawn } = require("child_process");
+let pass = 0, fail = 0;
+function ok(cond, msg) { if (cond) { pass++; console.log("  ok   " + msg); } else { fail++; console.log("  FAIL " + msg); } }
+async function throwsAsync(fn) { try { await fn(); return null; } catch (e) { return e; } }
+
+const { App, splitArgs } = require("../src/cli");
+const { DllProxyGenerator, scanProxyCandidates } = require("../src/dll-proxy-gen");
+const pe = require("../src/pe");
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "nahook wf "));     // note the space
+const game = path.join(root, "My Game");
+fs.mkdirSync(game);
+const FIXTURE = path.join(__dirname, "fixtures", "lua51.dll");
+fs.copyFileSync(FIXTURE, path.join(game, "lua51.dll"));
+
+function quiet(fn) { const o = console.log; console.log = () => {}; try { return fn(); } finally { console.log = o; } }
+async function quietAsync(fn) { const o = console.log; console.log = () => {}; try { return await fn(); } finally { console.log = o; } }
+
+function fakeSession() {
+  const scripts = [];
+  return { scripts, pid: 1,
+    async createScript(src) { const s = { src, handlers: [], unloaded: false, message: { connect: (h) => s.handlers.push(h) },
+      async load() {}, async unload() { s.unloaded = true; }, emit(p) { s.handlers.forEach((h) => h({ type: "send", payload: p })); } };
+      scripts.push(s); return s; },
+    async detach() {} };
+}
+
+(async () => {
+  // ---- splitArgs ----
+  ok(JSON.stringify(splitArgs('"C:\\Games\\Reverse 1999\\tr.json" utf16')) === JSON.stringify(["C:\\Games\\Reverse 1999\\tr.json", "utf16"]), "splitArgs: quoted path with spaces");
+
+  const app = new App(game);
+  app.fc.captures = [[0, "lua_tolstring", "Start Game"], [0, "lua_tolstring", "Score: %d"], [0, "lua_tolstring", "Start Game"]];
+  const trPath = path.join(game, "translations.json");
+
+  // ---- export json (create + merge) ----
+  quiet(() => app.exportTranslations({ out: trPath, lang: "vi" }));
+  let tr = JSON.parse(fs.readFileSync(trPath, "utf8"));
+  ok(tr.strings.length === 2 && tr.metadata.language === "vi", "export json: dedup captures, language set");
+  ok(tr.strings[1].tags.includes("%d"), "export json: tags recorded per entry");
+  tr.strings[0].value = "Bắt đầu trò chơi";
+  fs.writeFileSync(trPath, JSON.stringify(tr));
+  app.fc.captures = [[0, "lua_tolstring", "Options"], [0, "lua_tolstring", "Start Game"]];
+  quiet(() => app.exportTranslations({ out: trPath }));
+  tr = JSON.parse(fs.readFileSync(trPath, "utf8"));
+  ok(tr.strings.length === 3 && tr.strings[0].value === "Bắt đầu trò chơi", "export json: merge keeps finished values, appends new strings");
+
+  // ---- validate ----
+  tr.strings[1].value = "Điểm: %s %d";                       // extra placeholder -> error
+  fs.writeFileSync(trPath, JSON.stringify(tr));
+  let e = await throwsAsync(() => quiet(() => app.cmd_validate('"' + trPath + '"')));
+  ok(e && /validation error/.test(e.message), "validate: extra printf placeholder is an error (throws)");
+  e = await throwsAsync(() => quietAsync(() => app.injectFile(trPath)));
+  ok(e && /validation error/.test(e.message), "inject: refuses a file that fails validation");
+  tr.strings[1].value = "Điểm: %d"; tr.strings[2].value = "Tuỳ chọn";
+  fs.writeFileSync(trPath, JSON.stringify(tr));
+  e = await throwsAsync(() => quiet(() => app.cmd_validate(trPath)));
+  ok(!e, "validate: fixed file passes");
+
+  // ---- csv / po / proxy_tsv from the translation file ----
+  quiet(() => app.exportTranslations({ out: path.join(game, "tr.csv"), from: trPath }));
+  const csv = fs.readFileSync(path.join(game, "tr.csv"), "utf8").replace(/^\uFEFF/, "").trim().split(/\r\n/);
+  ok(csv[0] === "key,value,tags,source_function" && csv[1].startsWith("Start Game,Bắt đầu trò chơi,"), "export csv: 4 real columns incl. value");
+  quiet(() => app.exportTranslations({ out: path.join(game, "tr.po"), from: trPath, lang: "vi" }));
+  const po = fs.readFileSync(path.join(game, "tr.po"), "utf8");
+  ok(!/\\n";/.test(po) && /msgstr "Tuỳ chọn"/.test(po), "export po: valid header lines, msgstr filled");
+  e = await throwsAsync(() => quiet(() => app.exportTranslations({ out: path.join(game, "x.tsv") })));
+  ok(e && /translated pairs/.test(e.message), "export proxy_tsv from raw captures is rejected");
+  const n = quiet(() => app.exportTranslations({ out: path.join(game, "x.tsv"), from: trPath }));
+  ok(fs.readFileSync(path.join(game, "x.tsv"), "utf8").split("\n").filter(Boolean).length === 3, "export proxy_tsv: one line per translated pair");
+
+  // ---- inject keeps capture running; misses collected ----
+  app.fc.session = fakeSession(); app.fc._spawned = false;
+  await quietAsync(() => app.cmd_hook("lua"));
+  await quietAsync(() => app.injectFile(trPath));
+  const [cap, inj] = app.fc.session.scripts;
+  ok(!cap.unloaded && app.fc.scripts.capture === cap && app.fc.scripts.inject === inj, "inject: capture script stays loaded alongside inject script");
+  cap.emit({ type: "string", fn: "lua_tolstring", text: "New quest line" });
+  inj.emit({ type: "miss", fn: "lua_tolstring", text: "New quest line" });
+  ok(app.fc.captures.some((c) => c[2] === "New quest line") && app.fc.misses.length === 1, "inject: captures + untranslated misses both recorded");
+  quiet(() => app.exportTranslations({ out: trPath, from: "untranslated" }));
+  ok(JSON.parse(fs.readFileSync(trPath, "utf8")).strings.some((s) => s.key === "New quest line" && s.value === ""), "export --from untranslated appends missing strings");
+  await quietAsync(() => app.cmd_hook("tag_detect"));
+  ok(app.fc.scripts.inject === inj && !inj.unloaded, "reloading capture hook keeps translations injected");
+  e = await throwsAsync(() => app.cmd_resume());
+  ok(e && /attached, not spawned/.test(e.message), "resume: clear error when process was attached");
+  e = await throwsAsync(() => app.cmd_hook("inject_text"));
+  ok(e && /translate_inject/.test(e.message), "load_hook inject_text is refused");
+
+  // ---- PE exports + DLL proxy ----
+  const ex = pe.getExports(FIXTURE);
+  ok(ex.bits === 64 && ex.exports.map((x) => x.name).join() === "lua_gettop,lua_pushnumber,lua_tolstring", "pe.getExports: names + bits from real DLL");
+  const cand = scanProxyCandidates(game);
+  ok(cand.length === 1 && cand[0].supported[0] === "lua_tolstring", "scanProxyCandidates: finds lua51.dll");
+  const r = new DllProxyGenerator().generate({ originalDll: path.join(game, "lua51.dll"), translationFile: trPath });
+  const out = r.outDir;
+  ok(r.intercepted.join() === "lua_tolstring" && r.forwarded === 2 && r.origName === "lua51_orig.dll", "dll proxy: intercept 1, forward 2");
+  const def = fs.readFileSync(path.join(out, "lua51.def"), "utf8");
+  ok(/lua_gettop=lua51_orig\.lua_gettop @1/.test(def) && /lua_tolstring=proxy_lua_tolstring @3/.test(def), "dll proxy: .def forwards with original ordinals");
+  const cpp = fs.readFileSync(path.join(out, "lua51_proxy.cpp"), "utf8");
+  ok(/extern "C" const char\* proxy_lua_tolstring\(void\* L, int idx, size_t\* len\)/.test(cpp) && /InitOnceExecuteOnce/.test(cpp) && !/decltype/.test(cpp), "dll proxy: real signature, lazy init, no decltype");
+  ok(["build.bat", "install.bat", "uninstall.bat", "README.txt", "na-hook-translations.tsv"].every((f) => fs.existsSync(path.join(out, f))), "dll proxy: build/install/uninstall/readme/tsv written");
+  ok(/vcvarsall\.bat" x64/.test(fs.readFileSync(path.join(out, "build.bat"), "utf8")), "dll proxy: build.bat targets the DLL architecture");
+  e = await throwsAsync(() => new DllProxyGenerator().generate({ originalDll: path.join(game, "lua51.dll"), functions: ["lua_pushnumber"] }));
+  ok(e && /unsupported function/.test(e.message), "dll proxy: refuses functions with unknown signature");
+  const mono = path.join(game, "mono-2.0-bdwgc.dll"); fs.copyFileSync(FIXTURE, mono);
+  e = await throwsAsync(() => new DllProxyGenerator().generate({ originalDll: mono, outDir: path.join(root, "m") }));
+  ok(!e && /lua_gettop=mono_2_0_bdwgc_orig\.lua_gettop/.test(fs.readFileSync(path.join(root, "m", "mono-2.0-bdwgc.def"), "utf8")), "dll proxy: identifier-safe _orig name for dashed DLL names");
+
+  // ---- detect: main exe ranking, IL2CPP, engine false positives ----
+  {
+    const det = require("../src/detect");
+    const mk = (f, extra) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, Buffer.concat([fs.readFileSync(FIXTURE), Buffer.alloc(extra || 0)])); };
+    const u = path.join(root, "Unity Game");
+    mk(path.join(u, "Unity Game.exe")); mk(path.join(u, "UnityCrashHandler64.exe"), 2000000); mk(path.join(u, "_CommonRedist", "vc_redist.x64.exe"), 9000000);
+    mk(path.join(u, "UnityPlayer.dll")); mk(path.join(u, "Unity Game_Data", "Managed", "Assembly-CSharp.dll")); fs.mkdirSync(path.join(u, "MonoBleedingEdge"));
+    let r = det.detect(u);
+    ok(path.basename(r.main_exe) === "Unity Game.exe", "detect: Unity exe beats bigger crash handler / vc_redist");
+    ok(r.engines.join() === "Unity" && r.il2cpp === false, "detect: Unity Mono from layout");
+    const i = path.join(root, "Il2"); mk(path.join(i, "Il2.exe")); mk(path.join(i, "GameAssembly.dll")); mk(path.join(i, "UnityPlayer.dll")); fs.mkdirSync(path.join(i, "Il2_Data", "il2cpp_data"), { recursive: true });
+    ok(det.detect(i).il2cpp === true, "detect: IL2CPP from GameAssembly.dll / il2cpp_data");
+    const n = path.join(root, "Native"); mk(path.join(n, "native.exe")); fs.mkdirSync(path.join(n, "content")); fs.mkdirSync(path.join(n, "config"));
+    ok(!det.detect(n).engines.includes("Unreal"), "detect: content/ + config/ alone is not Unreal");
+    const ue = path.join(root, "UE"); mk(path.join(ue, "Hero.exe")); mk(path.join(ue, "Hero", "Binaries", "Win64", "Hero-Win64-Shipping.exe"), 50000); mk(path.join(ue, "Hero", "Content", "Paks", "Hero-WindowsNoEditor.pak"));
+    r = det.detect(ue);
+    ok(r.engines.includes("Unreal") && /Hero-Win64-Shipping\.exe$/.test(r.main_exe), "detect: Unreal shipping exe chosen over root launcher stub");
+    ok(Array.isArray(r.exe_candidates) && r.exe_candidates.length === 2, "detect: exe_candidates exposed for the agent");
+  }
+
+  // ---- mcp-config never destroys a config ----
+  {
+    const { mergeMcpConfig, normalizeMcpCommand, detectMcpClients } = require("../src/cli");
+    const m = mergeMcpConfig('{"mcpServers":{"other":{"command":"x"}},"theme":"dark"}', { type: "mcpServers", configPath: "c.json" }, ["node", "C:\\a b\\na-hook-mcp.js"]);
+    const j = JSON.parse(m.text);
+    ok(m.ok && j.theme === "dark" && j.mcpServers.other && j.mcpServers["na-hook"].args[0] === "C:\\a b\\na-hook-mcp.js", "mcp-config: merge keeps other servers/settings, path with spaces intact");
+    const bad = mergeMcpConfig('// comment\n{"mcp":{}}', { type: "opencode", configPath: "o.json" }, ["na-hook", "mcp"]);
+    ok(!bad.ok && /Not modified/.test(bad.error) && /"na-hook"/.test(bad.snippet), "mcp-config: unparsable (JSONC) config is refused, snippet offered");
+    ok(JSON.parse(mergeMcpConfig("", { type: "opencode", configPath: "o" }, ["na-hook", "mcp"]).text).mcp["na-hook"].command.join(" ") === "na-hook mcp", "mcp-config: opencode format");
+    ok(normalizeMcpCommand(["na-hook"]).join(" ") === "na-hook mcp" && normalizeMcpCommand(["node", "x/na-hook-mcp.js"]).length === 2, "mcp-config: 'mcp' appended only when needed");
+    const h = path.join(root, "home"); fs.mkdirSync(path.join(h, ".cursor"), { recursive: true }); fs.mkdirSync(path.join(h, ".config", "opencode"), { recursive: true });
+    const ids = detectMcpClients(h, { APPDATA: path.join(h, "none") }, "win32").map((c) => c.id + ":" + path.relative(h, c.configPath).split(path.sep).join("/"));
+    ok(ids.join() === "opencode:.config/opencode/opencode.json,cursor:.cursor/mcp.json", "mcp-config: opencode/cursor global config paths");
+  }
+
+  // ---- MCP end-to-end ----
+  await mcp();
+  fs.rmSync(root, { recursive: true, force: true });
+  console.log("\n" + pass + " passed, " + fail + " failed");
+  process.exit(fail ? 1 : 0);
+})().catch((e) => { console.log("  FAIL " + (e.stack || e)); process.exit(1); });
+
+function mcp() {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [path.join(__dirname, "..", "bin", "na-hook-mcp.js")], { env: Object.assign({}, process.env, { NA_HOOK_DIR: game }), stdio: ["pipe", "pipe", "pipe"] });
+    let buf = ""; const waiters = {}; let id = 0;
+    child.stdout.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); try { const m = JSON.parse(l); if (waiters[m.id]) waiters[m.id](m); } catch (e) {} } });
+    const call = (method, params) => new Promise((r) => { const k = ++id; waiters[k] = r; child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: k, method, params }) + "\n"); });
+    const tool = async (name, args) => { const r = await call("tools/call", { name, arguments: args || {} }); return { err: r.result.isError, text: r.result.content.map((c) => c.text).join("") }; };
+    const timer = setTimeout(() => { fail++; console.log("  FAIL mcp: timeout"); child.kill(); resolve(); }, 30000);
+    (async () => {
+      await call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } });
+      const tl = (await call("tools/list", {})).result.tools;
+      const names = tl.map((t) => t.name);
+      ok(["export_translations", "validate_translations", "dll_proxy_scan", "dll_proxy_generate"].every((n) => names.includes(n)) && !names.includes("dll_proxy_save"), "mcp: new tools listed, dll_proxy_save removed");
+      ok(tl.find((t) => t.name === "load_hook").inputSchema.properties.target.enum.includes("tag_detect"), "mcp: load_hook enum includes tag_detect/unreal/godot");
+      let r = await tool("load_hook", { target: "lua" });
+      ok(r.err === true && /not attached/.test(r.text), "mcp: load_hook without a session reports isError");
+      r = await tool("validate_translations", { translation_file: "translations.json" });
+      ok(r.err === false && /translated/.test(r.text), "mcp: validate_translations (relative path inside dir with spaces)");
+      r = await tool("export_translations", { out_file: "team sheet.csv", source: "translations.json" });
+      ok(r.err === false && fs.existsSync(path.join(game, "team sheet.csv")), "mcp: export_translations csv to a path with spaces");
+      r = await tool("game_profile", {});
+      ok(r.err === false && /GAME PROFILE/.test(r.text) && /My Game/.test(r.text), "mcp: game_profile on a dir with spaces");
+      r = await tool("dll_proxy_scan", {});
+      ok(r.err === false && /lua51\.dll/.test(r.text), "mcp: dll_proxy_scan finds candidate");
+      r = await tool("dll_proxy_generate", { original_dll: "lua51.dll", translation_file: "translations.json", out_dir: "proxy out" });
+      ok(r.err === false && fs.existsSync(path.join(game, "proxy out", "lua51_proxy.cpp")), "mcp: dll_proxy_generate writes the project");
+      r = await tool("translate_inject", { translation_file: "translations.json" });
+      ok(r.err === true, "mcp: translate_inject without a session reports isError");
+      clearTimeout(timer); child.kill(); resolve();
+    })().catch((e) => { fail++; console.log("  FAIL mcp: " + e.message); clearTimeout(timer); child.kill(); resolve(); });
+  });
+}

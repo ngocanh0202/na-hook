@@ -1,340 +1,73 @@
 ---
 name: game-translation-workflow
-description: "Use when translating a Windows game with na-hook. Covers the full 6-step pipeline: profile game -> capture strings with Frida hooks -> detect engine tags -> translate with tag preservation -> inject at runtime -> verify. Also covers DLL Proxy generation for persistent injection without Frida."
+description: "Use when translating an offline Windows game with the na-hook MCP tools: profile the game, capture text with Frida, build and validate translations.json, inject at runtime, iterate on untranslated strings, and optionally generate a DLL proxy for play without Frida."
 ---
 
-# Game Translation Workflow Skill
-
-## Overview
-
-This skill teaches the **na-hook 6-step game translation workflow** for Windows games (offline/single-player only). It combines static analysis, dynamic Frida hooking, tag-aware translation, and runtime injection — plus an optional DLL Proxy path for persistent injection without Frida.
-
-## When to Use
-
-- You have a Windows game to translate to Vietnamese (or other language)
-- Game is offline/single-player (anti-cheat will block/ban Frida/DLL injection)
-- You want a repeatable pipeline: detect → capture → translate → inject → verify
-- You need to preserve engine formatting tags (Unity `$C$`, Unreal `#`, Godot `%`, HTML-like, printf placeholders)
-
-## Core Principle
-
-**Never modify game files on disk.** All operations happen in RAM (Frida) or via proxy DLL (native intercept). The original game binaries remain untouched.
-
----
-
-## The 6-Step Pipeline
-
-```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                    GAME TRANSLATION WORKFLOW (6 STEPS)                  │
-├─────────────────────────────────────────────────────────────────────────┤
-│                                                                         │
-│  1. PROFILE          2. CAPTURE           3. DETECT TAGS               │
-│  ───────────         ─────────            ───────────                  │
-│  na-hook profile     /spawn + /hook       /hook tag_detect             │
-│  --json              /resume              (or run tag analysis)        │
-│  → engine info       → play game          → tag report per string      │
-│  → runtime/arch      → /log + /dump       → classify by engine         │
-│                                                                         │
-│  4. TRANSLATE        5. INJECT            6. VERIFY                    │
-│  ───────────         ─────────            ───────                      │
-│  Edit translations.json                 /inject translations.json      │
-│  AI translates,                          utf8/utf16                    │
-│  preserve tags                           → play game                   │
-│  → validated JSON                         → text is translated         │
-│                                                                         │
-└─────────────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## Step 1: Profile Game (Static Analysis)
-
-**Goal**: Identify engine, runtime, architecture, main exe, import table, large data files.
-
-```bash
-# CLI one-shot (no Frida needed, safe for any game)
-na-hook profile "C:\Games\YourGame" --json > profile.json
-
-# Or in REPL
-na-hook "C:\Games\YourGame"
-fg> /profile --json
-```
-
-**Output (profile.json) contains**:
-```json
-{
-  "tool": "na-hook",
-  "dir": "C:\\Games\\YourGame",
-  "engines": ["Unity"],           // or Unreal, Godot, Electron, Lua
-  "il2cpp": false,                // true = IL2CPP, false = Mono
-  "runtimes": ["Lua", ".NET/Mono"],
-  "arch": "64",
-  "main_exe": "Game.exe",
-  "exe_bits": 64,
-  "imports": {
-    "total": 142,
-    "lua": ["lua_tolstring", "lua_tostring", ...],
-    "mono": ["mono_string_new", ...]
-  },
-  "data_files": [
-    {"file": "Data/data.unity3d", "size_kb": 524288},
-    {"file": "Data/Managed/Assembly-CSharp.dll", "size_kb": 2048}
-  ],
-  "advice": [
-    "Lua runtime detected -> /spawn Game.exe, then /hook lua, then /resume...",
-    "Unity Mono detected -> /spawn Game.exe, /hook unity_mono, /resume."
-  ]
-}
-```
-
-**If no engine detected**: Fallback to `/files` → `/pe <exe>` → `/strings <file>` → `/hook_exports`.
-
----
-
-## Step 2: Capture Strings (Dynamic Frida)
-
-**Goal**: Run game with Frida, hook string functions, play through content, dump captured text.
-
-### Choose the right hook:
-
-| Engine / Runtime | Hook Command | Target Functions |
-|------------------|--------------|------------------|
-| Lua (R1999, Genshin, HSR) | `/hook lua` | `lua_tolstring`, `lua_tostring`, `luaL_checklstring` |
-| Unity Mono | `/hook unity_mono` | `mono_string_new`, `mono_string_new_len` |
-| Unreal C++ | `/hook unreal` | `FString::ToWide`, `FString::ToAnsi` |
-| Godot (GDNative) | `/hook godot` | `godot_print`, `godot_push_error` |
-| Unknown / Custom | `/hook generic` | Auto-detects `*string*`, `*localiz*` exports |
-| Specific exports | `/hook_exports fn1,fn2 --arg 1 --enc utf16` | Any exported function |
-
-### Full capture session:
-
-```bash
-na-hook "C:\Games\YourGame"
-fg> /spawn Game.exe          # or /attach Game.exe if already running
-fg> /hook lua                # or unity_mono, unreal, godot, generic, auto
-fg> /resume
-    # --- PLAY GAME: go through dialogues, menus, item descriptions ---
-fg> /log 100                 # review recent captures
-fg> /search keyword          # find specific strings
-fg> /dump captured.tsv       # export TSV: function<TAB>text
-```
-
-**Output (captured.tsv)**:
-```
-lua_tolstring	The clock has stopped.
-lua_tolstring	Timekeeper, we must go.
-lua_tolstring	Score: %d points
-```
-
----
-
-## Step 3: Detect Engine Tags
-
-**Goal**: Identify formatting tags in captured strings so translations preserve them.
-
-```bash
-fg> /hook tag_detect
-    # Plays through game again, or re-analyzes existing captures
-fg> /log 50
-```
-
-**Tag patterns detected**:
-- **Placeholders**: `{0}`, `{1}`, `%s`, `%d`, `%0.2f`
-- **Escapes**: `\n`, `\r`, `\t`
-- **Unity rich text**: `$C$...$C$`, `$S$...$S$`
-- **Unreal**: `#...#`, `##...##`
-- **Godot**: `%...%`, `%%...%%`
-- **HTML-like**: `<br>`, `<size=24>`, `</size>`, `<color=red>`
-- **BBCode-style**: `[color=red]`, `[/color]`, `[font=Arial]`
-
-**Output**: Each string tagged with its engine-specific markers.
-
----
-
-## Step 4: Translate with Tag Preservation
-
-**Goal**: Create `translations.json` with translations that keep all tags intact.
-
-### Export captures to translation template:
-
-```bash
-# In REPL after captures:
-fg> /dump translations.json    # exports JSON with tags preserved
-```
-
-**Or use TranslateModule directly** (Node.js):
-```javascript
-const { TranslateModule } = require('./src/translate');
-const t = new TranslateModule();
-t.exportJSON(captures, 'translations.json');
-```
-
-### translations.json format:
-
-```json
-{
-  "metadata": {
-    "tool": "na-hook",
-    "created": "2026-11-27T10:00:00.000Z",
-    "language": "vi",
-    "format_version": "1.0"
-  },
-  "strings": [
-    { "key": "The clock has stopped.", "value": "Đồng hồ đã dừng lại.", "tags": [], "source_fn": "lua_tolstring" },
-    { "key": "$C$Timekeeper, we must go.$C$", "value": "$C$Người giữ thời gian, chúng ta phải đi.$C$", "tags": ["$C$"], "source_fn": "lua_tolstring" },
-    { "key": "Score: %d points", "value": "Điểm: %d", "tags": ["%d"], "source_fn": "lua_tolstring" },
-    { "key": "[color=red]Warning[/color]", "value": "[color=red]Cảnh báo[/color]", "tags": ["[color=red]", "[/color]"], "source_fn": "lua_tolstring" }
-  ]
-}
-```
-
-### Validation before inject:
-
-```bash
-fg> /validate translations.json
-# Or: node -e "const {TranslateModule}=require('./src/translate'); const t=new TranslateModule(); console.log(JSON.stringify(t.validate(t.importJSON('translations.json')),null,2))"
-```
-
-**Validation checks**:
-- ✅ Non-empty key and value
-- ✅ Tag balance: every tag in key exists in value
-- ✅ No duplicate keys
-- ⚠️ Warning: value > 3x key length (UI overflow risk)
-
----
-
-## Step 5: Inject at Runtime
-
-### Option A: Frida Injection (temporary, per-session)
-
-```bash
-fg> /inject translations.json utf8
-    # or: /translate translations.json (default utf8)
-    # encoding: utf8 | utf16 (match game's internal string encoding)
-```
-
-**How it works**: `inject_text.js` hook replaces strings at display layer:
-- Lua: intercepts `lua_tolstring` return value
-- Unity Mono: intercepts `mono_string_new` argument
-- Unreal: intercepts `FString::ToWide` return value
-- Generic: intercepts `DrawTextA`, `TextOutA`, `ExtTextOutA`
-
-### Option B: DLL Proxy (persistent, no Frida needed)
-
-```bash
-# Generate C++ DLL proxy source
-fg> /dll-proxy translations.cpp lua_tolstring,lua_tostring
-
-# Or via MCP (AI agent):
-# dll_proxy_generate { functions: ["lua_tolstring", "lua_tostring"], translation_file: "translations.json" }
-# dll_proxy_save { cpp_source: "...", output_path: "proxy.cpp", create_build_script: true }
-```
-
-**Build the DLL** (Windows):
-```cmd
-# MSVC (Visual Studio)
-cl /LD /O2 /Fe:proxy.dll proxy.cpp
-
-# MinGW
-g++ -shared -O2 -o proxy.dll proxy.cpp -lstdc++
-```
-
-**Deploy**: Place `proxy.dll` + `translations.json` next to `Game.exe`. Launch game normally — strings replaced automatically.
-
----
-
-## Step 6: Verify & Iterate
-
-1. **Play game** → confirm Vietnamese text appears, tags render correctly
-2. **Check for issues**:
-   - Missing translations → add to `translations.json`, re-inject
-   - Tag corruption → validate tag balance, fix translation
-   - UI overflow → shorten translation or adjust UI (out of scope)
-   - Crashes → check encoding (utf8 vs utf16), hook stability
-3. **Export final deliverables**:
-   - `translations.json` (for Frida injection)
-   - `translations.csv` (for spreadsheet collaboration)
-   - `translations.po` (for Crowdin/Weblate/POEditor)
-   - `proxy.dll` + `translations.json` (for DLL Proxy distribution)
-
----
-
-## Common Engine-Specific Notes
-
-### Unity IL2CPP
-- **Frida hooks DON'T WORK** (no `mono_*` exports)
-- Use **AssetRipper** to dump asset bundles → translate `.txt`/`.json` assets → repack
-- na-hook only used for `/profile` to confirm IL2CPP
-
-### Anti-Cheat Games
-- **EAC, BattlEye, Vanguard** → inject will be blocked/ban account
-- **Only use on offline/single-player games**
-
-### Encoding Issues
-- Game uses UTF-16 internally → use `/inject translations.json utf16`
-- Game uses ANSI/CP1252 → use `/hook_exports ... --enc ansi`
-- Test both if unsure
-
----
-
-## MCP Server Integration (AI Agent Workflow)
-
-Start MCP server:
-```bash
-na-hook mcp
-```
-
-Configure in Claude Code / opencode / Hermes:
-```json
-{ "mcpServers": { "na-hook": { "command": "na-hook", "args": ["mcp"] } } }
-```
-
-**AI agent conversation flow**:
-1. *"Profile game at D:\Games\X"* → calls `game_profile`
-2. *"Follow the advice to capture strings"* → `frida_spawn` → `load_hook` → `frida_resume`
-3. *"Get captures and export to translation file"* → `get_captures` → `dump_captures`
-4. *"Translate and inject"* → AI translates → `translate_inject`
-
----
-
-## Quick Reference: CLI Commands
-
-| Phase | Command | Purpose |
-|-------|---------|---------|
-| **Profile** | `na-hook profile "dir" --json` | Full static analysis (no Frida) |
-| | `/profile [path] [--json]` | In REPL |
-| **Capture** | `/spawn <exe> [args]` | Launch with Frida (paused) |
-| | `/attach <name\|pid>` | Attach to running process |
-| | `/hook <lua\|unity_mono\|unreal\|godot\|generic\|auto>` | Load hook script |
-| | `/hook_exports <names> [--arg N] [--enc ansi\|utf16]` | Hook arbitrary exports |
-| | `/resume` | Resume paused process |
-| | `/log [n]` | View last N captures |
-| | `/dump <file.tsv\|.json\|.csv\|.po>` | Export captures |
-| **Tags** | `/hook tag_detect` | Detect engine formatting tags |
-| **Translate** | `/inject <file.json> [utf8\|utf16]` | Inject translations via Frida |
-| | `/translate <file.json>` | Alias for inject (utf8 default) |
-| | `/validate <file.json>` | Validate translation pairs |
-| **DLL Proxy** | `/dll-proxy <out.cpp> <fn1,fn2,...>` | Generate C++ DLL proxy source |
-| **MCP Tools** | `game_profile`, `frida_spawn`, `load_hook`, `frida_resume`, `get_captures`, `dump_captures`, `translate_inject`, `dll_proxy_generate`, `dll_proxy_save`, `translate_list_hooks` | AI agent control |
-
----
-
-## Anti-Patterns to Avoid
-
-| ❌ Don't | ✅ Do |
-|----------|-------|
-| Modify game `.exe`/`.dll` on disk | Use Frida (RAM) or DLL Proxy (side-by-side) |
-| Translate without tag detection | Run `/hook tag_detect` first |
-| Skip validation | Always `/validate` before inject |
-| Use Frida on online games | Only offline/single-player |
-| Assume UTF-8 encoding | Test both `utf8` and `utf16` |
-| Overwrite strings in-place (C++) | Allocate new memory, return new pointer |
-
----
-
-## Related Skills
-
-- **systematic-debugging** — when injection fails or game crashes
-- **test-driven-development** — when adding new hook scripts for unsupported engines
-- **writing-plans** — when planning translation for a new game with unknown engine
+# Game Translation Workflow (na-hook MCP)
+
+Only for offline / single-player games. Never on games with anti-cheat (EAC, BattlEye, Vanguard...).
+Every tool returns `isError: true` on failure: stop, read the message, fix the cause; do not continue as if it worked.
+
+## 0. Decide the route first
+
+Call `game_profile` and read engines, `il2cpp`, runtimes, imports, `main_exe` and `exe_candidates`. If the notes say the main exe is ambiguous, ask the user which exe starts the game.
+
+| Profile says | Route |
+|---|---|
+| Lua runtime / `lua_*` imports or a Lua DLL | Frida: `load_hook lua`. Persistent: DLL proxy |
+| Unity Mono (`il2cpp: false`) | Frida: `load_hook unity_mono` (only strings created through native API). Asset text: recommend XUnity.AutoTranslator |
+| Unity IL2CPP | na-hook cannot capture well. Recommend XUnity.AutoTranslator / AssetRipper and stop |
+| Unreal / Godot | Hooks are experimental. Prefer file-level localization (`.locres`, `.translation` / CSV in `.pck`) |
+| Unknown | `pe_info` on the exe, `list_files` + `extract_strings` on big data files, then `hook_exports` |
+
+## 1. Capture (needs the human)
+
+1. `frida_spawn {exe}` (or `frida_attach` if already running)
+2. `load_hook {target}` (`auto` picks by profile; `tag_detect` = capture + tag classification)
+3. `frida_resume`
+4. Ask the user to play through menus, dialogue, item/skill descriptions, settings. You cannot play.
+5. `get_captures {limit: 100}`; if empty: wrong hook / static linking; go back to step 0 fallbacks.
+
+## 2. Build the translation file
+
+`export_translations {out_file: "translations.json", language: "vi"}`
+
+- Merges: new strings are appended, existing `value`s are never overwritten. Safe to repeat.
+- Entry: `{ "key": "Score: %d", "value": "", "tags": ["%d"], "source_fn": "lua_tolstring" }`
+
+## 3. Translate (your job)
+
+- Work in batches of 50 to 100 entries; edit only `value`; never change `key`.
+- Keep every token of `key` exactly, same count: `{0}` `{0:N0}` `{name}` `%s` `%d` `%.2f` `%1$s` `%%` `\n` `[color=...]` `[/color]` `[b]` `<color=...>` `</size>` `<br/>` `</>`.
+- Keep a glossary (character names, places, skills, pronoun choices) in the per-game agent doc and apply it consistently.
+- Keys with placeholders are templates: `"Score: %d"` -> `"Điểm: %d"` also translates `Score: 120` at runtime (Frida inject only, not the DLL proxy). When untranslated captures show many variants of one sentence with different numbers/names, add ONE template key instead of every variant.
+- Keep UI labels short (buttons, tabs): a value much longer than the key overflows.
+- Leave `value` empty when unsure (it is simply not injected); do not invent.
+- After each batch: `validate_translations {translation_file}`. Errors (placeholder mismatch, duplicate key) must be fixed; warnings must be reviewed.
+
+## 4. Inject and iterate
+
+1. `translate_inject {translation_file}` (validates first; refuses on errors)
+2. Ask the user to check in game. Report: boxes instead of letters = font lacks Vietnamese glyphs (na-hook cannot fix fonts); cut-off text = shorten.
+3. `get_captures {source: "untranslated"}` lists strings shown since injection that have no translation.
+4. `export_translations {out_file: "translations.json", source: "untranslated"}`, translate, validate, `translate_inject` again (reloads in place; capture hook keeps running).
+
+## 5. Optional: DLL proxy (play without Frida)
+
+1. `dll_proxy_scan`: lists DLLs exporting `lua_tolstring`, `luaL_checklstring`, `mono_string_new`, `mono_string_new_len`, `mono_string_new_wrapper`. Empty = API linked statically, proxy impossible.
+2. `dll_proxy_generate {original_dll, translation_file}` writes `<name>_proxy.cpp`, `<name>.def` (forwards every other export), `build.bat`, `install.bat`, `uninstall.bat`, `na-hook-translations.tsv`.
+3. The user (on Windows) runs `build.bat` (MSVC or MinGW-w64), then `install.bat` (renames the game DLL to `<name>_orig.dll`; reversible with `uninstall.bat`), launches the game, and checks `na-hook-proxy.log`.
+4. Later updates: `export_translations {out_file: "<proxy dir>/na-hook-translations.tsv", source: "translations.json"}` and copy it next to the game DLL.
+
+Tell the user clearly: the proxy changes one file in the game folder, a game update or file verification restores the original, and only calls crossing the DLL boundary are translated.
+
+## Keep state
+
+Copy `docs/game-translation-agent-template.md` to `docs/<game>-translation-agent.md` and update it after each step (route chosen, hook, glossary, progress from `validate_translations`, open issues) so a later session can resume.
+
+## Do not
+
+- Call tools or commands that are not in the tool list.
+- Translate without the user having played the relevant content (nothing to capture).
+- Inject a file that fails validation.
+- Use on online games.

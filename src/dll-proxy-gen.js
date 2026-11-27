@@ -1,262 +1,343 @@
 "use strict";
-// DLL Proxy Generator for na-hook game translation workflow.
-// Generates C++ DLL source code that intercepts game string functions
-// and replaces them with translated strings at runtime (no Frida needed).
+// DLL proxy generator (no Frida at play time).
+//
+// How it works ("DLL proxying"):
+//   1. The game loads e.g. lua51.dll from its folder.
+//   2. We rename the real file to lua51_orig.dll and drop our proxy in as lua51.dll.
+//   3. The proxy exports *every* symbol of the original. Most are plain forwarders
+//      (lua51.dll!lua_pushnumber -> lua51_orig.dll!lua_pushnumber, resolved by the
+//      Windows loader, zero overhead). Only functions with a known signature are
+//      implemented by us: they call the original and swap text using a
+//      translation table (na-hook-translations.tsv next to the DLL).
+//
+// Limits: only calls that cross the DLL boundary are intercepted (calls *inside*
+// the original DLL are not); the game must load the library as a separate DLL
+// (statically linked Lua has nothing to proxy).
 
 const fs = require("fs");
 const path = require("path");
+const pe = require("./pe");
+const { TranslateModule } = require("./translate");
+
+const TSV_NAME = "na-hook-translations.tsv";
+const LOG_NAME = "na-hook-proxy.log";
+
+// Functions we know how to intercept safely (all __cdecl on x86).
+const SUPPORTED = {
+  lua_tolstring: {
+    typedef: "const char* (*)(void* L, int idx, size_t* len)",
+    body: (o) => `extern "C" const char* proxy_lua_tolstring(void* L, int idx, size_t* len) {
+  ensureInit();
+  size_t n = 0;
+  const char* s = ${o}(L, idx, &n);
+  if (len) *len = n;
+  const std::string* t = lookup(s, n);
+  if (!t) return s;
+  if (len) *len = t->size();
+  return t->c_str();   // stored in g_map, valid for the process lifetime
+}`,
+  },
+  luaL_checklstring: {
+    typedef: "const char* (*)(void* L, int arg, size_t* len)",
+    body: (o) => `extern "C" const char* proxy_luaL_checklstring(void* L, int arg, size_t* len) {
+  ensureInit();
+  size_t n = 0;
+  const char* s = ${o}(L, arg, &n);
+  if (len) *len = n;
+  const std::string* t = lookup(s, n);
+  if (!t) return s;
+  if (len) *len = t->size();
+  return t->c_str();
+}`,
+  },
+  mono_string_new: {
+    typedef: "void* (*)(void* domain, const char* text)",
+    body: (o) => `extern "C" void* proxy_mono_string_new(void* domain, const char* text) {
+  ensureInit();
+  const std::string* t = text ? lookup(text, strlen(text)) : nullptr;
+  return ${o}(domain, t ? t->c_str() : text);
+}`,
+  },
+  mono_string_new_len: {
+    typedef: "void* (*)(void* domain, const char* text, unsigned int len)",
+    body: (o) => `extern "C" void* proxy_mono_string_new_len(void* domain, const char* text, unsigned int len) {
+  ensureInit();
+  const std::string* t = lookup(text, len);
+  if (t) return ${o}(domain, t->c_str(), (unsigned int)t->size());
+  return ${o}(domain, text, len);
+}`,
+  },
+  mono_string_new_wrapper: {
+    typedef: "void* (*)(const char* text)",
+    body: (o) => `extern "C" void* proxy_mono_string_new_wrapper(const char* text) {
+  ensureInit();
+  const std::string* t = text ? lookup(text, strlen(text)) : nullptr;
+  return ${o}(t ? t->c_str() : text);
+}`,
+  },
+};
+
+function cIdent(s) { return String(s).replace(/[^A-Za-z0-9_]/g, "_"); }
+function wlit(s) { return "L\"" + String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + "\""; }
 
 class DllProxyGenerator {
   constructor() {}
 
+  /** Which of `exports` (names) we can intercept. */
+  supportedIn(exportNames) { return Object.keys(SUPPORTED).filter((f) => exportNames.includes(f)); }
+
   /**
-   * Generate C++ source for a DLL proxy.
-   * @param {string[]} functions - Array of function names to intercept
-   * @param {string} translationJsonPath - Path to the translation JSON file
-   * @returns {string} C++ source code
+   * Generate a complete proxy project.
+   * @param {object} o
+   *   originalDll      path to the game's real DLL (e.g. ...\lua51.dll)  [required]
+   *   functions        names to intercept (default: every supported one it exports)
+   *   translationFile  translations.json -> written as na-hook-translations.tsv
+   *   outDir           output folder (default: <dll dir>/na-hook-proxy)
+   * @returns summary { outDir, dllName, origName, bits, intercepted, forwarded, noname, files, warnings }
    */
-  generate(functions, translationJsonPath) {
-    const lines = [];
-    lines.push("// na-hook DLL Proxy — Auto-generated");
-    lines.push("// ============================================");
-    lines.push("// This DLL intercepts game string functions and replaces them with translations.");
-    lines.push("// Place the compiled .dll next to the game executable.");
-    lines.push("//");
-    lines.push("// BUILD INSTRUCTIONS:");
-    lines.push('//   MSVC (Visual Studio):');
-    lines.push("//     cl /LD /Fe:" + this._safeName(functions) + " " + path.basename(__filename));
-    lines.push("//   MinGW:");
-    lines.push("//     g++ -shared -o " + this._safeName(functions) + ".dll " + path.basename(__filename) + " -lstdc++");
-    lines.push("//   Or open in Visual Studio: File > New > Project > Visual C++ > Windows Desktop > DLL");
-    lines.push("//");
-    lines.push("// USAGE:");
-    lines.push("//   1. Place translations.json next to the game exe (or adjust path below)");
-    lines.push("//   2. Drop this .dll next to the game exe");
-    lines.push("//   3. Launch the game — strings will be replaced automatically");
-    lines.push("// ============================================");
-    lines.push("");
-    lines.push("#include <windows.h>");
-    lines.push("#include <string>");
-    lines.push("#include <map>");
-    lines.push("#include <fstream>");
-    lines.push("#include <sstream>");
-    lines.push("#include <algorithm>");
-    lines.push("#include <vector>");
-    lines.push("");
-    lines.push("using namespace std;");
-    lines.push("");
-    lines.push("// Translation map: original text -> translated text");
-    lines.push("static map<wstring, wstring> g_translationMap;");
-    lines.push("static bool g_loaded = false;");
-    lines.push("");
+  generate(o) {
+    if (!o || !o.originalDll) throw new Error("originalDll is required (path to the game DLL to proxy, e.g. lua51.dll)");
+    const dllPath = path.resolve(o.originalDll);
+    if (!fs.existsSync(dllPath)) throw new Error("DLL not found: " + dllPath);
+    const ex = pe.getExports(dllPath);
+    if (!ex.exports.length) throw new Error("no named exports in " + path.basename(dllPath) + " — nothing to proxy");
+    const names = ex.exports.map((e) => e.name);
+    const warnings = [];
 
-    // Function pointer declarations
-    for (const fn of functions) {
-      lines.push("static decltype(&" + fn + ") g_orig_" + this._safeFn(fn) + " = nullptr;");
+    let fns = Array.isArray(o.functions) && o.functions.length ? o.functions.slice() : this.supportedIn(names);
+    for (const f of fns) {
+      if (!SUPPORTED[f]) throw new Error("unsupported function '" + f + "' (signature unknown). Supported: " + Object.keys(SUPPORTED).join(", "));
+      if (!names.includes(f)) throw new Error("'" + f + "' is not exported by " + path.basename(dllPath));
     }
-    lines.push("");
-    lines.push("// ---- Minimal JSON parser (no external deps) ----");
-    lines.push("");
+    if (!fns.length) throw new Error(path.basename(dllPath) + " exports none of the supported functions (" + Object.keys(SUPPORTED).join(", ") + ")");
 
-    // JSON parser
-    lines.push("static string trim(const string& s) {");
-    lines.push('  size_t start = s.find_first_not_of(" \\t\\r\\n");');
-    lines.push("  if (start == string::npos) return \"\";");
-    lines.push('  size_t end = s.find_last_not_of(" \\t\\r\\n");');
-    lines.push("  return s.substr(start, end - start + 1);");
-    lines.push("}");
-    lines.push("");
+    const dllName = path.basename(dllPath);                 // lua51.dll
+    const base = dllName.replace(/\.dll$/i, "");            // lua51
+    const origBase = cIdent(base) + "_orig";                // lua51_orig (identifier-safe for .def forwarders)
+    const origName = origBase + ".dll";
+    const outDir = path.resolve(o.outDir || path.join(path.dirname(dllPath), "na-hook-proxy"));
+    fs.mkdirSync(outDir, { recursive: true });
 
-    // unescapeJsonString
-    lines.push("static wstring unescapeJsonString(const string& s) {");
-    lines.push("  wstring result;");
-    lines.push("  for (size_t i = 0; i < s.size(); i++) {");
-    lines.push("    if (s[i] == '\\\\' && i + 1 < s.size()) {");
-    lines.push("      i++; // skip backslash");
-    lines.push("      switch (s[i]) {");
-    lines.push('        case \'"\': result += L\'"\' ; break;');
-    lines.push("        case '\\\\': result += L'\\\\'; break;");
-    lines.push("        case 'n': result += L'\\n'; break;");
-    lines.push("        case 'r': result += L'\\r'; break;");
-    lines.push("        case 't': result += L'\\t'; break;");
-    lines.push("        default: result += s[i]; break;");
-    lines.push("      }");
-    lines.push("    } else {");
-    lines.push("      result += (wchar_t)s[i];");
-    lines.push("    }");
-    lines.push("  }");
-    lines.push("  return result;");
-    lines.push("}");
-    lines.push("");
+    const files = {};
+    files[base + "_proxy.cpp"] = this._cpp({ fns, origName, dllName });
+    files[base + ".def"] = this._def({ ex, fns, base, origBase, warnings });
+    files["build.bat"] = this._buildBat({ base, bits: ex.bits });
+    files["install.bat"] = this._installBat({ dllName, origName, gameDir: path.dirname(dllPath) });
+    files["uninstall.bat"] = this._uninstallBat({ dllName, origName, gameDir: path.dirname(dllPath) });
+    files["README.txt"] = this._readme({ dllName, origName, fns, bits: ex.bits });
 
-    // loadTranslations
-    lines.push("static bool loadTranslations(const string& filepath) {");
-    lines.push("  ifstream file(filepath);");
-    lines.push("  if (!file.is_open()) return false;");
-    lines.push("  string content((istreambuf_iterator<char>(file)), istreambuf_iterator<char>());");
-    lines.push("  file.close();");
-    lines.push("");
-    lines.push("  // Find all \"key\": \"value\" pairs inside strings[] array");
-    lines.push("  size_t pos = 0;");
-    lines.push("  while (pos < content.size()) {");
-    lines.push('    size_t keyStart = content.find(\'"\', pos);');
-    lines.push("    if (keyStart == string::npos) break;");
-    lines.push('    size_t keyEnd = content.find(\'"\', keyStart + 1);');
-    lines.push("    if (keyEnd == string::npos) break;");
-    lines.push("    string keyStr = content.substr(keyStart + 1, keyEnd - keyStart - 1);");
-    lines.push('    size_t valStart = content.find(\'"\', keyEnd + 1);');
-    lines.push("    if (valStart == string::npos) break;");
-    lines.push('    size_t valEnd = content.find(\'"\', valStart + 1);');
-    lines.push("    if (valEnd == string::npos) break;");
-    lines.push("    string valStr = content.substr(valStart + 1, valEnd - valStart - 1);");
-    lines.push("");
-    lines.push("    if (!keyStr.empty() && !valStr.empty()) {");
-    lines.push("      g_translationMap[unescapeJsonString(keyStr)] = unescapeJsonString(valStr);");
-    lines.push("    }");
-    lines.push("    pos = valEnd + 1;");
-    lines.push("  }");
-    lines.push("");
-    lines.push("  return !g_translationMap.empty();");
-    lines.push("}");
-    lines.push("");
+    let tsvCount = null;
+    if (o.translationFile) {
+      const t = new TranslateModule();
+      const entries = t.readFile(path.resolve(o.translationFile)).strings;
+      tsvCount = t.exportProxyTSV(entries, path.join(outDir, TSV_NAME));
+    } else warnings.push("no translation file given: create " + TSV_NAME + " later with export_translations (format proxy_tsv)");
 
-    // String conversion helpers
-    lines.push("// ---- String conversion helpers ----");
-    lines.push("");
-    lines.push("static wstring utf8ToWide(const string& utf8) {");
-    lines.push('  if (utf8.empty()) return L"";');
-    lines.push("  int len = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);");
-    lines.push('  if (len <= 1) return L"";');
-    lines.push("  wstring wide(len, L'\\0');");
-    lines.push("  MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, &wide[0], len);");
-    lines.push("  return wide.substr(0, wide.size() - 1); // remove trailing null");
-    lines.push("}");
-    lines.push("");
-    lines.push("static string wideToUtf8(const wstring& wide) {");
-    lines.push('  if (wide.empty()) return "";');
-    lines.push("  int len = WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, nullptr, 0, nullptr, nullptr);");
-    lines.push('  if (len <= 1) return "";');
-    lines.push("  string utf8(len, '\\0');");
-    lines.push("  WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, &utf8[0], len, nullptr, nullptr);");
-    lines.push("  return utf8.substr(0, utf8.size() - 1);");
-    lines.push("}");
-    lines.push("");
+    for (const [n, c] of Object.entries(files)) fs.writeFileSync(path.join(outDir, n), c.replace(/\r?\n/g, "\r\n"), "utf8");
+    if (ex.dll && ex.dll.toLowerCase() !== dllName.toLowerCase()) warnings.push("export table names the DLL '" + ex.dll + "' (file is " + dllName + ")");
 
-    // Proxy functions
-    lines.push("// ---- Proxy functions ----");
-    lines.push("");
-    const proxies = functions.map((fn) => this._generateProxy(fn)).join("\n\n");
-    lines.push(proxies);
-    lines.push("");
+    return { outDir, dllName, origName, bits: ex.bits, intercepted: fns,
+             forwarded: names.length - fns.length, noname: ex.noname.length,
+             translations: tsvCount, files: Object.keys(files).concat(tsvCount != null ? [TSV_NAME] : []), warnings };
+  }
 
-    // DllMain
-    lines.push("// ---- DLL Entry Point ----");
-    lines.push("");
-    lines.push("BOOL WINAPI DllMain(HMODULE hModule, DWORD reason, LPVOID) {");
-    lines.push("  if (reason == DLL_PROCESS_ATTACH) {");
-    lines.push("    DisableThreadLibraryCalls(hModule);");
-    lines.push("");
+  _cpp({ fns, origName, dllName }) {
+    const decl = fns.map((f) => `typedef ${SUPPORTED[f].typedef.replace("(*)", "(*t_" + f + ")")};\nstatic t_${f} o_${f} = nullptr;`).join("\n");
+    const resolve = fns.map((f) => `    o_${f} = (t_${f})GetProcAddress(g_orig, "${f}");\n    if (!o_${f}) logf("missing export in original: ${f}");`).join("\n");
+    const bodies = fns.map((f) => SUPPORTED[f].body("o_" + f)).join("\n\n");
+    return `// na-hook DLL proxy for ${dllName} — generated, do not edit by hand.
+// Forwards every export to ${origName}; intercepts: ${fns.join(", ")}.
+// Translations: ${TSV_NAME} (UTF-8, key<TAB>value per line) next to this DLL.
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <cstdio>
+#include <cstdarg>
+#include <cstring>
+#include <string>
+#include <unordered_map>
 
-    // Function resolution lines - use $ as literal in C++
-    for (const fn of functions) {
-      const safe = this._safeFn(fn);
-      lines.push('    g_orig_' + safe + ' = (decltype(&' + fn + '))GetProcAddress(GetModuleHandle(nullptr), "' + fn + '");');
+static HMODULE g_self = nullptr;
+static HMODULE g_orig = nullptr;
+static INIT_ONCE g_once = INIT_ONCE_STATIC_INIT;
+static std::unordered_map<std::string, std::string> g_map;   // read-only after init
+static std::wstring g_dir;
+
+${decl}
+
+static void logf(const char* fmt, ...) {
+  FILE* f = _wfopen((g_dir + L"\\\\${LOG_NAME}").c_str(), L"ab");
+  if (!f) return;
+  va_list ap; va_start(ap, fmt); vfprintf(f, fmt, ap); va_end(ap);
+  fputs("\\r\\n", f); fclose(f);
+}
+
+static std::string unescape(const std::string& s) {
+  std::string r; r.reserve(s.size());
+  for (size_t i = 0; i < s.size(); i++) {
+    if (s[i] == '\\\\' && i + 1 < s.size()) {
+      char c = s[++i];
+      r += (c == 'n') ? '\\n' : (c == 't') ? '\\t' : (c == 'r') ? '\\r' : c;
+    } else r += s[i];
+  }
+  return r;
+}
+
+static size_t loadTranslations(const std::wstring& file) {
+  FILE* f = _wfopen(file.c_str(), L"rb");
+  if (!f) return 0;
+  std::string data; char buf[65536]; size_t n;
+  while ((n = fread(buf, 1, sizeof buf, f)) > 0) data.append(buf, n);
+  fclose(f);
+  if (data.size() >= 3 && (unsigned char)data[0] == 0xEF && (unsigned char)data[1] == 0xBB && (unsigned char)data[2] == 0xBF) data.erase(0, 3);
+  size_t pos = 0;
+  while (pos < data.size()) {
+    size_t eol = data.find('\\n', pos); if (eol == std::string::npos) eol = data.size();
+    std::string line = data.substr(pos, eol - pos); pos = eol + 1;
+    if (!line.empty() && line.back() == '\\r') line.pop_back();
+    size_t tab = line.find('\\t');
+    if (tab == std::string::npos || tab == 0 || tab + 1 >= line.size()) continue;
+    g_map[unescape(line.substr(0, tab))] = unescape(line.substr(tab + 1));
+  }
+  return g_map.size();
+}
+
+static BOOL CALLBACK initOnce(PINIT_ONCE, PVOID, PVOID*) {
+  wchar_t p[MAX_PATH * 4];
+  DWORD len = GetModuleFileNameW(g_self, p, (DWORD)(sizeof p / sizeof p[0]));
+  std::wstring self(p, len);
+  size_t slash = self.find_last_of(L"\\\\/");
+  g_dir = (slash == std::wstring::npos) ? L"." : self.substr(0, slash);
+  g_orig = LoadLibraryW((g_dir + ${wlit("\\" + origName)}).c_str());
+  if (!g_orig) { logf("FATAL: cannot load ${origName} (error %lu)", GetLastError()); return TRUE; }
+${resolve}
+  size_t count = loadTranslations(g_dir + ${wlit("\\" + TSV_NAME)});
+  logf("na-hook proxy ready: %u translations, intercepting ${fns.join(", ")}", (unsigned)count);
+  return TRUE;
+}
+
+// Lazy init on first intercepted call (never LoadLibrary inside DllMain).
+static void ensureInit() { InitOnceExecuteOnce(&g_once, initOnce, nullptr, nullptr); }
+
+static const std::string* lookup(const char* s, size_t n) {
+  if (!s || !n || g_map.empty()) return nullptr;
+  auto it = g_map.find(std::string(s, n));
+  return it == g_map.end() ? nullptr : &it->second;
+}
+
+${bodies}
+
+BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
+  if (reason == DLL_PROCESS_ATTACH) { g_self = h; DisableThreadLibraryCalls(h); }
+  return TRUE;
+}
+`;
+  }
+
+  _def({ ex, fns, base, origBase, warnings }) {
+    const L = [`LIBRARY "${base}"`, "EXPORTS"];
+    for (const e of ex.exports) {
+      if (!/^[A-Za-z_?@$][A-Za-z0-9_?@$]*$/.test(e.name)) { warnings.push("skipped export with unusual name: " + e.name); continue; }
+      const target = fns.includes(e.name) ? "proxy_" + e.name : origBase + "." + e.name;
+      L.push(`  ${e.name}=${target} @${e.ordinal}`);
     }
-    lines.push("");
-
-    // Load translations
-    lines.push("    char exePath[MAX_PATH];");
-    lines.push("    GetModuleFileNameA(hModule, exePath, MAX_PATH);");
-    lines.push("    string exeDir = string(exePath);");
-    lines.push("    size_t slashPos = exeDir.rfind(\'\\\\\');");
-    lines.push("    if (slashPos != string::npos) exeDir = exeDir.substr(0, slashPos);");
-    lines.push('    string translationPath = exeDir + "/" + "' + translationJsonPath + '";');
-    lines.push("    loadTranslations(translationPath);");
-    lines.push("  }");
-    lines.push("  return TRUE;");
-    lines.push("}");
-
-    return lines.join("\n");
+    for (const ord of ex.noname) L.push(`  __na_hook_ord${ord}=${origBase}.#${ord} @${ord} NONAME`);
+    if (ex.noname.length) warnings.push(ex.noname.length + " ordinal-only export(s) forwarded by ordinal (MSVC syntax; MinGW may not support it)");
+    return L.join("\n") + "\n";
   }
 
-  /** Generate a single proxy function for an intercepted name. */
-  _generateProxy(fnName) {
-    const safeFn = this._safeFn(fnName);
-    const lines = [];
-    lines.push("// Proxy for: " + fnName);
-    lines.push('extern "C" __declspec(dllexport) char* ' + fnName + '(char* input) {');
-    lines.push("  if (!input || !g_loaded) {");
-    lines.push("    return g_orig_" + safeFn + "(input);");
-    lines.push("  }");
-    lines.push("");
-    lines.push("  // Convert input to wide string for lookup");
-    lines.push("  wstring key = utf8ToWide(string(input));");
-    lines.push("");
-    lines.push("  // Check translation map");
-    lines.push("  auto it = g_translationMap.find(key);");
-    lines.push("  if (it != g_translationMap.end()) {");
-    lines.push("    // Found translation — allocate new buffer (NEVER overwrite in-place)");
-    lines.push("    string translated = wideToUtf8(it->second);");
-    lines.push("    char* result = new char[translated.size() + 1];");
-    lines.push("    strcpy_s(result, translated.size() + 1, translated.c_str());");
-    lines.push("    return result;");
-    lines.push("  }");
-    lines.push("");
-    lines.push("  // No translation — call original");
-    lines.push("  return g_orig_" + safeFn + "(input);");
-    lines.push("}");
-    return lines.join("\n");
+  _buildBat({ base, bits }) {
+    const arch = bits === 32 ? "x86" : "x64";
+    const mingw = bits === 32 ? "i686-w64-mingw32-g++" : "x86_64-w64-mingw32-g++";
+    return `@echo off
+setlocal
+cd /d "%~dp0"
+REM Builds ${base}.dll (${arch}) — MUST match the game's architecture.
+set "VSWHERE=%ProgramFiles(x86)%\\Microsoft Visual Studio\\Installer\\vswhere.exe"
+if exist "%VSWHERE%" (
+  for /f "usebackq delims=" %%i in (\`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath\`) do set "VSDIR=%%i"
+)
+if defined VSDIR (
+  call "%VSDIR%\\VC\\Auxiliary\\Build\\vcvarsall.bat" ${arch} >nul || goto mingw
+  cl /nologo /LD /O2 /EHsc /utf-8 /MT ${base}_proxy.cpp /link /DEF:${base}.def /OUT:${base}.dll || goto fail
+  goto ok
+)
+:mingw
+where ${mingw} >nul 2>nul && (set "GXX=${mingw}") || (where g++ >nul 2>nul && set "GXX=g++")
+if not defined GXX (echo Neither MSVC nor MinGW found. Install "Desktop development with C++" or MinGW-w64.& goto fail)
+%GXX% -shared -O2 -static -o ${base}.dll ${base}_proxy.cpp ${base}.def || goto fail
+:ok
+echo Built ${base}.dll. Next: run install.bat
+exit /b 0
+:fail
+echo Build FAILED.
+exit /b 1
+`;
   }
 
-  /** Save generated C++ source to file. */
-  save(cppSource, outputPath) {
-    fs.writeFileSync(outputPath, cppSource, "utf8");
+  _installBat({ dllName, origName, gameDir }) {
+    return `@echo off
+chcp 65001 >nul
+setlocal
+cd /d "%~dp0"
+set "GAME=${gameDir}"
+if not exist "%~dp0${dllName}" (echo Build first: build.bat& exit /b 1)
+if not exist "%GAME%\\${origName}" (
+  if not exist "%GAME%\\${dllName}" (echo Not found: %GAME%\\${dllName}& exit /b 1)
+  ren "%GAME%\\${dllName}" "${origName}" || exit /b 1
+  echo Renamed original -> ${origName}
+)
+copy /y "%~dp0${dllName}" "%GAME%\\${dllName}" >nul || exit /b 1
+if exist "%~dp0${TSV_NAME}" copy /y "%~dp0${TSV_NAME}" "%GAME%\\${TSV_NAME}" >nul
+echo Installed. Start the game normally; see %GAME%\\${LOG_NAME} for status.
+`;
   }
 
-  /** Generate a minimal MSVC build batch script. */
-  generateBuildScript(outputDir, functionName) {
-    const dllName = this._safeName(functionName);
-    const lines = [];
-    lines.push("@echo off");
-    lines.push("REM na-hook DLL Proxy Build Script");
-    lines.push("REM ==============================");
-    lines.push("REM This script compiles the DLL proxy using MSVC (cl.exe).");
-    lines.push('REM Requires Visual Studio Build Tools or full Visual Studio.');
-    lines.push("");
-    lines.push("set DLL_NAME=" + dllName);
-    lines.push("set SOURCE=%~dp0%DLL_NAME%.cpp");
-    lines.push("");
-    lines.push('call "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat" 2>nul || goto fallback');
-    lines.push("");
-    lines.push("echo Building " + dllName + ".dll...");
-    lines.push('cl /LD /O2 /Fe:%DLL_NAME%.dll %SOURCE%');
-    lines.push("if errorlevel 1 (");
-    lines.push("    echo Build failed. Check errors above.");
-    lines.push("    pause");
-    lines.push("    exit /b 1");
-    lines.push(")");
-    lines.push("");
-    lines.push('echo Build successful! Copy %DLL_NAME%.dll next to the game exe.');
-    lines.push("pause");
-    lines.push("exit /b 0");
-    lines.push("");
-    lines.push(":fallback");
-    lines.push("echo MSVC not found. Try MinGW:");
-    lines.push('echo   g++ -shared -O2 -o %DLL_NAME%.dll %SOURCE% -lstdc++');
-    lines.push("pause");
-    return lines.join("\n");
+  _uninstallBat({ dllName, origName, gameDir }) {
+    return `@echo off
+chcp 65001 >nul
+setlocal
+set "GAME=${gameDir}"
+if not exist "%GAME%\\${origName}" (echo Nothing to uninstall.& exit /b 0)
+del /f "%GAME%\\${dllName}" || exit /b 1
+ren "%GAME%\\${origName}" "${dllName}" || exit /b 1
+del /f "%GAME%\\${TSV_NAME}" "%GAME%\\${LOG_NAME}" 2>nul
+echo Restored original ${dllName}.
+`;
   }
 
-  // ---- Internal helpers ----
+  _readme({ dllName, origName, fns, bits }) {
+    return `na-hook DLL proxy for ${dllName} (${bits || "?"}-bit)
 
-  _safeName(names) {
-    const arr = Array.isArray(names) ? names : [names];
-    return arr.map((n) => n.replace(/[^a-zA-Z0-9_]/g, "_")).join("_");
-  }
+1. build.bat      -> builds ${dllName} (MSVC or MinGW-w64, ${bits === 32 ? "x86" : "x64"})
+2. install.bat    -> renames the game's ${dllName} to ${origName}, copies the proxy + ${TSV_NAME}
+3. Start the game normally. Check ${LOG_NAME} in the game folder.
+4. uninstall.bat  -> restores the original DLL.
 
-  _safeFn(fnName) {
-    return fnName.replace(/[^a-zA-Z0-9_]/g, "_");
+Intercepted: ${fns.join(", ")}. Everything else is forwarded to ${origName}.
+Update translations: re-export ${TSV_NAME} (na-hook export_translations, format proxy_tsv) and copy it next to ${dllName}.
+Note: this changes files in the game folder (reversible with uninstall.bat). A game update or
+"verify files" will restore the original DLL. Never use on games with anti-cheat.
+`;
   }
 }
 
-module.exports = { DllProxyGenerator };
+/** Find DLLs under `root` that export functions the proxy can intercept. */
+function scanProxyCandidates(root, maxDepth = 4) {
+  const out = [];
+  (function walk(dp, d) {
+    let es; try { es = fs.readdirSync(dp, { withFileTypes: true }); } catch (e) { return; }
+    for (const ent of es) {
+      const full = path.join(dp, ent.name);
+      if (ent.isDirectory()) { if (d < maxDepth && ent.name !== "na-hook-proxy") walk(full, d + 1); continue; }
+      if (!/\.dll$/i.test(ent.name) || /_orig\.dll$/i.test(ent.name)) continue;
+      try {
+        const ex = pe.getExports(full);
+        const sup = Object.keys(SUPPORTED).filter((f) => ex.exports.some((e) => e.name === f));
+        if (sup.length) out.push({ dll: path.relative(root, full), bits: ex.bits, exports: ex.exports.length, supported: sup });
+      } catch (e) { /* not a PE / no exports */ }
+    }
+  })(root, 0);
+  return out;
+}
+
+module.exports = { DllProxyGenerator, SUPPORTED, TSV_NAME, LOG_NAME, scanProxyCandidates };

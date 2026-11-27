@@ -7,6 +7,8 @@ const {FridaCtrl,loadFrida,isFridaOk}=require("./frida-ctrl");
 const auto=require("./autocomplete");
 const {spawnSync}=require("child_process");
 const mcp=require("./mcp-server");
+const {TranslateModule}=require("./translate");
+const {DllProxyGenerator,SUPPORTED,scanProxyCandidates}=require("./dll-proxy-gen");
 
 // ---- minimal colour (plain when not a TTY) -------------------------
 const USE_COLOR=process.stdout.isTTY;
@@ -29,15 +31,24 @@ Available commands:
   /resume                      Resume a spawned (paused) process
   /modules                     List loaded modules of the attached process
 
-  /hook <lua|unity_mono|generic|auto>
-                               Load a hook script (auto = pick by detection)
+  /hook <lua|unity_mono|unreal|godot|generic|tag_detect|auto>
+                               Load a capture hook (auto = pick by detection)
   /hook_exports <n1,n2,...> [--arg N] [--enc ansi|utf16]
                                Hook arbitrary exported functions by name (N=0-based arg index)
 
   /list_hooks                  List all available hook scripts
 
-  /translate <file>            Inject translations from a JSON file (default utf8)
-  /inject <file> [utf8|utf16]  Inject translations with explicit encoding mode
+  /export <file> [--from captures|untranslated|<tr.json>] [--lang vi]
+                               Write captures to translations.json (merges, keeps
+                               finished values) or .csv/.po/.tsv (proxy format)
+  /validate <tr.json>          Check placeholders/tags, duplicates, progress
+  /inject <tr.json> [utf8|utf16]  Validate + inject translations (capture keeps running)
+  /translate <tr.json>         Same as /inject <file> utf8
+  /untranslated [n]            Strings seen while injecting that have no translation
+
+  /proxy_scan [dir]            Find DLLs a translation proxy can wrap (lua/mono)
+  /dll_proxy <game.dll> [--fns a,b] [--tr tr.json] [--out dir]
+                               Generate a DLL proxy project (build/install/uninstall)
 
   /log [n]                     Show last n captured strings (default 50)
   /search <pattern>            Search captured strings (regex or substring)
@@ -48,6 +59,16 @@ Available commands:
   /quit                        Exit
 `.trim();
 
+// Split a command line into args, honouring "double quotes" (paths with spaces).
+function splitArgs(str){
+  const out=[]; const re=/"([^"]*)"|(\S+)/g; let m;
+  while((m=re.exec(String(str||"")))!==null) out.push(m[1]!==undefined?m[1]:m[2]);
+  return out;
+}
+
+// Single-path argument: the whole string (spaces allowed), optional surrounding quotes.
+function pathArg(str){ return String(str||"").trim().replace(/^"(.*)"$/,"$1"); }
+
 function human(n){
   for(const u of ["B","KB","MB","GB"]){ if(n<1024||u==="GB") return u==="B"?n+" B":(n/1).toFixed(1)+" "+u; n/=1024; }
 }
@@ -57,17 +78,17 @@ function human(n){
 function buildAdvice(p){
   const a=[];
   if((p.runtimes||[]).includes("Lua")){
-    a.push("Lua runtime detected -> /spawn <main_exe> (or /attach <process name>), then /hook lua, then /resume. Play the game, then /log and /dump out.tsv.");
+    a.push("Lua runtime detected -> /spawn <main_exe> (or /attach <process name>), then /hook lua, then /resume. Play the game, then /log and /export translations.json. If a Lua DLL exists, /proxy_scan shows whether a DLL proxy is possible.");
   }
   if((p.engines||[]).includes("Unity")){
     if(p.il2cpp){ a.push("Unity IL2CPP: mono_* exports are NOT available, so Frida text capture is limited. Prefer AssetRipper on the asset bundles, or /strings GameAssembly.dll to hunt function names."); }
     else { a.push("Unity Mono detected -> /spawn <main_exe>, /hook unity_mono, /resume."); }
   }
   if((p.engines||[]).includes("Unreal")){
-    a.push("Unreal Engine detected -> /spawn <main_exe>, /hook unreal, /resume. Hooks FString/FText string functions.");
+    a.push("Unreal Engine detected. Frida hooks are experimental (shipping builds rarely export FString/FText). Prefer localization files (Content/Paks *.locres via UE4SS/FModel); /hook unreal is a last resort.");
   }
   if((p.engines||[]).includes("Godot")){
-    a.push("Godot engine detected -> /spawn <main_exe>, /hook godot, /resume. Hooks godot_print/godot_push_error exports.");
+    a.push("Godot engine detected. Godot exports no text API, so Frida capture is very limited. Prefer the game's .translation / CSV resources inside the .pck.");
   }
   if((p.runtimes||[]).includes(".NET/Mono")) a.push(".NET/Mono runtime present — mono_* hooks (unity_mono) should work.");
   const imp=p.imports||{};
@@ -98,7 +119,15 @@ class App{
   // ---- auto-install frida -----------------------------------------
   async _ensureFrida(){
     if(isFridaOk()) return true;
-    console.log(yellow("frida chưa được cài — đang tự động cài đặt..."));
+    const pkgRootHint=path.join(__dirname,"..");
+    // Never install silently: only on an interactive terminal, after a yes.
+    if(process.env.NA_HOOK_NO_AUTOINSTALL||!process.stdin.isTTY||!process.stdout.isTTY){
+      console.log(yellow("frida chưa được cài — các lệnh /attach, /spawn, /hook, /inject sẽ không chạy.")+dim('  Cài: cd "'+pkgRootHint+'" && npm install frida'));
+      return false;
+    }
+    const answer=await new Promise(res=>{ const rl=readline.createInterface({input:process.stdin,output:process.stdout}); rl.question(yellow("frida chưa được cài. Cài ngay bằng npm (vài chục MB)? [y/N] "),a=>{ rl.close(); res(a); }); });
+    if(!/^(y|yes|c|có|co)$/i.test(String(answer).trim())){ console.log(dim("bỏ qua — các lệnh phân tích tĩnh vẫn dùng được.")); return false; }
+    console.log(yellow("đang cài frida..."));
     const pkgRoot=path.join(__dirname,"..");
     const pkgs=["frida","pe-library"];
     const npmCmd=process.platform==="win32"?"npm.cmd":"npm";
@@ -152,7 +181,7 @@ class App{
   // ---- static commands --------------------------------------------
   cmd_scan(arg){
     const p=this._resolve(arg)||this.gameDir;
-    if(!fs.existsSync(p)||!fs.statSync(p).isDirectory()){ console.log(red("not a directory: ")+p); return; }
+    if(!fs.existsSync(p)||!fs.statSync(p).isDirectory()){ throw new Error("not a directory: "+p); }
     console.log(cyan("Scanning ")+p+" ...");
     const t0=Date.now();
     this.lastScan=detect.detect(p);
@@ -161,15 +190,14 @@ class App{
     const _elapsed = ((Date.now() - t0) / 1000).toFixed(2);
     console.log(dim("time " + _elapsed + "s"));
   }
-  cmd_info(){ if(!this.lastScan){ console.log(yellow("no scan yet. run /scan [path]")); return; } console.log(green(detect.formatReport(this.lastScan))); }
+  cmd_info(){ if(!this.lastScan) throw new Error("no scan yet. run /scan [path]"); console.log(green(detect.formatReport(this.lastScan))); }
 
   // ---- game profile (for humans and for AI) ------------------------
   async cmd_profile(arg){
-    const tokens=(arg||"").split(/\s+/).filter(Boolean);
-    const asJson=tokens.includes("--json");
-    const pArg=tokens.find(t=>!t.startsWith("--"))||"";
+    const asJson=/(^|\s)--json(?=\s|$)/.test(arg||"");
+    const pArg=pathArg(String(arg||"").replace(/(^|\s)--json(?=\s|$)/g," "));
     const p=this._resolve(pArg)||this.gameDir;
-    if(!fs.existsSync(p)||!fs.statSync(p).isDirectory()){ console.log(red("not a directory: ")+p); return; }
+    if(!fs.existsSync(p)||!fs.statSync(p).isDirectory()){ throw new Error("not a directory: "+p); }
     const scan=detect.detect(p);
     this.lastScan=scan; this.gameDir=p;
 
@@ -195,12 +223,13 @@ class App{
       il2cpp:scan.il2cpp===null?null:!!scan.il2cpp,
       runtimes:scan.runtimes,
       arch:scan.arch||null,
-      main_exe:scan.main_exe?path.basename(scan.main_exe):null,
+      main_exe:scan.main_exe?path.relative(p,scan.main_exe):null,
+      exe_candidates:scan.exe_candidates||[],
       exe_bits:exeBits,
       imports:imports,
       data_files:dataFiles.slice(0,15),
       notes:scan.notes||[] };
-    profile.advice=buildAdvice(profile);
+    profile.advice=buildAdvice(profile).map(x=>profile.main_exe?x.split("<main_exe>").join('"'+profile.main_exe+'"'):x);
 
     if(asJson){ console.log(JSON.stringify(profile,null,2)); return; }
 
@@ -215,7 +244,7 @@ class App{
 
   cmd_files(arg){
     const root=this._resolve(arg)||this.gameDir;
-    if(!fs.existsSync(root)||!fs.statSync(root).isDirectory()){ console.log(red("not a directory: ")+root); return; }
+    if(!fs.existsSync(root)||!fs.statSync(root).isDirectory()){ throw new Error("not a directory: "+root); }
     const rows=[];
     (function walk(dp){
       let es; try{es=fs.readdirSync(dp,{withFileTypes:true});}catch(e){return;}
@@ -227,9 +256,9 @@ class App{
   }
 
   async cmd_pe(arg){
-    if(!arg){ console.log(yellow("usage: /pe <file>")); return; }
+    if(!arg){ throw new Error("usage: /pe <file>"); }
     const p=this._resolve(arg);
-    if(!fs.existsSync(p)||!fs.statSync(p).isFile()){ console.log(red("no file: ")+p); return; }
+    if(!fs.existsSync(p)||!fs.statSync(p).isFile()){ throw new Error("no file: "+p); }
     const info=pe.readPeInfo(p);
     console.log(bold(path.basename(p)));
     console.log("  bits      : "+({32:"x86 (32-bit)",64:"x64 (64-bit)"}[info.bits]||"?"));
@@ -248,10 +277,10 @@ class App{
 
   cmd_strings(arg){
     const parts=arg.split(/\s+/).filter(Boolean);
-    if(!parts.length){ console.log(yellow("usage: /strings <file> [minlen]")); return; }
+    if(!parts.length){ throw new Error("usage: /strings <file> [minlen]"); }
     const p=this._resolve(parts[0]);
     const minlen=/^\d+$/.test(parts[1]||"")?parseInt(parts[1],10):4;
-    if(!fs.existsSync(p)||!fs.statSync(p).isFile()){ console.log(red("no file: ")+p); return; }
+    if(!fs.existsSync(p)||!fs.statSync(p).isFile()){ throw new Error("no file: "+p); }
     const strs=pe.fileStrings(p,minlen);
     console.log(bold(strs.length+" strings in "+path.basename(p)+" (minlen="+minlen+")"));
     for(const s of strs.slice(0,200)) console.log("  "+s.slice(0,160));
@@ -260,36 +289,38 @@ class App{
 
   // ---- dynamic commands -------------------------------------------
   async cmd_attach(arg){
-    if(!arg){ console.log(yellow("usage: /attach <process_name|pid>")); return; }
-    try{ const pid=await this.fc.attach(arg); console.log(green("attached to ")+arg+" (pid "+pid+")"); }
-    catch(e){ console.log(red("attach failed: ")+e.message); }
+    if(!arg){ throw new Error("usage: /attach <process_name|pid>"); }
+    const pid=await this.fc.attach(arg); console.log(green("attached to ")+arg+" (pid "+pid+")");
   }
   async cmd_spawn(arg){
     const parts=arg.split(/\s+/).filter(Boolean);
-    if(!parts.length){ console.log(yellow("usage: /spawn <exe> [args...]")); return; }
+    if(!parts.length){ throw new Error("usage: /spawn <exe> [args...]"); }
     const exe=this._resolve(parts[0]);
-    try{ const pid=await this.fc.spawn(exe,parts.slice(1)); console.log(green("spawned (paused) ")+path.basename(exe)+" (pid "+pid+")"); console.log(dim("load a hook with /hook <target>, then /resume")); }
-    catch(e){ console.log(red("spawn failed: ")+e.message); }
+    if(!fs.existsSync(exe)) throw new Error("no file: "+exe);
+    const pid=await this.fc.spawn(exe,parts.slice(1)); console.log(green("spawned (paused) ")+path.basename(exe)+" (pid "+pid+")"); console.log(dim("load a hook with /hook <target>, then /resume"));
   }
-  async cmd_resume(){ try{ await this.fc.resume(); console.log(green("resumed")); }catch(e){ console.log(red(e.message)); } }
-  async cmd_modules(){ try{ const mods=await this.fc.modules(); console.log(bold(mods.length+" modules")); for(const m of mods) console.log("  "+m); }catch(e){ console.log(red(e.message)); } }
+  async cmd_resume(){
+    if(!this.fc.session) throw new Error("not attached. use /spawn first.");
+    if(!this.fc._spawned) throw new Error("nothing to resume: process was attached, not spawned (it is already running)");
+    await this.fc.resume(); console.log(green("resumed"));
+  }
+  async cmd_modules(){ const mods=await this.fc.modules(); console.log(bold(mods.length+" modules")); for(const m of mods) console.log("  "+m); }
 
   async cmd_hook(arg){
     let target=(arg||"").trim().toLowerCase();
-    if(!target){ console.log(yellow("usage: /hook <lua|unity_mono|generic|auto>")); return; }
+    if(!target){ throw new Error("usage: /hook <lua|unity_mono|generic|auto>"); }
     if(target==="auto"){ target=this._autoHookTarget(); console.log(dim("auto-selected hook: ")+cyan(target)); }
-    try{ await this.fc.loadHook(target); console.log(green("loaded hook: ")+target); for(const [ts,kind,text] of this.fc.lastEvents(5)) console.log("  ["+kind+"] "+text); }
-    catch(e){ console.log(red("hook failed: ")+e.message); }
+    await this.fc.loadHook(target); console.log(green("loaded hook: ")+target); for(const [ts,kind,text] of this.fc.lastEvents(5)) console.log("  ["+kind+"] "+text);
   }
   async cmd_hook_exports(arg){
     const tokens=arg.split(/\s+/).filter(Boolean);
-    if(!tokens.length){ console.log(yellow("usage: /hook_exports <n1,n2,...> [--arg N] [--enc ansi|utf16]")); return; }
+    if(!tokens.length){ throw new Error("usage: /hook_exports <n1,n2,...> [--arg N] [--enc ansi|utf16]"); }
     let names=tokens[0], enc="ansi", aidx=1;
     for(let i=1;i<tokens.length;i++){ if(tokens[i]==="--arg"&&i+1<tokens.length){aidx=parseInt(tokens[++i],10);} else if(tokens[i]==="--enc"&&i+1<tokens.length){enc=tokens[++i];} }
-    if(isNaN(aidx)||aidx<0){ console.log(red("invalid --arg: must be a non-negative integer (default 1)")); return; }
+    if(isNaN(aidx)||aidx<0) throw new Error("invalid --arg: must be a non-negative integer (default 1)");
+    if(enc!=="ansi"&&enc!=="utf16") throw new Error("invalid --enc: ansi or utf16");
     if(aidx>20){ console.log(yellow("warning: --arg "+aidx+" is unusually high — most string functions use arg 1 or 2")); }
-    try{ await this.fc.hookExports(names,enc,aidx); console.log(green("hooking exports (arg="+aidx+", enc="+enc+"): ")+names); for(const [ts,kind,text] of this.fc.lastEvents(5)) console.log("  ["+kind+"] "+text); }
-    catch(e){ console.log(red("hook_exports failed: ")+e.message); }
+    await this.fc.hookExports(names,enc,aidx); console.log(green("hooking exports (arg="+aidx+", enc="+enc+"): ")+names); for(const [ts,kind,text] of this.fc.lastEvents(5)) console.log("  ["+kind+"] "+text);
   }
 
   cmd_log(arg){
@@ -300,7 +331,7 @@ class App{
     for(const [ts,fn,text] of caps.slice(-n)) console.log("  ["+dim(fn)+"] "+text.slice(0,200));
   }
   cmd_search(arg){
-    if(!arg){ console.log(yellow("usage: /search <pattern>")); return; }
+    if(!arg){ throw new Error("usage: /search <pattern>"); }
     let match;
     try{ const rx=new RegExp(arg,"i"); match=t=>rx.test(t); }
     catch(e){ const low=arg.toLowerCase(); match=t=>t.toLowerCase().includes(low); }
@@ -309,8 +340,8 @@ class App{
     for(const [ts,fn,t] of hits.slice(0,200)) console.log("  ["+dim(fn)+"] "+t.slice(0,200));
   }
   cmd_dump(arg){
-    if(!arg){ console.log(yellow("usage: /dump <out.txt>")); return; }
-    const out=this._resolve(arg);
+    if(!arg){ throw new Error("usage: /dump <out.txt>"); }
+    const out=this._resolve(pathArg(arg));
     const lines=this.fc.captures.map(([,fn,text])=>{ const clean=text.replace(/[\t\n\r]/g," "); return fn+"\t"+clean; });
     fs.writeFileSync(out,lines.join("\n")+(lines.length? "\n":""),"utf8");
     console.log(green("dumped "+this.fc.captures.length+" lines -> "+out));
@@ -330,32 +361,119 @@ class App{
   }
 
   async cmd_translate(arg){
-    const parts=(arg||"").trim().split(/\s+/).filter(Boolean);
-    if(!parts.length){ console.log(yellow("usage: /translate <translations.json>")); return; }
-    const p=this._resolve(parts[0]);
-    if(!fs.existsSync(p)||!fs.statSync(p).isFile()){ console.log(red("no file: ")+p); return; }
-    try{
-      const data=JSON.parse(fs.readFileSync(p,"utf8"));
-      const count=data.strings?data.strings.length:0;
-      console.log(bold("translation file: ")+path.basename(p));
-      console.log(green(count+" entries loaded"));
-      await this.fc.injectFromMap(p,"utf8");
-    }catch(e){ console.log(red("error: ")+e.message); }
+    const parts=splitArgs(arg);
+    if(!parts.length) throw new Error("usage: /translate <translations.json>");
+    return this.injectFile(parts[0],"utf8");
   }
 
   async cmd_inject(arg){
-    const parts=(arg||"").trim().split(/\s+/).filter(Boolean);
-    if(!parts.length){ console.log(yellow("usage: /inject <translations.json> [utf8|utf16]")); return; }
-    const p=this._resolve(parts[0]);
-    const encMode=/^(utf8|utf16)$/i.test(parts[1]||"")?parts[1].toLowerCase():"utf8";
-    if(!fs.existsSync(p)||!fs.statSync(p).isFile()){ console.log(red("no file: ")+p); return; }
-    try{
-      const data=JSON.parse(fs.readFileSync(p,"utf8"));
-      const count=data.strings?data.strings.length:0;
-      console.log(bold("translation file: ")+path.basename(p));
-      console.log(green(count+" entries loaded, encoding: "+encMode));
-      await this.fc.injectFromMap(p,encMode);
-    }catch(e){ console.log(red("error: ")+e.message); }
+    const parts=splitArgs(arg);
+    if(!parts.length) throw new Error("usage: /inject <translations.json> [utf8|utf16]");
+    return this.injectFile(parts[0], /^(utf8|utf16)$/i.test(parts[1]||"")?parts[1].toLowerCase():"utf8");
+  }
+
+  async injectFile(file, encMode="utf8"){
+    const p=this._resolve(file);
+    if(!fs.existsSync(p)||!fs.statSync(p).isFile()) throw new Error("no file: "+p);
+    const t=new TranslateModule();
+    const v=t.validate(t.readFile(p));
+    if(!v.valid){ for(const e of v.errors.slice(0,20)) console.log(red("  ✗ ")+e); throw new Error(v.errors.length+" validation error(s) — fix them before injecting (see /validate)"); }
+    const usable=await this.fc.injectFromMap(p,encMode);
+    console.log(green("injected "+usable+" translated entries")+dim(" ("+v.stats.untranslated+" untranslated, "+v.warnings.length+" warnings) from "+path.basename(p)));
+    console.log(dim("capture hook keeps running; new untranslated strings: /untranslated"));
+    for(const [ts,kind,text] of this.fc.lastEvents(6)) console.log("  ["+kind+"] "+text);
+  }
+
+  // ---- translation files ------------------------------------------
+  /** /export <file.json|.csv|.po|.tsv> [--from captures|untranslated|<translations.json>] [--lang vi] [--format json|csv|po|proxy_tsv] */
+  cmd_export(arg){
+    const tokens=splitArgs(arg);
+    let out=null, from="captures", lang="", format=null;
+    for(let i=0;i<tokens.length;i++){
+      if(tokens[i]==="--from"&&tokens[i+1]) from=tokens[++i];
+      else if(tokens[i]==="--lang"&&tokens[i+1]) lang=tokens[++i];
+      else if(tokens[i]==="--format"&&tokens[i+1]) format=tokens[++i];
+      else if(!out) out=tokens[i];
+    }
+    if(!out) throw new Error("usage: /export <file.json|.csv|.po|.tsv> [--from captures|untranslated|<translations.json>] [--lang vi]");
+    return this.exportTranslations({ out, from, lang, format });
+  }
+
+  /** opts: { out, from: "captures"|"untranslated"|<path>, lang, format } */
+  exportTranslations({ out, from="captures", lang="", format=null }){
+    const outPath=this._resolve(out);
+    const ext=path.extname(outPath).toLowerCase();
+    format=format||({".json":"json",".csv":"csv",".po":"po",".tsv":"proxy_tsv"})[ext];
+    if(!["json","csv","po","proxy_tsv"].includes(format)) throw new Error("unknown format for "+out+" (use .json/.csv/.po/.tsv or --format)");
+    const t=new TranslateModule();
+    let items;
+    if(from==="captures") items=this.fc.captures;
+    else if(from==="untranslated") items=this.fc.misses;
+    else { const fp=this._resolve(from); if(!fs.existsSync(fp)) throw new Error("no file: "+fp); items=t.readFile(fp).strings; }
+    if(format==="json"){
+      if(!Array.isArray(items[0]||[])) throw new Error("JSON export takes captures/untranslated; to copy a translation file just copy it");
+      const r=t.exportJSON(items,outPath,{mergeFrom:outPath,language:lang});
+      console.log(green("wrote "+outPath)+"  total "+r.total+" (kept "+r.kept+", added "+r.added+" new from "+from+")");
+      return;
+    }
+    if(format==="proxy_tsv"&&Array.isArray(items[0]||[])) throw new Error("proxy_tsv needs translated pairs: use --from <translations.json>");
+    const n=format==="csv"?t.exportCSV(items,outPath):format==="po"?t.exportPO(items,outPath,lang||"vi","na-hook"):t.exportProxyTSV(items,outPath);
+    console.log(green("wrote "+n+" entries -> "+outPath)+dim(" ("+format+")"));
+  }
+
+  cmd_validate(arg){
+    const f=pathArg(arg);
+    if(!f) throw new Error("usage: /validate <translations.json>");
+    const p=this._resolve(f);
+    if(!fs.existsSync(p)) throw new Error("no file: "+p);
+    const t=new TranslateModule();
+    const r=t.validate(t.readFile(p));
+    console.log(bold(path.basename(p))+": "+r.stats.total+" entries, "+r.stats.translated+" translated, "+r.stats.untranslated+" untranslated");
+    for(const e of r.errors.slice(0,50)) console.log(red("  ✗ ")+e);
+    if(r.errors.length>50) console.log(dim("  ... "+(r.errors.length-50)+" more errors"));
+    for(const w of r.warnings.slice(0,50)) console.log(yellow("  ! ")+w);
+    if(r.warnings.length>50) console.log(dim("  ... "+(r.warnings.length-50)+" more warnings"));
+    if(!r.valid) throw new Error(r.errors.length+" validation error(s)");
+    console.log(green("OK")+(r.warnings.length?dim(" ("+r.warnings.length+" warnings)"):""));
+  }
+
+  cmd_untranslated(arg){
+    const n=/^\d+$/.test(arg||"")?parseInt(arg,10):50;
+    const m=this.fc.misses;
+    if(!this.fc.injected) console.log(yellow("no translations injected yet (/inject <file>)"));
+    console.log(bold(m.length+" untranslated strings seen")+(m.length?dim(" (last "+Math.min(n,m.length)+"; export: /export translations.json --from untranslated)"):""));
+    for(const [ts,fn,text] of m.slice(-n)) console.log("  ["+dim(fn)+"] "+text.slice(0,200));
+  }
+
+  // ---- DLL proxy (no Frida at play time) ---------------------------
+  cmd_proxy_scan(arg){
+    const root=this._resolve(pathArg(arg));
+    if(!fs.existsSync(root)||!fs.statSync(root).isDirectory()) throw new Error("not a directory: "+root);
+    const list=scanProxyCandidates(root);
+    if(!list.length){ console.log(yellow("no DLL exports a supported function (")+Object.keys(SUPPORTED).join(", ")+yellow("). The text API is probably linked statically — use Frida (/hook) instead.")); return; }
+    console.log(bold(list.length+" proxy candidate(s):"));
+    for(const c of list) console.log("  "+cyan(c.dll)+"  ("+c.bits+"-bit, "+c.exports+" exports)  intercept: "+c.supported.join(", "));
+  }
+
+  /** /dll_proxy <game.dll> [--fns a,b] [--tr translations.json] [--out dir] */
+  cmd_dll_proxy(arg){
+    const tokens=splitArgs(arg);
+    let dll=null, fns=null, tr=null, out=null;
+    for(let i=0;i<tokens.length;i++){
+      if(tokens[i]==="--fns"&&tokens[i+1]) fns=tokens[++i].split(",").map(x=>x.trim()).filter(Boolean);
+      else if(tokens[i]==="--tr"&&tokens[i+1]) tr=this._resolve(tokens[++i]);
+      else if(tokens[i]==="--out"&&tokens[i+1]) out=this._resolve(tokens[++i]);
+      else if(!dll) dll=this._resolve(tokens[i]);
+    }
+    if(!dll) throw new Error("usage: /dll_proxy <game.dll> [--fns lua_tolstring,...] [--tr translations.json] [--out dir]");
+    const r=new DllProxyGenerator().generate({ originalDll:dll, functions:fns, translationFile:tr, outDir:out });
+    console.log(green("proxy project for "+r.dllName+" ("+r.bits+"-bit) -> ")+r.outDir);
+    console.log("  intercept : "+r.intercepted.join(", "));
+    console.log("  forwarded : "+r.forwarded+" exports to "+r.origName+(r.noname?" (+"+r.noname+" by ordinal)":""));
+    if(r.translations!=null) console.log("  translations: "+r.translations+" pairs in na-hook-translations.tsv");
+    console.log("  files     : "+r.files.join(", "));
+    for(const w of r.warnings) console.log(yellow("  ! ")+w);
+    console.log(bold("next: ")+"run build.bat, then install.bat (renames the game DLL; undo with uninstall.bat)");
   }
 
   cmd_help(){ console.log(HELP); }
@@ -368,7 +486,7 @@ class App{
     if(!m){ return; }
     const name=(m[1]||"").toLowerCase(); let arg=(m[2]||"").trim();
     if(name==="quit"||name==="exit"){ this._quit=true; return; }
-    const H={scan:a=>this.cmd_scan(a),profile:a=>this.cmd_profile(a),info:()=>this.cmd_info(),files:a=>this.cmd_files(a),pe:a=>this.cmd_pe(a),strings:a=>this.cmd_strings(a),attach:a=>this.cmd_attach(a),spawn:a=>this.cmd_spawn(a),resume:()=>this.cmd_resume(),modules:()=>this.cmd_modules(),hook:a=>this.cmd_hook(a),hook_exports:a=>this.cmd_hook_exports(a),list_hooks:()=>this.cmd_list_hooks(),translate:a=>this.cmd_translate(a),inject:a=>this.cmd_inject(a),log:a=>this.cmd_log(a),search:a=>this.cmd_search(a),dump:a=>this.cmd_dump(a),events:a=>this.cmd_events(a),help:()=>this.cmd_help()};
+    const H={scan:a=>this.cmd_scan(a),profile:a=>this.cmd_profile(a),info:()=>this.cmd_info(),files:a=>this.cmd_files(a),pe:a=>this.cmd_pe(a),strings:a=>this.cmd_strings(a),attach:a=>this.cmd_attach(a),spawn:a=>this.cmd_spawn(a),resume:()=>this.cmd_resume(),modules:()=>this.cmd_modules(),hook:a=>this.cmd_hook(a),hook_exports:a=>this.cmd_hook_exports(a),list_hooks:()=>this.cmd_list_hooks(),translate:a=>this.cmd_translate(a),inject:a=>this.cmd_inject(a),export:a=>this.cmd_export(a),validate:a=>this.cmd_validate(a),untranslated:a=>this.cmd_untranslated(a),proxy_scan:a=>this.cmd_proxy_scan(a),dll_proxy:a=>this.cmd_dll_proxy(a),log:a=>this.cmd_log(a),search:a=>this.cmd_search(a),dump:a=>this.cmd_dump(a),events:a=>this.cmd_events(a),help:()=>this.cmd_help()};
     const h=H[name];
     if(!h){ console.log(red("unknown command: /")+name+dim("  (see /help)")); return; }
     try{ await h(arg); }catch(e){ console.log(red("error: ")+e.message); }
@@ -418,101 +536,117 @@ function parseArgs(argv){
   return {help:true,bad:first};
 }
 
-// ---- MCP auto-config detection ----
-function detectMcpClients(){
-  const home=os.homedir();
+// ---- MCP auto-config -------------------------------------------------
+// Never destroys a user's config: files that are not plain JSON (comments,
+// YAML) are left untouched and a snippet is printed instead; every write keeps
+// a .na-hook.bak copy of the previous file.
+
+function detectMcpClients(home=os.homedir(), env=process.env, platform=process.platform){
   const clients=[];
-  // opencode
-  const opencodeConfig=path.join(home,".opencode","opencode.json");
-  if(fs.existsSync(opencodeConfig)){
-    clients.push({id:"opencode",name:"opencode",configPath:opencodeConfig,type:"local"});
-  }
-  // Claude Code (CLI)
-  const claudeCodeConfig=path.join(home,".claude.json");
-  if(fs.existsSync(claudeCodeConfig)){
-    clients.push({id:"claude-code",name:"Claude Code (CLI)",configPath:claudeCodeConfig,type:"claude"});
-  }
+  const exists=p=>{ try{ return fs.existsSync(p); }catch(e){ return false; } };
+  const add=(id,name,configPath,type,format)=>clients.push({id,name,configPath,type,format:format||"json"});
+  // opencode: global config lives in ~/.config/opencode (all platforms)
+  const ocDir=path.join(home,".config","opencode");
+  const oc=[path.join(ocDir,"opencode.json"),path.join(ocDir,"opencode.jsonc"),path.join(home,".opencode","opencode.json")].find(exists);
+  if(oc) add("opencode","opencode",oc,"opencode",/\.jsonc$/.test(oc)?"jsonc":"json");
+  else if(exists(ocDir)) add("opencode","opencode",path.join(ocDir,"opencode.json"),"opencode");
+  // Claude Code (CLI): user-scope servers in ~/.claude.json
+  if(exists(path.join(home,".claude.json"))) add("claude-code","Claude Code (CLI)",path.join(home,".claude.json"),"mcpServers");
   // Claude Desktop
-  const claudeDesktopConfig=process.platform==="win32"
-    ?path.join(process.env.APPDATA||"","Claude","claude_desktop_config.json")
-    :path.join(home,"Library","Application Support","Claude","claude_desktop_config.json");
-  if(fs.existsSync(claudeDesktopConfig)){
-    clients.push({id:"claude-desktop",name:"Claude Desktop",configPath:claudeDesktopConfig,type:"claude"});
-  }
-  // Cursor
-  const cursorConfig=process.platform==="win32"
-    ?path.join(process.env.APPDATA||"","Cursor","mcp.json")
-    :path.join(home,".config","Cursor","mcp.json");
-  if(fs.existsSync(cursorConfig)){
-    clients.push({id:"cursor",name:"Cursor",configPath:cursorConfig,type:"cursor"});
-  }
-  // Continue (Windsurf)
-  const continueConfig=path.join(home,".continue","config.json");
-  if(fs.existsSync(continueConfig)){
-    clients.push({id:"continue",name:"Continue (Windsurf)",configPath:continueConfig,type:"continue"});
-  }
+  const cdDir=platform==="win32"?path.join(env.APPDATA||path.join(home,"AppData","Roaming"),"Claude")
+    :platform==="darwin"?path.join(home,"Library","Application Support","Claude"):path.join(home,".config","Claude");
+  if(exists(cdDir)) add("claude-desktop","Claude Desktop",path.join(cdDir,"claude_desktop_config.json"),"mcpServers");
+  // Cursor: global ~/.cursor/mcp.json
+  const cuDir=path.join(home,".cursor");
+  if(exists(cuDir)) add("cursor","Cursor",path.join(cuDir,"mcp.json"),"mcpServers");
   return clients;
 }
 
-function getMcpConfigForClient(client, naHookCmd){
-  const cmd=naHookCmd||"na-hook";
-  const cmdParts=cmd.split(/\s+/).filter(Boolean);
-  if(client.type==="local"){ // opencode
-    return {mcp:{"na-hook":{type:"local",command:[...cmdParts,"mcp"],enabled:true}}};
-  }
-  if(client.type==="claude"){ // Claude Code / Desktop
-    return {mcpServers:{"na-hook":{command:cmdParts[0],args:[...cmdParts.slice(1),"mcp"]}}};
-  }
-  if(client.type==="cursor"){ // Cursor uses same format as Claude
-    return {mcpServers:{"na-hook":{command:cmdParts[0],args:[...cmdParts.slice(1),"mcp"]}}};
-  }
-  if(client.type==="continue"){ // Continue uses mcpServers
-    return {mcpServers:{"na-hook":{command:cmdParts[0],args:[...cmdParts.slice(1),"mcp"]}}};
-  }
-  return null;
+/** Command that starts the MCP server, as [command, ...args]. */
+function defaultMcpCommand(){
+  const bin=path.join(__dirname,"..","bin","na-hook-mcp.js");
+  if(/[\\/]_npx[\\/]/.test(__dirname)) return ["npx","-y","na-hook","mcp"];   // temp npx dir: don't pin it
+  return [process.execPath,path.resolve(bin)];
+}
+function normalizeMcpCommand(parts){
+  const last=parts[parts.length-1]||"";
+  return (/na-hook-mcp(\.js)?$/i.test(last)||last==="mcp")?parts:parts.concat("mcp");
 }
 
-async function cmdMcpConfig(argv){
-  // Parse --cmd <command...> where command can have spaces
-  let naHookCmd=null;
-  const cmdMatch=argv.match(/--cmd\s+(.+)$/);
-  if(cmdMatch) naHookCmd=cmdMatch[1].trim();
-  const clients=detectMcpClients();
-  if(!clients.length){
-    console.log(yellow("Không phát hiện AI agent nào được cài (opencode, Claude, Cursor, Continue)."));
-    console.log(dim("Cài đặt agent trước, hoặc config thủ công theo README."));
-    return;
-  }
-  console.log(bold("\nPhát hiện các AI agent sau:"));
-  clients.forEach((c,i)=>console.log(`  ${i+1}. ${c.name}  ${dim("("+c.configPath+")")}`));
-  console.log(`  ${clients.length+1}. ${dim("Bỏ qua (config thủ công)")}`);
-  const rl=readline.createInterface({input:process.stdin,output:process.stdout});
-  const answer=await new Promise(res=>rl.question(cyan("\nChọn agent để config (1-"+(clients.length+1)+"): "),res));
-  rl.close();
-  const idx=parseInt(answer,10)-1;
-  if(idx<0||idx>=clients.length){ console.log(dim("Đã bỏ qua.")); return; }
-  const client=clients[idx];
-  const config=getMcpConfigForClient(client,naHookCmd);
-  if(!config){ console.log(red("Không hỗ trợ config cho: ")+client.name); return; }
+/**
+ * Merge the na-hook server into a client's config text.
+ * Returns { ok:true, text, existed } or { ok:false, error, snippet }.
+ */
+function mergeMcpConfig(existingText, client, cmdParts){
+  const entry=client.type==="opencode"
+    ? {mcp:{"na-hook":{type:"local",command:cmdParts,enabled:true}}}
+    : {mcpServers:{"na-hook":{command:cmdParts[0],args:cmdParts.slice(1)}}};
+  const snippet=JSON.stringify(entry,null,2);
   let existing={};
-  try{ existing=JSON.parse(fs.readFileSync(client.configPath,"utf8")); }catch(e){}
-  // Deep merge for mcp/mcpServers
-  const merged=JSON.parse(JSON.stringify(existing));
-  for(const [key,value] of Object.entries(config)){
-    if(key==="mcp"||key==="mcpServers"){
-      merged[key]={...(merged[key]||{}),...value};
-    }else{
-      merged[key]=value;
-    }
+  const raw=String(existingText||"").replace(/^\uFEFF/,"");
+  if(raw.trim()){
+    try{ existing=JSON.parse(raw); }
+    catch(e){ return {ok:false,error:"cannot parse "+client.configPath+" as plain JSON ("+e.message+"); it may contain comments. Not modified.",snippet}; }
+    if(!existing||typeof existing!=="object"||Array.isArray(existing)) return {ok:false,error:client.configPath+" is not a JSON object. Not modified.",snippet};
   }
-  fs.writeFileSync(client.configPath,JSON.stringify(merged,null,2),"utf8");
-  console.log(green("\u2713 Đã cập nhật: ")+client.configPath);
+  const key=Object.keys(entry)[0];
+  const merged=Object.assign({},existing);
+  merged[key]=Object.assign({},(existing[key]&&typeof existing[key]==="object")?existing[key]:{},entry[key]);
+  return {ok:true,text:JSON.stringify(merged,null,2)+"\n",existed:!!(existing[key]&&existing[key]["na-hook"])};
+}
+
+/** na-hook mcp-config [--agent <id>] [--cmd <command...>] [--print] */
+async function cmdMcpConfig(argv){
+  const args=splitArgs((argv||[]).map(a=>/\s/.test(a)?'"'+a+'"':a).join(" "));
+  let agent=null, cmdParts=null, printOnly=false;
+  for(let i=0;i<args.length;i++){
+    if(args[i]==="--agent"&&args[i+1]) agent=args[++i];
+    else if(args[i]==="--print") printOnly=true;
+    else if(args[i]==="--cmd"){ cmdParts=args.slice(i+1); break; }
+  }
+  cmdParts=normalizeMcpCommand(cmdParts&&cmdParts.length?cmdParts:defaultMcpCommand());
+  const clients=detectMcpClients();
+  if(printOnly||!clients.length){
+    if(!clients.length) console.log(yellow("Không phát hiện AI agent nào (opencode, Claude Code, Claude Desktop, Cursor). Thêm thủ công:"));
+    console.log(JSON.stringify({mcpServers:{"na-hook":{command:cmdParts[0],args:cmdParts.slice(1)}}},null,2));
+    return 0;
+  }
+  let client=null;
+  if(agent){
+    client=clients.find(c=>c.id===agent);
+    if(!client){ console.log(red("không tìm thấy agent: ")+agent+dim("  (có: "+clients.map(c=>c.id).join(", ")+")")); return 1; }
+  } else {
+    if(!process.stdin.isTTY){ console.log(red("cần --agent <"+clients.map(c=>c.id).join("|")+"> khi không chạy trong terminal")); return 1; }
+    console.log(bold("\nPhát hiện các AI agent sau:"));
+    clients.forEach((c,i)=>console.log(`  ${i+1}. ${c.name}  ${dim("("+c.configPath+")")}`));
+    console.log(`  ${clients.length+1}. ${dim("Bỏ qua (config thủ công)")}`);
+    const rl=readline.createInterface({input:process.stdin,output:process.stdout});
+    const answer=await new Promise(res=>rl.question(cyan("\nChọn agent để config (1-"+(clients.length+1)+"): "),res));
+    rl.close();
+    client=clients[parseInt(answer,10)-1];
+    if(!client){ console.log(dim("Đã bỏ qua.")); return 0; }
+  }
+  let text="";
+  try{ text=fs.existsSync(client.configPath)?fs.readFileSync(client.configPath,"utf8"):""; }catch(e){ console.log(red("không đọc được: ")+e.message); return 1; }
+  const r=client.format==="jsonc"&&text.trim()?{ok:false,error:client.configPath+" is JSONC (may contain comments). Not modified.",snippet:mergeMcpConfig("",client,cmdParts).text}:mergeMcpConfig(text,client,cmdParts);
+  if(!r.ok){
+    console.log(yellow(r.error));
+    console.log(dim("Thêm đoạn này vào file thủ công:"));
+    console.log(r.snippet);
+    return 1;
+  }
+  fs.mkdirSync(path.dirname(client.configPath),{recursive:true});
+  if(text) fs.writeFileSync(client.configPath+".na-hook.bak",text,"utf8");
+  fs.writeFileSync(client.configPath,r.text,"utf8");
+  console.log(green("\u2713 "+(r.existed?"Đã cập nhật":"Đã thêm")+" na-hook vào: ")+client.configPath+(text?dim("  (backup: .na-hook.bak)"):""));
+  console.log(dim("lệnh: ")+cmdParts.join(" "));
   console.log(dim("Khởi động lại ")+client.name+dim(" để nạp MCP server."));
+  return 0;
 }
 
 function main(argv){
   if(argv[0]==="mcp"){ mcp.runMcpServer(); return 0; }
-  if(argv[0]==="mcp-config"){ return cmdMcpConfig(argv.slice(1).join(" ")).then(()=>0); }
+  if(argv[0]==="mcp-config"){ return cmdMcpConfig(argv.slice(1)); }
   const {dir,help,bad,profile,json}=parseArgs(argv);
   if(help){
     console.log(bold("na-hook")+" - Game Translation Toolkit");
@@ -521,7 +655,7 @@ function main(argv){
     console.log('  na-hook run "C:\\Games\\X"      # a specific directory');
     console.log('  na-hook "C:\\Games\\X"          # same (positional)');
     console.log("  na-hook mcp                     # run MCP server (stdio) for AI agents");
-    console.log("  na-hook mcp-config [--cmd <cmd>] # auto-detect & config MCP for AI agents");
+    console.log("  na-hook mcp-config [--agent <id>] [--print] [--cmd <cmd...>]  # add na-hook to an AI agent's MCP config");
     console.log('  na-hook profile [dir] [--json] # one-shot game profile (no frida needed, for AI)');
     if(bad) console.log(yellow("note: '"+bad+"' is not a directory; use: na-hook run <dir>"));
     return 0;
@@ -536,4 +670,4 @@ function main(argv){
   return 0;
 }
 
-module.exports={main,App};
+module.exports={main,App,splitArgs,detectMcpClients,mergeMcpConfig,normalizeMcpCommand};
