@@ -65,7 +65,7 @@ fg> /help
 | `/resume` | Chạy tiếp sau spawn + hook |
 | `/modules` | Liệt kê module của tiến trình |
 | `/hook <lua\|unity_mono\|unreal\|godot\|generic\|tag_detect\|auto>` | Nạp hook capture (thay hook capture cũ, không ảnh hưởng bản dịch đang inject) |
-| `/hook_exports <n1,n2,...> [--arg N] [--enc ansi\|utf16]` | Hook export tùy ý theo tên (điểm mở rộng) |
+| `/hook_exports <n1,n2,...> [--arg N] [--enc ansi\|utf16]` | Hook export tùy ý theo tên (điểm mở rộng). `--arg` đếm từ 0. `--enc ansi` thực chất đọc **UTF-8** (đúng với ASCII; text theo code page Windows như CP1252/CP1258 có dấu sẽ bị lỗi) — hàm `*W` dùng `utf16` |
 | `/list_hooks` | Liệt kê tất cả hook scripts có sẵn |
 
 ### Dịch (translation workflow)

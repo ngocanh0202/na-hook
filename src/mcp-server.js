@@ -60,7 +60,7 @@ const TOOLS = [
   T("hook_exports", "Capture hook for arbitrary exported functions: logs the string argument at index `arg`.",
     { names: { type: "string", description: "Comma-separated export names, e.g. 'lua_tolstring,lua_tostring'" },
       arg: { type: "number", description: "Which argument index holds the string (default 1)" },
-      enc: { type: "string", enum: ["ansi", "utf16"], description: "String encoding (default ansi = UTF-8/ANSI bytes)" } }, ["names"]),
+      enc: { type: "string", enum: ["ansi", "utf16"], description: "String encoding (default ansi: read as UTF-8, fine for ASCII; accented code-page text will be garbled; use utf16 for *W functions)" } }, ["names"]),
 
   // ---- captured text ----
   T("get_captures",

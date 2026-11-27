@@ -1,3 +1,9 @@
+> **HISTORICAL (superseded by v0.4.0).** This is the original implementation plan, kept for reference.
+> Several parts were redesigned: the DLL proxy (now a forwarding proxy with real signatures),
+> `inject_text.js` (flat map, cached allocations, template matching), the CLI/MCP commands
+> (`/export`, `/validate`, `export_translations`, `validate_translations`, `dll_proxy_scan`).
+> For current behaviour read `README.md` and `.opencode/skills/game-translation-workflow/SKILL.md`.
+
 # Game Translation Workflow Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.

@@ -25,11 +25,13 @@ jobs:
         run: |
           set -e
           for f in $(find bin src test -name '*.js'); do node --check "$f"; done
-      - name: Unit + smoke tests
+      - name: Unit + smoke + workflow tests
+        env:
+          NA_HOOK_NO_AUTOINSTALL: "1"
         run: npm test
 
   windows-install:
-    name: frida installs on Windows
+    name: Test (windows / node 20)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,3 +44,7 @@ jobs:
       - name: Syntax check
         run: |
           Get-ChildItem -Recurse -Include *.js bin,src,test | ForEach-Object { node --check $_.FullName }
+      - name: Unit + smoke + workflow tests
+        env:
+          NA_HOOK_NO_AUTOINSTALL: "1"
+        run: npm test
