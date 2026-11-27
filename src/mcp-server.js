@@ -5,7 +5,9 @@
 //   na-hook mcp                    # subcommand
 //   node bin/na-hook-mcp.js        # direct
 // Env:
-//   NA_HOOK_DIR  default game directory (paths in tool args resolve against it)
+//   NA_HOOK_DIR      default game directory (game file paths resolve against it)
+//   NA_HOOK_WORKDIR  where translations/dumps/builds go (default ~/.na-hook/games/<game>);
+//                    relative translation/output paths resolve against it. na-hook never writes into the game folder.
 const readline = require("readline");
 const path = require("path");
 // NOTE: App from ./cli is required lazily inside runMcpServer()
@@ -33,7 +35,7 @@ function captureText(fn){
 const T = (name, description, properties, required) =>
   ({ name, description, inputSchema: { type: "object", properties, required: required || [] } });
 
-const HOOK_TARGETS = ["lua", "unity_mono", "unreal", "godot", "generic", "tag_detect", "auto"];
+const HOOK_TARGETS = ["unity", "lua", "unity_mono", "unreal", "godot", "generic", "tag_detect", "auto"];
 const q = (v) => String(v == null ? "" : v);
 
 const TOOLS = [
@@ -57,7 +59,7 @@ const TOOLS = [
   T("frida_resume", "Resume a spawned (paused) process. Call AFTER load_hook / hook_exports.", {}),
   T("list_modules", "List loaded modules of the attached process.", {}),
   T("load_hook",
-    "Load a capture hook script (replaces the previous capture hook, keeps any injected translations running). auto picks by engine detection. Reliable today: lua, unity_mono (non-IL2CPP). unreal/godot/generic are best-effort.",
+    "Load a capture hook script (replaces the previous capture hook, keeps any injected translations running). auto picks by engine detection. unity = UI text setters (Text, TMP_Text, TextMesh, TextElement, GUIContent) for IL2CPP and Mono; lua = Lua C API. unity_mono (mono_string_new only), unreal, godot, generic are fallbacks.",
     { target: { type: "string", enum: HOOK_TARGETS } }, ["target"]),
   T("hook_exports", "Capture hook for arbitrary exported functions: logs the string argument at index `arg`.",
     { names: { type: "string", description: "Comma-separated export names, e.g. 'lua_tolstring,lua_tostring'" },
@@ -71,12 +73,12 @@ const TOOLS = [
       source: { type: "string", enum: ["captures", "untranslated"], description: "default captures" } }),
   T("search_captures", "Search captured strings by regex or substring.", { pattern: { type: "string" } }, ["pattern"]),
   T("dump_captures", "Export raw captures as TSV (fn<TAB>text). For translation work prefer export_translations.",
-    { out_file: { type: "string", description: "Output path (absolute or relative to game dir)" } }, ["out_file"]),
+    { out_file: { type: "string", description: "Output path (absolute, or relative to the na-hook work dir; never inside the game folder)" } }, ["out_file"]),
 
   // ---- translation files ----
   T("export_translations",
-    "Create/extend the translation file. format=json (default for .json): merges NEW strings from source into out_file and keeps every existing value, so it is safe to call repeatedly. csv/po: for translators/spreadsheets. proxy_tsv: the file the DLL proxy reads (needs source=<translations.json>). Entries look like {key, value:'', tags, source_fn}; fill `value`, keep every tag/placeholder from `key`.",
-    { out_file: { type: "string", description: "e.g. translations.json (relative to game dir or absolute)" },
+    "Create/extend the translation file. format=json (default for .json): merges NEW strings from source into out_file and keeps every existing value, so it is safe to call repeatedly. csv/po: for translators/spreadsheets. proxy_tsv: the table format of the native runtime (needs source=<translations.json>). source may also be the native runtime's untranslated.txt. Entries look like {key, value:'', tags, source_fn}; fill `value`, keep every tag/placeholder from `key`.",
+    { out_file: { type: "string", description: "e.g. translations.json (relative to the na-hook work dir ~/.na-hook/games/<game>, or absolute outside the game folder)" },
       source: { type: "string", description: "captures (default) | untranslated | path to a translations.json" },
       format: { type: "string", enum: ["json", "csv", "po", "proxy_tsv"], description: "default: from file extension (.json/.csv/.po/.tsv)" },
       language: { type: "string", description: "Target language code stored in metadata, e.g. vi" } }, ["out_file"]),
@@ -98,7 +100,7 @@ const TOOLS = [
     { translation_file: { type: "string" } }, ["translation_file"]),
   T("translate_inject",
     "Validate then inject translations into the attached game (Frida, in memory). Can be called again after editing the file to reload. Capture hooks keep running; untranslated strings are collected (get_captures source=untranslated).",
-    { translation_file: { type: "string", description: "Path to translations.json (absolute or relative to game dir)" },
+    { translation_file: { type: "string", description: "Path to translations.json (absolute or relative to the na-hook work dir)" },
       encoding: { type: "string", enum: ["utf8", "utf16"], description: "Kept for compatibility; each hooked API already uses its own encoding" } }, ["translation_file"]),
   T("translate_list_hooks", "List the capture hook scripts available for load_hook.", {}),
 
@@ -106,16 +108,29 @@ const TOOLS = [
     "Check .ttf/.otf/.ttc fonts in the game folder for the 134 Vietnamese letters. Missing glyphs = text shows boxes in game. Run before injecting; report problems and the advice to the user.",
     { dir: { type: "string", description: "Folder to scan (default game dir)" } }),
 
-  // ---- DLL proxy (persistent, no Frida while playing) ----
-  T("dll_proxy_scan",
-    "Find DLLs in the game folder that a translation proxy can wrap (they export lua_tolstring / luaL_checklstring / mono_string_new*). Empty result = the API is linked statically; use Frida instead.",
-    { dir: { type: "string", description: "Folder to scan (default game dir)" } }),
-  T("dll_proxy_generate",
-    "Generate a ready-to-build proxy project for one game DLL: <name>_proxy.cpp, <name>.def (forwards every other export), build.bat (MSVC or MinGW), install.bat/uninstall.bat, README.txt and na-hook-translations.tsv. The human runs build.bat then install.bat (renames the original DLL to <name>_orig.dll; reversible).",
-    { original_dll: { type: "string", description: "Game DLL to proxy, e.g. lua51.dll or MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll" },
-      functions: { type: "array", items: { type: "string" }, description: "Functions to intercept (default: all supported ones the DLL exports)" },
-      translation_file: { type: "string", description: "translations.json to bundle as na-hook-translations.tsv" },
-      out_dir: { type: "string", description: "Output folder (default <dll folder>/na-hook-proxy)" } }, ["original_dll"]),
+  T("unity_extract",
+    "Unity: read text straight from the asset files with UnityPy (TextAsset JSON/CSV/TSV/lines, MonoBehaviour fields when type trees exist) and merge it into translations.json, so the AI can translate BEFORE anyone plays. Runtime hooks (load_hook unity / translate_inject / native_build) then apply these translations. Needs Python 3 + pip install UnityPy.",
+    { path: { type: "string", description: "Game dir, *_Data dir or one asset file (default: game dir)" }, translation_file: { type: "string" } }),
+
+  // ---- Unreal Engine (UE4 / UE5) ----
+  T("unreal_extract",
+    "Unreal: unpack every Content/Localization .locres from the game's .pak files into the na-hook work dir (needs repak: https://github.com/trumank/repak). Reports the cultures found. Encrypted paks need aes_key.",
+    { aes_key: { type: "string", description: "Game AES-256 key (hex 0x... or base64) if the paks are encrypted" } }),
+  T("unreal_import",
+    "Unreal: add the texts of one culture's .locres (usually the game's current language, e.g. en) to translations.json (merge). Then translate with translation_batch / translation_apply.",
+    { culture: { type: "string", description: "Source culture folder, default en" }, translation_file: { type: "string", description: "default translations.json (work dir)" } }),
+  T("unreal_build",
+    "Unreal: write translated copies of that culture's .locres and pack them into zz_na-hook_P.pak in the work dir (exact + template matches). The game keeps its language setting; the patch overrides that culture's text.",
+    { culture: { type: "string", description: "Culture to override, default en" }, translation_file: { type: "string" } }),
+  T("unreal_mount",
+    "Unreal: make the engine see the patch pak inside its Paks folder (RAM only, nothing copied). Must run after frida_spawn and BEFORE frida_resume, because paks are mounted at startup.",
+    { pak: { type: "string", description: "Patch pak (default: work dir unreal/zz_na-hook_P.pak)" } }),
+
+  // ---- native runtime: play without Frida, nothing added to the game folder ----
+  T("native_build",
+    "Generate (or refresh) the native runtime project in the work dir: nahook_launch.exe starts the game suspended and loads nahook_rt.dll (MinHook) from the work dir, so the user can play translated without Frida and without any file in the game folder. Covers Unity UI text (IL2CPP/Mono), Lua, and the Unreal patch pak (virtual mount). The human runs build.bat once (Visual Studio C++ or MinGW-w64), then play.bat. Call again after translation changes to refresh the translation table.",
+    { exe: { type: "string", description: "Game exe (default: detected main exe)" },
+      translation_file: { type: "string", description: "default translations.json (work dir)" } }),
 ];
 
 async function handleTool(app, name, args){
@@ -156,39 +171,34 @@ async function handleTool(app, name, args){
       ? app.cmd_untranslated(args.limit ? String(args.limit) : "")
       : app.cmd_log(args.limit ? String(args.limit) : ""));
     case "search_captures": return captureText(() => app.cmd_search(q(need("pattern"))));
-    case "dump_captures":  return captureText(() => app.cmd_dump(app._resolve(need("out_file"))));
+    case "dump_captures":  return captureText(() => app.cmd_dump(need("out_file")));
     case "export_translations": return captureText(() => {
       const src = args.source || "captures";
-      return app.exportTranslations({ out: app._resolve(need("out_file")),
-        from: (src === "captures" || src === "untranslated") ? src : app._resolve(src),
+      return app.exportTranslations({ out: need("out_file"),
+        from: src,
         format: args.format || null, lang: args.language || "" });
     });
     case "validate_translations":
-    case "translate_get_info": return captureText(() => app.cmd_validate(app._resolve(need("translation_file"))));
+    case "translate_get_info": return captureText(() => app.cmd_validate(app._work(need("translation_file"))));
     case "translation_batch": return captureText(() => app.translationBatch({ file: need("translation_file"),
       offset: Number(args.offset) || 0, limit: Number(args.limit) || 50, only: args.only || "untranslated" }));
     case "translation_apply": return captureText(() => {
       if (!Array.isArray(args.entries) && !Array.isArray(args.glossary)) throw new Error("give entries and/or glossary");
       return app.translationApply({ file: need("translation_file"), entries: args.entries || [], glossary: args.glossary || null });
     });
-    case "translate_inject": return captureText(() => app.injectFile(app._resolve(need("translation_file")), args.encoding || "utf8"));
+    case "translate_inject": return captureText(() => app.injectFile(need("translation_file"), args.encoding || "utf8"));
     case "translate_list_hooks": return captureText(() => {
       const hooks = app.fc.availableHooks();
       console.log(hooks.length + " capture hooks (load_hook): " + hooks.join(", ") + ", auto");
       console.log("translation injection: translate_inject (uses inject_text.js internally)");
     });
+    case "unity_extract": return captureText(() => app.unityExtract({ source: args.path || null, file: args.translation_file || "translations.json" }));
+    case "unreal_extract": return captureText(() => app.unrealExtract({ aesKey: args.aes_key || null }));
+    case "unreal_import": return captureText(() => app.unrealImport({ culture: args.culture || "en", file: args.translation_file || "translations.json" }));
+    case "unreal_build": return captureText(() => app.unrealBuild({ culture: args.culture || "en", file: args.translation_file || "translations.json" }));
+    case "unreal_mount": return captureText(() => app.unrealMount({ pak: args.pak || null }));
     case "font_check": return captureText(() => app.cmd_fonts(args.dir ? app._resolve(args.dir) : ""));
-    case "dll_proxy_scan": return captureText(() => app.cmd_proxy_scan(args.dir ? app._resolve(args.dir) : ""));
-    case "dll_proxy_generate": return captureText(() => {
-      const { DllProxyGenerator } = require("./dll-proxy-gen");
-      const r = new DllProxyGenerator().generate({
-        originalDll: app._resolve(need("original_dll")),
-        functions: Array.isArray(args.functions) ? args.functions : null,
-        translationFile: args.translation_file ? app._resolve(args.translation_file) : null,
-        outDir: args.out_dir ? app._resolve(args.out_dir) : null });
-      console.log(JSON.stringify(r, null, 2));
-      console.log("next (human, on Windows): run build.bat in " + r.outDir + ", then install.bat; check na-hook-proxy.log in the game folder after launching.");
-    });
+    case "native_build": return captureText(() => app.nativeBuild({ exe: args.exe || null, file: args.translation_file || "translations.json" }));
     default: throw new Error("unknown tool: " + name);
   }
 }
@@ -210,7 +220,7 @@ function runMcpServer(){
           protocolVersion: pv,
           capabilities: { tools: { listChanged: false } },
           serverInfo: SERVER_INFO,
-          instructions: "na-hook: translate offline Windows games. Workflow: 1) game_profile. 2) frida_spawn (or frida_attach) -> load_hook -> frida_resume; ask the HUMAN to play through menus/dialogue, then get_captures. 3) export_translations out_file=translations.json (merges, never loses values). 4) Loop: translation_batch -> translate (keep every tag/placeholder of `key`, follow the glossary, add new names/terms via translation_apply glossary) -> translation_apply (resend rejected entries). Then validate_translations. Run font_check: missing Vietnamese glyphs = boxes in game. 5) translate_inject; ask the human to check in-game; get_captures source=untranslated -> export_translations source=untranslated -> translate -> translate_inject again. 6) Optional persistent install without Frida: dll_proxy_scan -> dll_proxy_generate (human builds + installs). Fonts without Vietnamese glyphs show boxes: report it, na-hook cannot fix fonts. Never use on games with anti-cheat. Frida status: " + (isFridaOk() ? "ok" : "NOT INSTALLED (static + translation-file + DLL proxy tools still work)") + ".",
+          instructions: "na-hook: translate offline Windows games. Workflow: 1) game_profile. 2) frida_spawn (or frida_attach) -> load_hook -> frida_resume; ask the HUMAN to play through menus/dialogue, then get_captures. 3) export_translations out_file=translations.json (merges, never loses values). 4) Loop: translation_batch -> translate (keep every tag/placeholder of `key`, follow the glossary, add new names/terms via translation_apply glossary) -> translation_apply (resend rejected entries). Then validate_translations. Run font_check: missing Vietnamese glyphs = boxes in game. 5) translate_inject; ask the human to check in-game; get_captures source=untranslated -> export_translations source=untranslated -> translate -> translate_inject again. 6) Play without Frida: native_build (human runs build.bat once, then play.bat). Unreal: unreal_extract -> unreal_import -> translate -> unreal_build -> unreal_mount (Frida, before frida_resume) or native_build. Nothing is ever written into the game folder; all files live in the work dir. Fonts without Vietnamese glyphs show boxes: report it, na-hook cannot fix fonts. Never use on games with anti-cheat. Frida status: " + (isFridaOk() ? "ok" : "NOT INSTALLED (static + translation-file + DLL proxy tools still work)") + ".",
         });
         return;
       }

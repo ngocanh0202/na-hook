@@ -1,6 +1,6 @@
 "use strict";
-// Cross-checks the C++ template matcher embedded in generated DLL proxies
-// (src/proxy-template-match.cpp) against the JS one (src/template-match.js).
+// Cross-checks the C++ template matcher of the native runtime
+// (src/native/template_match.inc) against the JS one (src/template-match.js).
 // Needs a native C++ compiler (g++ / clang++); skipped when none is found.
 const fs = require("fs"), os = require("os"), path = require("path");
 const { execFileSync, spawnSync } = require("child_process");
@@ -11,7 +11,7 @@ const cxx = ["g++", "clang++"].find((c) => spawnSync(c, ["--version"], { stdio: 
 if (!cxx) { console.log("  skip proxy-cpp: no g++/clang++ on PATH\n\n0 passed, 0 failed"); process.exit(0); }
 
 const tm = require("../src/template-match");
-const { MATCHER_CPP_PATH } = require("../src/dll-proxy-gen");
+const MATCHER_CPP_PATH = require("path").join(require("../src/native-gen").NATIVE_DIR, "template_match.inc");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nahook-cpp-"));
 fs.writeFileSync(path.join(dir, "harness.cpp"), `#include <string>
 #include <vector>
@@ -60,6 +60,23 @@ if (build.status === 0) {
   ok(translated > 1000, "corpus exercises templates (" + translated + "/" + inputs.length + " translated)");
   ok(agree === inputs.length, "C++ and JS matchers agree on all " + inputs.length + " inputs" + (dis.length ? " — first diff: " + JSON.stringify(dis[0]) : ""));
 }
+// Full native runtime build (launcher + DLL + MinHook) when a MinGW-w64 cross/native compiler exists.
+const nativeGen = require("../src/native-gen");
+for (const [bits, tri] of [[64, "x86_64-w64-mingw32"], [32, "i686-w64-mingw32"]]) {
+  if (spawnSync(tri + "-g++", ["--version"], { stdio: "ignore" }).status !== 0) { console.log("  skip native build " + bits + "-bit: no " + tri + "-g++"); continue; }
+  const out = path.join(dir, "native" + bits);
+  nativeGen.generate({ outDir: out, gameExe: "C:\\Games\\X\\Game.exe", bits });
+  const mh = ["src/buffer.c", "src/hook.c", "src/trampoline.c", "src/hde/hde32.c", "src/hde/hde64.c"].map((f) => path.join("minhook", f));
+  const run = (cmd, args) => spawnSync(cmd, args, { cwd: out, encoding: "utf8" });
+  const c1 = run(tri + "-gcc", ["-O2", "-c", "-Iminhook/include"].concat(mh));
+  const c2 = run(tri + "-g++", ["-std=c++11", "-O2", "-Wall", "-Wextra", "-shared", "-static", "-Iminhook/include", "-o", "nahook_rt.dll", "nahook_rt.cpp", "buffer.o", "hook.o", "trampoline.o", "hde32.o", "hde64.o"]);
+  const c3 = run(tri + "-g++", ["-std=c++11", "-O2", "-Wall", "-municode", "-static", "-o", "nahook_launch.exe", "nahook_launch.cpp"]);
+  const warn = (c2.stderr + c3.stderr).split("\n").filter((l) => /warning|error/.test(l));
+  ok(c1.status === 0 && c2.status === 0 && c3.status === 0 && fs.existsSync(path.join(out, "nahook_rt.dll")) && fs.existsSync(path.join(out, "nahook_launch.exe")),
+    "native runtime builds with MinGW (" + bits + "-bit)" + (c1.status || c2.status || c3.status ? ": " + (c1.stderr + c2.stderr + c3.stderr).slice(0, 600) : ""));
+  ok(!warn.length, "native runtime: no compiler warnings with -Wall -Wextra (" + bits + "-bit)" + (warn.length ? ": " + warn.slice(0, 3).join(" | ") : ""));
+}
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

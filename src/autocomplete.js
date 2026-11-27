@@ -6,17 +6,18 @@ const COMMANDS = [
   "/attach","/spawn","/resume","/modules",
   "/hook","/hook_exports","/list_hooks","/log","/search","/dump","/events",
   "/export","/validate","/inject","/translate","/untranslated",
-  "/fonts","/proxy_scan","/dll_proxy",
+  "/fonts","/unity_extract","/native","/unreal_extract","/unreal_import","/unreal_build","/unreal_mount",
   "/help","/quit"
 ];
 
 // Fixed sub-argument hints for a few commands (others take free-form args).
 const ARG_HINTS = {
-  hook: ["lua","unity_mono","unreal","godot","generic","tag_detect","auto"],
+  hook: ["unity","lua","unity_mono","unreal","godot","generic","tag_detect","auto"],
   profile: ["--json"],
   inject: ["utf8","utf16"],
   export: ["--from","--lang","--format"],
-  dll_proxy: ["--fns","--tr","--out"],
+  native: ["--exe","--tr"],
+  unreal_extract: ["--aes"],
 };
 
 // Returns full-line completions for the given input line.

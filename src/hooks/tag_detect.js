@@ -16,7 +16,7 @@ var tagPatterns = [
 
 function okText(s) {
   if (!s || s.length < minLen) return false;
-  if (!/[A-Za-z\u00C0-\u024F]/.test(s)) return false;
+  if (!/[A-Za-z\u00C0-\u024F\u0370-\u04FF\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF\uFF21-\uFF5A]/.test(s)) return false;
   // single tokens: keep words like "Options"; drop paths, snake_case, dotted ids, camelCase
   if (s.indexOf(" ") < 0 && /[\\/._]|[a-z][A-Z]|^[a-z0-9]+$/.test(s)) return false;
   return true;

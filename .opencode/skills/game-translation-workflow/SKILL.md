@@ -1,6 +1,6 @@
 ---
 name: game-translation-workflow
-description: "Use when translating an offline Windows game with the na-hook MCP tools: profile the game, capture text with Frida, build and validate translations.json, inject at runtime, iterate on untranslated strings, and optionally generate a DLL proxy for play without Frida."
+description: "Use when translating an offline Windows game with the na-hook MCP tools: profile the game, capture text with Frida, build and validate translations.json, inject at runtime, iterate on untranslated strings, and apply via Frida or the native launcher (no file is ever written into the game folder); Unity and Unreal (UE4/UE5) supported."
 ---
 
 # Game Translation Workflow (na-hook MCP)
@@ -16,10 +16,10 @@ Call `game_profile` and read engines, `il2cpp`, runtimes, imports, `main_exe` an
 
 | Profile says | Route |
 |---|---|
-| Lua runtime / `lua_*` imports or a Lua DLL | Frida: `load_hook lua`. Persistent: DLL proxy |
-| Unity Mono (`il2cpp: false`) | Frida: `load_hook unity_mono` (only strings created through native API). Asset text: recommend XUnity.AutoTranslator |
-| Unity IL2CPP | na-hook cannot capture well. Recommend XUnity.AutoTranslator / AssetRipper and stop |
-| Unreal / Godot | Hooks are experimental. Prefer file-level localization (`.locres`, `.translation` / CSV in `.pck`) |
+| Lua runtime / `lua_*` imports or a Lua DLL | Frida: `load_hook lua`. Without Frida: `native_build` |
+| Unity (Mono or IL2CPP) | Frida: `load_hook unity` (UI text setters + OnEnable for prefab text). Inject works the same way. Nothing is written to the game folder |
+| Unreal (UE4/UE5) | `.locres` pipeline (section 5): unreal_extract / import / build / mount |
+| Godot | Hooks are experimental. Prefer the `.translation` / CSV files in the `.pck` |
 | Unknown | `pe_info` on the exe, `list_files` + `extract_strings` on big data files, then `hook_exports` |
 
 ## 1. Capture (needs the human)
@@ -49,7 +49,7 @@ Rules:
 - Edit only `value`; never change `key`.
 - Keep every token of `key` exactly, same count: `{0}` `{0:N0}` `{name}` `%s` `%d` `%.2f` `%1$s` `%%` `\n` `[color=...]` `[/color]` `[b]` `<color=...>` `</size>` `<br/>` `</>`.
 - Keep a glossary (character names, places, skills, pronoun choices) in the per-game agent doc and apply it consistently.
-- Keys with placeholders are templates: `"Score: %d"` -> `"Điểm: %d"` also translates `Score: 120` at runtime (Frida inject and DLL proxy). When untranslated captures show many variants of one sentence with different numbers/names, add ONE template key instead of every variant.
+- Keys with placeholders are templates: `"Score: %d"` -> `"Điểm: %d"` also translates `Score: 120` at runtime (Frida inject and native runtime). When untranslated captures show many variants of one sentence with different numbers/names, add ONE template key instead of every variant.
 - Keep UI labels short (buttons, tabs): a value much longer than the key overflows.
 - Leave `value` empty when unsure (it is simply not injected); do not invent.
 - After each batch: `validate_translations {translation_file}`. Errors (placeholder mismatch, duplicate key) must be fixed; warnings must be reviewed.
@@ -62,15 +62,23 @@ Rules:
 3. `get_captures {source: "untranslated"}` lists strings shown since injection that have no translation.
 4. `export_translations {out_file: "translations.json", source: "untranslated"}`, translate, validate, `translate_inject` again (reloads in place; capture hook keeps running).
 
-## 5. Optional: DLL proxy (play without Frida)
+## 5. Unreal (UE4 / UE5)
 
-1. `dll_proxy_scan`: lists DLLs exporting `lua_tolstring`, `luaL_checklstring`, `mono_string_new`, `mono_string_new_len`, `mono_string_new_wrapper`. Empty = API linked statically, proxy impossible.
-2. `dll_proxy_generate {original_dll, translation_file}` writes `<name>_proxy.cpp`, `<name>.def` (forwards every other export), `build.bat`, `install.bat`, `uninstall.bat`, `na-hook-translations.tsv`.
-3. The user (on Windows) runs `build.bat` (MSVC or MinGW-w64), then `install.bat` (renames the game DLL to `<name>_orig.dll`; reversible with `uninstall.bat`), launches the game, and checks `na-hook-proxy.log`.
-4. Later updates: `export_translations {out_file: "<proxy dir>/na-hook-translations.tsv", source: "translations.json"}` and copy it next to the game DLL.
+1. `unreal_extract` (needs repak; ask the user for the AES key if the paks are encrypted). It reports the cultures found.
+2. `unreal_import {culture: "en"}` (the language the game currently shows).
+3. Translate with the batch loop of step 3.
+4. `unreal_build {culture: "en"}` -> patch pak in the work dir.
+5. `frida_spawn` -> `unreal_mount` -> `frida_resume` (mount BEFORE resume), or `native_build`.
 
-The proxy applies templates too ("Score: %d" also translates "Score: 120").
-Tell the user clearly: the proxy changes one file in the game folder, a game update or file verification restores the original, and only calls crossing the DLL boundary are translated.
+## 6. Unity before playing (optional)
+
+`unity_extract` reads TextAsset / MonoBehaviour text with UnityPy (needs Python + `pip install UnityPy`) and merges it into translations.json, so you can translate before the user plays. Runtime hooks then apply the same file.
+
+## 7. Play without Frida
+
+`native_build` generates a launcher + runtime DLL project in the work dir (Unity, Lua, Unreal mount, templates). The user runs `build.bat` once, then `play.bat`. Re-run `native_build` after translation changes. Strings missing at runtime go to `untranslated.txt`: `export_translations {source: "<work dir>/native/64bit/untranslated.txt"}`.
+
+**Never** ask the user to copy files into the game folder; na-hook refuses to write there.
 
 ## Keep state
 

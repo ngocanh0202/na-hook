@@ -40,11 +40,32 @@ function flattenMap(mapData){
 function buildInjectScript(mapData, encMode="utf8"){
   if(encMode!=="utf8"&&encMode!=="utf16") throw new Error("encoding must be utf8 or utf16");
   const flat=flattenMap(mapData);
-  let js=fs.readFileSync(path.join(__dirname,"template-match.js"),"utf8")+"\n"+fs.readFileSync(path.join(HOOK_DIR,"inject_text.js"),"utf8");
+  let js=readLib("template-match.js")+"\n"+fs.readFileSync(path.join(HOOK_DIR,"inject_text.js"),"utf8");
   js=substitute(js,"__TRANSLATION_MAP__",JSON.stringify(flat));
   js=substitute(js,"__ENC_MODE__",JSON.stringify(encMode));
+  // Unity UI setters (IL2CPP / Mono) share the same map, in inject mode.
+  js+="\nvar NAHOOK_MODE = \"inject\";\n"+fs.readFileSync(path.join(HOOK_DIR,"unity_text.js"),"utf8");
   return { js, count:Object.keys(flat).length };
 }
+
+function readLib(name){ return fs.readFileSync(path.join(__dirname,name),"utf8"); }
+
+/** Capture-only Unity UI text hook (IL2CPP + Mono). */
+function buildUnityCaptureScript(){
+  return "var TRANSLATION_MAP = {};\nvar NAHOOK_MODE = \"capture\";\n"+readLib("template-match.js")+"\n"+fs.readFileSync(path.join(HOOK_DIR,"unity_text.js"),"utf8");
+}
+
+/** Unreal virtual pak mount script. vfiles: [{name, real}] (real files outside the game folder). */
+function buildMountScript(paksDirPath, vfiles){
+  const list=vfiles.map(v=>({ name:v.name, real:path.resolve(v.real), size:fs.statSync(v.real).size }));
+  let js=fs.readFileSync(path.join(HOOK_DIR,"unreal_mount.js"),"utf8");
+  js=substitute(js,"__PAKS_DIR__",JSON.stringify(path.win32.isAbsolute(paksDirPath)&&/^[A-Za-z]:/.test(paksDirPath)?paksDirPath:path.resolve(paksDirPath)));
+  js=substitute(js,"__VFILES__",JSON.stringify(list));
+  return js;
+}
+
+// Hook scripts that are building blocks, not loadable on their own.
+const INTERNAL_HOOKS=new Set(["inject_text","unity_text","unreal_mount"]);
 
 const _EXPORT_HOOK_TEMPLATE = `
 var NAMES = __NAMES__;
@@ -66,7 +87,7 @@ class FridaCtrl{
   constructor(){
     this.session=null; this.pid=null; this.target_name=null;
     // Two independent script slots so capturing keeps running while translations are injected.
-    this.scripts={ capture:null, inject:null };
+    this.scripts={ capture:null, inject:null, mount:null };
     this._spawned=false; this.captures=[]; this.events=[]; this.tags={}; this._seen=new Set(); this.maxc=200000;
     this.misses=[]; this._missSeen=new Set(); this.injected=null;
     this._onMessage=this._onMessage.bind(this);
@@ -137,7 +158,7 @@ class FridaCtrl{
     const old=this.scripts[slot];
     if(old){ try{ await old.unload(); }catch(e){} this.scripts[slot]=null; }
     if(slot==="capture"){ this.captures=[]; this._seen=new Set(); this.tags={}; }
-    else { this.misses=[]; this._missSeen=new Set(); }
+    else if(slot==="inject"){ this.misses=[]; this._missSeen=new Set(); }
     const s=await this.session.createScript(js);
     connectMessage(s,this._onMessage);
     await s.load();
@@ -147,6 +168,7 @@ class FridaCtrl{
   async loadHook(target){
     if(!/^[a-z0-9_]+$/i.test(target)) throw new Error("invalid hook name: "+target);
     if(target==="inject_text") throw new Error("inject_text is loaded by /inject (translate_inject), not /hook");
+    if(target==="unity"){ await this._loadJs(buildUnityCaptureScript()); return target; }
     const p=path.join(HOOK_DIR,target+".js");
     if(!fs.existsSync(p)) throw new Error("no hook script: "+target+" (available: "+this.availableHooks().join(", ")+")");
     await this._loadJs(fs.readFileSync(p,"utf8"));
@@ -169,6 +191,23 @@ class FridaCtrl{
     return count;
   }
 
+  /** Show translation paks to an Unreal game (load before /resume). */
+  async mountUnreal(paksDirPath, vfiles){
+    if(this.session&&!this._spawned) this.events.push([Date.now()/1000,"info","warning: attached to a running game — paks are mounted at startup, use frida_spawn + unreal_mount + frida_resume"]);
+    await this._loadJs(buildMountScript(paksDirPath,vfiles),"mount");
+  }
+
+  /** Resolves when the target process exits or the session detaches. */
+  waitDetached(){
+    return new Promise(res=>{
+      if(!this.session) return res("not attached");
+      const sig=this.session.detached;
+      if(sig&&typeof sig.connect==="function") sig.connect(reason=>res(String(reason)));
+      else if(typeof this.session.on==="function") this.session.on("detached",reason=>res(String(reason)));
+      else res("unsupported");
+    });
+  }
+
   /** Unload the injection script (captures keep running). */
   async stopInject(){
     const s=this.scripts.inject;
@@ -177,7 +216,7 @@ class FridaCtrl{
   }
 
   /** Hook scripts usable with loadHook (inject_text is excluded: it needs a translation map). */
-  availableHooks(){ return fs.readdirSync(HOOK_DIR).filter(f=>f.endsWith(".js")&&f!=="inject_text.js").map(f=>f.slice(0,-3)).sort(); }
+  availableHooks(){ return fs.readdirSync(HOOK_DIR).filter(f=>f.endsWith(".js")).map(f=>f.slice(0,-3)).filter(n=>!INTERNAL_HOOKS.has(n)).concat("unity").sort(); }
 
   async modules(){
     if(!this.session) throw new Error("not attached.");
@@ -187,4 +226,4 @@ class FridaCtrl{
   lastEvents(n=20){ return this.events.slice(-n); }
 }
 
-module.exports={FridaCtrl,FRIDA_OK,loadFrida,isFridaOk,buildInjectScript,flattenMap,connectMessage};
+module.exports={FridaCtrl,FRIDA_OK,loadFrida,isFridaOk,buildInjectScript,buildUnityCaptureScript,buildMountScript,flattenMap,connectMessage};

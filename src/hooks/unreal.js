@@ -8,7 +8,7 @@
 var count = 0, maxCaptures = 500000, seen = {};
 function okText(s) {
   if (!s || s.length < 3) return false;
-  if (!/[A-Za-zÀ-ɏᄀ-￿]/.test(s)) return false;
+  if (!/[A-Za-z\u00C0-\u024F\u1100-\uFFFF]/.test(s)) return false;
   return true;
 }
 function rep(fn, s) { if (count >= maxCaptures || seen[s]) return; seen[s] = 1; count++; send({ type: 'string', fn: fn, text: s }); }

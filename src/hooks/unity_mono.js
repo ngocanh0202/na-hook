@@ -1,6 +1,6 @@
 // FridaGame - Unity (Mono / managed, non-IL2CPP) string hook.
 var count=0; var seen={};
-function okText(s){ if(!s||s.length<3)return false; if(!/[A-Za-z\u00C0-\u024F]/.test(s))return false; return true; }
+function okText(s){ if(!s||s.length<3)return false; if(!/[A-Za-z\u00C0-\u024F\u0370-\u04FF\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF\uFF21-\uFF5A]/.test(s))return false; return true; }
 function rep(fn,s){ if(count>=500000)return; if(seen[s])return; seen[s]=1;count++; send({type:'string',fn:fn,text:s}); }
 function find(n){ try{ return Module.findExportByName(null,n); }catch(e){ return null; } }
 var hooked=[];

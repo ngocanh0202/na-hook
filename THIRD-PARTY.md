@@ -33,3 +33,13 @@ This file records what we depend on and why it is compatible with our MIT code.
 |-----------|--------------------------------------|------------------------|----------------------------|
 | frida     | LGPL-2.0 + WxWindows exception 3.1   | runtime (attach/hook)  | none (separate, unmodified) |
 | pe-library| MIT                                  | optional PE parsing    | none (attribution here)     |
+
+## MinHook (bundled source, `src/vendor/minhook/`)
+
+- License: BSD 2-Clause (see `src/vendor/minhook/LICENSE.txt`, includes Hacker Disassembler Engine notices)
+- Used by the native runtime (`src/native/nahook_rt.cpp`), compiled by the user with `build.bat`.
+
+## Tools invoked but not distributed
+
+- **repak** (MIT/Apache-2.0, https://github.com/trumank/repak) — called for Unreal `.pak` unpack/pack when installed by the user.
+- **UnityPy** (MIT, https://github.com/K0lb3/UnityPy) — Python package used by `src/py/unity_extract.py` when installed by the user.

@@ -5,54 +5,72 @@ const fs = require("fs"), os = require("os"), path = require("path"), vm = requi
 let pass = 0, fail = 0;
 function ok(cond, msg) { if (cond) { pass++; console.log("  ok   " + msg); } else { fail++; console.log("  FAIL " + msg); } }
 
-const { FridaCtrl, buildInjectScript, flattenMap } = require("../src/frida-ctrl");
+const { FridaCtrl, buildInjectScript, buildUnityCaptureScript, buildMountScript, flattenMap } = require("../src/frida-ctrl");
 
 // ---------------------------------------------------------------------------
 // Fake Frida JS runtime: flat memory made of Buffers addressed by integers.
 // ---------------------------------------------------------------------------
-function makeRuntime(exportNames) {
-  const mem = new Map(); let next = 0x10000;
+function makeRuntime(exportNames, impls) {
+  impls = impls || {};
+  // Flat memory: regions of Buffers; pointers may point inside a region.
+  const regions = []; let next = 0x10000;
   const handles = [];
-  function alloc(buf) { const a = next; next += buf.length + 16; mem.set(a, buf); return a; }
-  function bufAt(a) { const b = mem.get(a); if (!b) throw new Error("access violation @" + a.toString(16)); return b; }
+  function alloc(buf) { const a = next; next += buf.length + 16; regions.push({ a, buf }); mem.set(a, buf); return a; }
+  const mem = new Map();
+  function at(a) {
+    for (let i = regions.length - 1; i >= 0; i--) { const r = regions[i]; if (a >= r.a && a < r.a + r.buf.length) return { buf: r.buf, off: a - r.a }; }
+    throw new Error("access violation @" + a.toString(16));
+  }
   class NativePointer {
     constructor(a) { this.a = Number(a); }
     isNull() { return this.a === 0; }
     toInt32() { return this.a | 0; }
     equals(o) { return o && o.a === this.a; }
+    add(n) { return new NativePointer(this.a + Number(n)); }
     readUtf8String(size) {
-      const b = bufAt(this.a); let end = b.indexOf(0); if (end < 0) end = b.length;
-      if (size != null && size >= 0) end = Math.min(size, b.length);
-      return b.toString("utf8", 0, end);
+      const { buf, off } = at(this.a); let end = buf.indexOf(0, off); if (end < 0) end = buf.length;
+      if (size != null && size >= 0) end = Math.min(off + size, buf.length);
+      return buf.toString("utf8", off, end);
     }
     readUtf16String(len) {
-      const b = bufAt(this.a); let end = b.length;
-      for (let i = 0; i + 1 < b.length; i += 2) if (b[i] === 0 && b[i + 1] === 0) { end = i; break; }
-      if (len != null && len >= 0) end = Math.min(len * 2, b.length);
-      return b.toString("utf16le", 0, end);
+      const { buf, off } = at(this.a); let end = buf.length;
+      for (let i = off; i + 1 < buf.length; i += 2) if (buf[i] === 0 && buf[i + 1] === 0) { end = i; break; }
+      if (len != null && len >= 0) end = Math.min(off + len * 2, buf.length);
+      return buf.toString("utf16le", off, end);
     }
-    readUSize() { return Number(bufAt(this.a).readBigUInt64LE(0)); }
-    writeUSize(v) { bufAt(this.a).writeBigUInt64LE(BigInt(v), 0); return this; }
+    readUSize() { const { buf, off } = at(this.a); return Number(buf.readBigUInt64LE(off)); }
+    writeUSize(v) { const { buf, off } = at(this.a); buf.writeBigUInt64LE(BigInt(v), off); return this; }
+    readPointer() { return new NativePointer(this.readUSize()); }
+    writePointer(p) { return this.writeUSize(p.a); }
+    readS32() { const { buf, off } = at(this.a); return buf.readInt32LE(off); }
+    readU32() { const { buf, off } = at(this.a); return buf.readUInt32LE(off); }
+    readU64() { const v = this.readUSize(); return { toNumber: () => v }; }
+    writeU32(v) { const { buf, off } = at(this.a); buf.writeUInt32LE(v >>> 0, off); return this; }
+    writeU16(v) { const { buf, off } = at(this.a); buf.writeUInt16LE(v, off); return this; }
+    writeUtf16String(s) { const { buf, off } = at(this.a); buf.write(s + "\0", off, "utf16le"); return this; }
+    toString() { return "0x" + (this.a >>> 0).toString(16); }
   }
   const ptr = (v) => new NativePointer(v);
   const Memory = {
     allocUtf8String(s) { const p = ptr(alloc(Buffer.concat([Buffer.from(s, "utf8"), Buffer.alloc(1)]))); handles.push(p); return p; },
     allocUtf16String(s) { const p = ptr(alloc(Buffer.concat([Buffer.from(s, "utf16le"), Buffer.alloc(2)]))); handles.push(p); return p; },
-    alloc(n) { const p = ptr(alloc(Buffer.alloc(n))); handles.push(p); return p; },
+    alloc(n) { const p = ptr(alloc(Buffer.alloc(Math.max(8, n)))); handles.push(p); return p; },
   };
-  const hooks = {}; const sent = [];
-  const exportsTbl = {}; exportNames.forEach((n, i) => { exportsTbl[n] = ptr(0x1000 + i * 16); });
+  const hooks = {}; const sent = []; const timers = [];
+  const exportsTbl = {}; exportNames.concat(Object.keys(impls)).forEach((n, i) => { if (!exportsTbl[n]) exportsTbl[n] = ptr(0x1000 + i * 16); });
+  const nameOf = (a) => Object.keys(exportsTbl).find((k) => exportsTbl[k].a === a);
+  function NativeFunction(p, ret, args) { const n = nameOf(p.a); const f = impls[n]; if (!f) throw new Error("no impl for " + n); return (...a) => f(...a); }
   const sandbox = {
-    ptr, Memory, NativePointer,
-    Process: { enumerateModules: () => [] },
+    ptr, Memory, NativePointer, NativeFunction,
+    Process: { pointerSize: 8, enumerateModules: () => [] },
     Module: { findExportByName: (m, n) => exportsTbl[n] || null },
-    Interceptor: { attach(p, cb) { const name = Object.keys(exportsTbl).find((k) => exportsTbl[k].a === p.a); hooks[name] = cb; } },
+    Interceptor: { attach(p, cb) { hooks[nameOf(p.a) || ("@" + p.a)] = cb; } },
     send: (o) => sent.push(o),
-    setInterval: () => 0, setImmediate: (f) => f(),
+    setInterval: () => 0, setImmediate: (f) => f(), setTimeout: (f) => { timers.push(f); return timers.length; },
   };
-  // helpers for tests
   const h = {
-    sandbox, hooks, sent, mem,
+    sandbox, hooks, sent, mem, ptr, alloc, timers,
+    runTimers(n) { for (let i = 0; i < (n || 50) && timers.length; i++) timers.shift()(); },
     cstr: (s) => ptr(alloc(Buffer.concat([Buffer.from(s, "utf8"), Buffer.alloc(1)]))),
     wstr: (s) => ptr(alloc(Buffer.concat([Buffer.from(s, "utf16le"), Buffer.alloc(2)]))),
     sizeT: (v) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(v)); return ptr(alloc(b)); },
@@ -61,6 +79,110 @@ function makeRuntime(exportNames) {
   };
   return h;
 }
+
+// A fake IL2CPP or Mono runtime exposing the embedding API used by unity_text.js.
+// Managed string layout: [16-byte header][int32 length][UTF-16 chars].
+function fakeUnity(kind, opts) {
+  opts = opts || {};
+  const classes = opts.classes || {
+    "UnityEngine.UI": [["UnityEngine.UI", "Text"]],
+    "Unity.TextMeshPro": [["TMPro", "TMP_Text"], ["TMPro", "TextMeshProUGUI"]],
+    "UnityEngine.TextRenderingModule": [["UnityEngine", "TextMesh"]],
+  };
+  const impls = {}; let rt;
+  const M = {};               // methodKey -> code address
+  const strings = [];
+  const newStr = (bufPtr, len) => {
+    const b = Buffer.alloc(20 + len * 2); b.writeInt32LE(len, 16);
+    if (len) rt.mem.get(bufPtr.a) ? rt.mem.get(bufPtr.a).copy(b, 20, 0, len * 2) : null;
+    const p = rt.ptr(rt.alloc(b)); strings.push(p); return p;
+  };
+  const objs = {};          // name -> pointer
+  const mk = (tag) => { const p = rt.cstr(tag); objs[tag] = p; return p; };
+  const methodInfo = (key, paramType) => {
+    const code = rt.ptr(0x900000 + Object.keys(M).length * 0x100); M[key] = code;
+    const b = Buffer.alloc(16); b.writeBigUInt64LE(BigInt(code.a)); const mi = rt.ptr(rt.alloc(b)); mi.key = key; mi.paramType = paramType || "System.String"; return mi;
+  };
+  const images = {}; const classPtrs = {}; const methodPtrs = {};
+  const ARGC = { set_text: 1, get_text: 0, OnEnable: 0 };
+  function getMethod(cls, name, argc) {
+    const n = name.readUtf8String(), k = cls.readUtf8String().slice(4) + "::" + n;
+    if (!(n in ARGC) || ARGC[n] !== argc) return rt.ptr(0);
+    return methodPtrs[k] = methodPtrs[k] || methodInfo(k, (opts.paramTypes || {})[k]);
+  }
+  // Components: object pointer -> current managed text. set_text through
+  // runtime_invoke runs the (possibly hooked) setter like the real runtime.
+  const objText = {};
+  function runtimeInvoke(m, o, params, exc) {
+    const k = Object.keys(methodPtrs).find((x) => methodPtrs[x].a === m.a) || "";
+    const name = k.split("::")[1];
+    if (opts.throwOn === name) { const e = rt.cstr("exception"); exc.writePointer(e); return rt.ptr(0); }
+    if (name === "get_text") return objText[o.a] || rt.ptr(0);
+    if (name === "set_text") {
+      const args = [o, params.readPointer(), m];
+      const hook = rt.hooks["@" + M[k].a]; if (hook && hook.onEnter) hook.onEnter.call({}, args);
+      objText[o.a] = args[1]; return rt.ptr(0);
+    }
+    return rt.ptr(0);
+  }
+  if (kind === "il2cpp") {
+    Object.assign(impls, {
+      il2cpp_domain_get: () => objs.domain || mk("domain"),
+      il2cpp_thread_attach: () => rt.ptr(1),
+      il2cpp_domain_get_assemblies: (dom, sizeP) => {
+        const names = Object.keys(classes); sizeP.writeUSize(names.length);
+        const arr = Buffer.alloc(8 * names.length);
+        names.forEach((n, i) => { images[n] = images[n] || mk("img:" + n); arr.writeBigUInt64LE(BigInt(images[n].a), i * 8); });
+        return rt.ptr(rt.alloc(arr));
+      },
+      il2cpp_assembly_get_image: (a) => a,
+      il2cpp_image_get_name: (img) => rt.cstr(img.readUtf8String().slice(4) + ".dll"),
+      il2cpp_class_from_name: (img, ns, name) => {
+        const asm = img.readUtf8String().slice(4), k = ns.readUtf8String() + "." + name.readUtf8String();
+        if (!(classes[asm] || []).some(([a, b]) => a + "." + b === k)) return rt.ptr(0);
+        return classPtrs[k] = classPtrs[k] || mk("cls:" + k);
+      },
+      il2cpp_class_get_method_from_name: (cls, name, argc) => getMethod(cls, name, argc),
+      il2cpp_method_get_param: (m) => rt.cstr((Object.values(methodPtrs).find((x) => x.a === m.a) || {}).paramType || "System.String"),
+      il2cpp_type_get_name: (t) => t,
+      il2cpp_string_new_utf16: (buf, len) => newStr(buf, len),
+      il2cpp_string_chars: (s) => s.add(20),
+      il2cpp_string_length: (s) => s.add(16).readS32(),
+      il2cpp_gchandle_new: () => 1,
+      il2cpp_runtime_invoke: (m, o, params, exc) => runtimeInvoke(m, o, params, exc),
+    });
+  } else {
+    const loaded = Object.keys(classes).concat("UnityEngine.CoreModule");
+    Object.assign(impls, {
+      mono_get_root_domain: () => objs.domain || mk("domain"),
+      mono_thread_attach: () => rt.ptr(1),
+      mono_image_loaded: (n) => { const nm = n.readUtf8String(); if (!loaded.includes(nm)) return rt.ptr(0); return images[nm] = images[nm] || mk("img:" + nm); },
+      mono_class_from_name: impls.il2cpp_class_from_name,
+      mono_class_get_method_from_name: null,
+      mono_compile_method: (m) => M[Object.keys(methodPtrs).find((k) => methodPtrs[k].a === m.a)],
+      mono_string_new_utf16: (dom, buf, len) => newStr(buf, len),
+      mono_string_chars: (s) => s.add(20),
+      mono_string_length: (s) => s.add(16).readS32(),
+      mono_gchandle_new: () => 1,
+    });
+    impls.mono_class_from_name = (img, ns, name) => {
+      const asm = img.readUtf8String().slice(4), k = ns.readUtf8String() + "." + name.readUtf8String();
+      if (!(classes[asm] || []).some(([a, b]) => a + "." + b === k)) return rt.ptr(0);
+      return classPtrs[k] = classPtrs[k] || mk("cls:" + k);
+    };
+    impls.mono_class_get_method_from_name = (cls, name, argc) => getMethod(cls, name, argc);
+    impls.mono_runtime_invoke = (m, o, params, exc) => runtimeInvoke(m, o, params, exc);
+  }
+  rt = makeRuntime(opts.exports || [], impls);
+  rt.managed = (s) => { const buf = rt.sandbox.Memory.allocUtf16String(s); return newStr(buf, s.length); };
+  rt.readManaged = (p) => p.add(20).readUtf16String(p.add(16).readS32());
+  rt.setter = (key) => rt.hooks["@" + (M[key] || { a: -1 }).a];
+  let nObj = 0;
+  rt.component = (text) => { const o = rt.ptr(0x500000 + (++nObj) * 64); objText[o.a] = rt.managed(text); return o; };
+  rt.textOf = (o) => rt.readManaged(objText[o.a]);
+  return rt;
+}
+
 function run(js, rt) { vm.runInNewContext(js, rt.sandbox, { filename: "inject_text.js" }); }
 function call(cb, args, retval) {
   const ctx = {};
@@ -174,6 +296,112 @@ function ptr0(r) { return r.sandbox.ptr(0); }
   call(r2.hooks.lua_tolstring, [ptr0(r2), ptr0(r2), r2.sizeT(11)], r2.retval(r2.cstr("Hello worldXXXX")));
   const cap = r2.sent.find((m) => m.type === "string");
   ok(cap && cap.text === "Hello world", "lua.js: capture length read from size_t* out-param");
+}
+
+// ---- Unity UI text setters (IL2CPP + Mono) ----------------------------------
+for (const kind of ["il2cpp", "mono"]) {
+  // capture mode
+  const u = fakeUnity(kind);
+  run(buildUnityCaptureScript(), u);
+  u.runTimers(20);
+  const tSet = u.setter("UnityEngine.UI.Text::set_text"), tmpSet = u.setter("TMPro.TMP_Text::set_text"), meshSet = u.setter("UnityEngine.TextMesh::set_text");
+  ok(tSet && tmpSet && meshSet, kind + ": Text / TMP_Text / TextMesh setters hooked by name");
+  const rep = u.sent.find((m) => /setters:/.test(m.text || ""));
+  ok(rep && rep.text.indexOf(kind) >= 0 && /capture hook/.test(rep.text), kind + ": hook reports runtime + setters");
+  const a1 = [u.ptr(0x77), u.managed("New Game"), u.ptr(0)];
+  call(tmpSet, a1);
+  call(tmpSet, [u.ptr(0x77), u.managed("New Game"), u.ptr(0)]);
+  call(tSet, [u.ptr(0x77), u.managed("12345"), u.ptr(0)]);
+  const caps = u.sent.filter((m) => m.type === "string");
+  ok(caps.length === 1 && caps[0].text === "New Game" && caps[0].fn === "TMPro.TMP_Text::set_text", kind + ": capture sends UI text once (dedup, numbers ignored)");
+
+  // inject mode (same map as the Lua/Mono tests + Unity strings)
+  const u2 = fakeUnity(kind);
+  run(buildInjectScript({ strings: MAP.strings.concat([{ key: "New Game", value: "Trò chơi mới" }, { key: "HP: {0}/{1}", value: "Máu: {0}/{1}" }]) }, "utf8").js, u2);
+  u2.runTimers(20);
+  const set2 = u2.setter("TMPro.TMP_Text::set_text");
+  const a2 = [u2.ptr(0x77), u2.managed("New Game"), u2.ptr(0)];
+  call(set2, a2);
+  ok(u2.readManaged(a2[1]) === "Trò chơi mới", kind + ": inject replaces the managed string argument");
+  const a3 = [u2.ptr(0x77), u2.managed("HP: 40/100"), u2.ptr(0)];
+  call(u2.setter("UnityEngine.UI.Text::set_text"), a3);
+  ok(u2.readManaged(a3[1]) === "Máu: 40/100", kind + ": templates work for Unity text");
+  const a4 = [u2.ptr(0x77), u2.managed("Brand new line"), u2.ptr(0)];
+  const before = a4[1].a; call(set2, a4);
+  ok(a4[1].a === before && u2.sent.some((m) => m.type === "miss" && m.text === "Brand new line"), kind + ": untranslated UI text reported as miss, left unchanged");
+  const a5 = [u2.ptr(0x77), u2.managed("New Game"), u2.ptr(0)]; call(set2, a5);
+  ok(a5[1].a === a2[1].a, kind + ": translated managed string pinned + reused");
+
+  // prefab/scene text: OnEnable -> get_text -> set_text(translation)
+  const en2 = u2.setter("TMPro.TextMeshProUGUI::OnEnable");
+  ok(!!en2, kind + ": TextMeshProUGUI.OnEnable hooked");
+  const comp = u2.component("New Game");
+  call(en2, [comp]);
+  ok(u2.textOf(comp) === "Trò chơi mới", kind + ": OnEnable translates text that never went through set_text");
+  const missesBefore = u2.sent.filter((m) => m.type === "miss").length;
+  call(en2, [comp]);   // already translated: no change, no miss for the Vietnamese text
+  ok(u2.textOf(comp) === "Trò chơi mới" && u2.sent.filter((m) => m.type === "miss").length === missesBefore, kind + ": translated text is not re-translated nor reported as untranslated");
+  const c2 = u.component("Options Menu"); call(u.setter("TMPro.TextMeshProUGUI::OnEnable"), [c2]);
+  ok(u.sent.some((m) => m.type === "string" && m.text === "Options Menu" && /OnEnable/.test(m.fn)), kind + ": capture mode reports prefab text via OnEnable");
+}
+{
+  const u = fakeUnity("il2cpp", { throwOn: "get_text" });
+  run(buildInjectScript({ strings: [{ key: "New Game", value: "Trò chơi mới" }] }, "utf8").js, u); u.runTimers(20);
+  const comp = u.component("New Game");
+  let threw = false; try { call(u.setter("TMPro.TextMeshProUGUI::OnEnable"), [comp]); } catch (e) { threw = true; }
+  ok(!threw && u.textOf(comp) === "New Game", "il2cpp: managed exception in get_text is contained (text unchanged)");
+}
+{
+  // il2cpp: overload whose parameter is not System.String must not be hooked
+  const u = fakeUnity("il2cpp", { paramTypes: { "TMPro.TMP_Text::set_text": "System.Char[]" } });
+  run(buildUnityCaptureScript(), u); u.runTimers(20);
+  ok(!u.setter("TMPro.TMP_Text::set_text") && u.setter("UnityEngine.UI.Text::set_text"), "il2cpp: non-string parameter overload skipped");
+  // no Unity runtime at all: reports NONE after polling, no crash
+  const n = makeRuntime([]);
+  run(buildUnityCaptureScript(), n); n.runTimers(200);
+  ok(n.sent.some((m) => /no Unity runtime found .*NONE/.test(m.text || "")), "unity hook without a Unity runtime reports NONE");
+  // late-loading assembly (TextMeshPro appears after first report)
+  const late = fakeUnity("il2cpp", { classes: { "UnityEngine.UI": [["UnityEngine.UI", "Text"]] } });
+  run(buildUnityCaptureScript(), late); late.runTimers(15);
+  ok(late.setter("UnityEngine.UI.Text::set_text") && !late.setter("TMPro.TMP_Text::set_text"), "unity: partial setup when only UnityEngine.UI is loaded");
+}
+
+// ---- Unreal virtual pak mount (kernel32 hooks) --------------------------------
+{
+  const realDir = fs.mkdtempSync(path.join(os.tmpdir(), "nahook-mount-"));
+  const real = path.join(realDir, "zz_na-hook_P.pak"); fs.writeFileSync(real, Buffer.alloc(1234));
+  const CWD = "C:\\Games\\X\\MyGame\\Binaries\\Win64";
+  const k32 = ["FindFirstFileW", "FindFirstFileExW", "FindNextFileW", "FindClose", "CreateFileW", "CreateFile2", "GetFileAttributesW", "GetFileAttributesExW"];
+  let rtm;
+  rtm = makeRuntime(k32, { GetCurrentDirectoryW: (n, buf) => { buf.writeUtf16String(CWD); return CWD.length; } });
+  run(buildMountScript("C:\\Games\\X\\MyGame\\Content\\Paks", [{ name: "zz_na-hook_P.pak", real }]), rtm);
+  ok(k32.every((n) => rtm.hooks[n]), "mount: all kernel32 file hooks installed");
+  const ret = (v) => ({ v, equals(p) { return p.a === v; }, toString() { return "0x" + (v >>> 0).toString(16); }, toInt32() { return v | 0; }, replace(p) { this.v = p.a; } });
+  // engine lists the Paks folder with a relative path (cwd = Binaries/Win64)
+  const data = rtm.sandbox.Memory.alloc(600);
+  call(rtm.hooks.FindFirstFileW, [rtm.wstr("..\\..\\Content\\Paks\\*.pak"), data], ret(0x4444));
+  const ctx = {}, r1 = ret(0);
+  rtm.hooks.FindNextFileW.onEnter.call(ctx, [rtm.ptr(0x4444), data]); rtm.hooks.FindNextFileW.onLeave.call(ctx, r1);
+  ok(r1.v === 1 && ctx.lastError === 0 && data.add(44).readUtf16String() === "zz_na-hook_P.pak" && data.add(32).readU32() === 1234 && data.readU32() === 0x80,
+    "mount: virtual pak appended to the Paks listing (name, size, attributes)");
+  const ctx2 = {}, r2 = ret(0);
+  rtm.hooks.FindNextFileW.onEnter.call(ctx2, [rtm.ptr(0x4444), data]); rtm.hooks.FindNextFileW.onLeave.call(ctx2, r2);
+  ok(r2.v === 0, "mount: listing ends after the virtual entries");
+  call(rtm.hooks.FindFirstFileW, [rtm.wstr("C:/Games/X/MyGame/Content/Paks/*.utoc"), data], ret(0x5555));
+  const ctx3 = {}, r3 = ret(0); rtm.hooks.FindNextFileW.onEnter.call(ctx3, [rtm.ptr(0x5555), data]); rtm.hooks.FindNextFileW.onLeave.call(ctx3, r3);
+  ok(r3.v === 0, "mount: patterns that do not match the virtual name are untouched");
+  call(rtm.hooks.FindFirstFileW, [rtm.wstr("C:\\Games\\X\\MyGame\\Content\\Movies\\*"), data], ret(0x6666));
+  const ctx4 = {}, r4 = ret(0); rtm.hooks.FindNextFileW.onEnter.call(ctx4, [rtm.ptr(0x6666), data]); rtm.hooks.FindNextFileW.onLeave.call(ctx4, r4);
+  ok(r4.v === 0, "mount: other folders are untouched");
+  for (const fnName of ["CreateFileW", "GetFileAttributesExW", "CreateFile2"]) {
+    const a = [rtm.wstr("\\\\?\\C:\\Games\\X\\MyGame\\Binaries\\Win64\\..\\..\\Content\\Paks\\ZZ_NA-HOOK_P.PAK")];
+    call(rtm.hooks[fnName], a);
+    ok(a[0].readUtf16String() === real, "mount: " + fnName + " redirected to the real pak (\\\\?\\ prefix, .., case-insensitive)");
+  }
+  const other = [rtm.wstr("C:\\Games\\X\\MyGame\\Content\\Paks\\MyGame-WindowsNoEditor.pak")]; const before = other[0].a;
+  call(rtm.hooks.CreateFileW, other);
+  ok(other[0].a === before, "mount: real game paks are opened unchanged");
+  fs.rmSync(realDir, { recursive: true, force: true });
 }
 
 // ---- capture hooks: tag_detect GDI arguments, honest unreal/godot reports ----

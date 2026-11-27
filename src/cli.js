@@ -8,9 +8,12 @@ const auto=require("./autocomplete");
 const {spawnSync}=require("child_process");
 const mcp=require("./mcp-server");
 const {TranslateModule}=require("./translate");
-const {DllProxyGenerator,SUPPORTED,scanProxyCandidates}=require("./dll-proxy-gen");
+const nativeGen=require("./native-gen");
 const {recommendRoutes}=require("./routes");
 const fonts=require("./fonts");
+const unreal=require("./unreal");
+const templateMatch=require("./template-match");
+const {flattenMap}=require("./frida-ctrl");
 
 // ---- minimal colour (plain when not a TTY) -------------------------
 const USE_COLOR=process.stdout.isTTY;
@@ -33,7 +36,7 @@ Available commands:
   /resume                      Resume a spawned (paused) process
   /modules                     List loaded modules of the attached process
 
-  /hook <lua|unity_mono|unreal|godot|generic|tag_detect|auto>
+  /hook <unity|lua|unity_mono|unreal|godot|generic|tag_detect|auto>
                                Load a capture hook (auto = pick by detection)
   /hook_exports <n1,n2,...> [--arg N] [--enc ansi|utf16]
                                Hook arbitrary exported functions by name (N=0-based arg index)
@@ -42,16 +45,26 @@ Available commands:
 
   /export <file> [--from captures|untranslated|<tr.json>] [--lang vi]
                                Write captures to translations.json (merges, keeps
-                               finished values) or .csv/.po/.tsv (proxy format)
+                               finished values) or .csv/.po/.tsv (native runtime format).
+                               --from also accepts untranslated.txt from the native runtime
   /validate <tr.json>          Check placeholders/tags, duplicates, progress
   /inject <tr.json> [utf8|utf16]  Validate + inject translations (capture keeps running)
   /translate <tr.json>         Same as /inject <file> utf8
   /untranslated [n]            Strings seen while injecting that have no translation
 
   /fonts [dir]                 Check game fonts for Vietnamese glyph coverage
-  /proxy_scan [dir]            Find DLLs a translation proxy can wrap (lua/mono)
-  /dll_proxy <game.dll> [--fns a,b] [--tr tr.json] [--out dir]
-                               Generate a DLL proxy project (build/install/uninstall)
+
+  /unity_extract [path]        Read TextAsset/MonoBehaviour text from Unity assets (UnityPy)
+                               and merge it into translations.json — translate before playing
+
+  Unreal (UE4/UE5) — all files in the work dir, game folder untouched:
+  /unreal_extract [--aes KEY]  Unpack Localization (.locres) from the game paks (needs repak)
+  /unreal_import [culture] [tr.json]   .locres texts of a culture (default en) -> translations.json
+  /unreal_build [culture] [tr.json]    Translated .locres -> patch pak zz_na-hook_P.pak (work dir)
+  /unreal_mount [pak]          Show the patch pak to the engine in RAM (after /spawn, before /resume)
+  /native [--exe game.exe] [--tr tr.json]
+                               Generate the native runtime project in the work dir
+                               (launcher + DLL, play without Frida, game folder untouched)
 
   /log [n]                     Show last n captured strings (default 50)
   /search <pattern>            Search captured strings (regex or substring)
@@ -81,11 +94,10 @@ function human(n){
 function buildAdvice(p){
   const a=[];
   if((p.runtimes||[]).includes("Lua")){
-    a.push("Lua runtime detected -> /spawn <main_exe> (or /attach <process name>), then /hook lua, then /resume. Play the game, then /log and /export translations.json. If a Lua DLL exists, /proxy_scan shows whether a DLL proxy is possible.");
+    a.push("Lua runtime detected -> /spawn <main_exe> (or /attach <process name>), then /hook lua, then /resume. Play the game, then /log and /export translations.json. To play without Frida later: /native (launcher + runtime DLL, nothing added to the game folder).");
   }
   if((p.engines||[]).includes("Unity")){
-    if(p.il2cpp){ a.push("Unity IL2CPP: mono_* exports are NOT available, so Frida text capture is limited. Prefer AssetRipper on the asset bundles, or /strings GameAssembly.dll to hunt function names."); }
-    else { a.push("Unity Mono detected -> /spawn <main_exe>, /hook unity_mono, /resume."); }
+    a.push("Unity "+(p.il2cpp?"IL2CPP":"Mono")+" detected -> /spawn <main_exe>, /hook unity, /resume (hooks Text/TMP_Text/TextMesh/TextElement/GUIContent setters through the "+(p.il2cpp?"il2cpp":"mono")+" API; capture + in-memory translation, nothing written to the game folder).");
   }
   if((p.engines||[]).includes("Unreal")){
     a.push("Unreal Engine detected. Frida hooks are experimental (shipping builds rarely export FString/FText). Prefer localization files (Content/Paks *.locres via UE4SS/FModel); /hook unreal is a last resort.");
@@ -113,10 +125,34 @@ class App{
     this.fc=new FridaCtrl();
   }
   _resolve(p){ return path.isAbsolute(p)?p:path.join(this.gameDir,p); }
+
+  // ---- work directory: everything na-hook writes lives OUTSIDE the game folder ----
+  // Default ~/.na-hook/games/<game folder name>; override with NA_HOOK_WORKDIR.
+  get workDir(){
+    if(process.env.NA_HOOK_WORKDIR) return path.resolve(process.env.NA_HOOK_WORKDIR);
+    const name=path.basename(this.gameDir).replace(/[^\w .-]/g,"_")||"game";
+    return path.join(os.homedir(),".na-hook","games",name);
+  }
+  _under(dir,p){
+    const d=path.resolve(dir).toLowerCase(), x=path.resolve(p).toLowerCase();
+    return x===d||x.startsWith(d.endsWith(path.sep)?d:d+path.sep);
+  }
+  // Inside the game folder, unless it is inside our own work dir (e.g. the "game dir"
+  // is still the user's home because no game was selected yet).
+  _inGame(p){ return this._under(this.gameDir,p)&&!this._under(this.workDir,p); }
+  /** Path of a file na-hook reads/writes (translations, dumps, builds): relative -> work dir. */
+  _work(p){ return path.isAbsolute(p)?p:path.join(this.workDir,p); }
+  /** Same as _work, and refuses locations inside the game folder (na-hook never adds files there). */
+  _workOut(p){
+    const out=this._work(p);
+    if(this._inGame(out)) throw new Error("refusing to write inside the game folder ("+out+"). na-hook keeps all its files in "+this.workDir+" (set NA_HOOK_WORKDIR to change).");
+    fs.mkdirSync(path.dirname(out),{recursive:true});
+    return out;
+  }
   _autoHookTarget(){
     const s=this.lastScan||{};
     if((s.runtimes||[]).includes("Lua")) return "lua";
-    if((s.engines||[]).includes("Unity") && !s.il2cpp) return "unity_mono";
+    if((s.engines||[]).includes("Unity")) return "unity";              // UI text setters, IL2CPP + Mono
     if((s.engines||[]).includes("Unreal")) return "unreal";
     if((s.engines||[]).includes("Godot")) return "godot";
     return "generic";
@@ -359,7 +395,7 @@ class App{
   }
   cmd_dump(arg){
     if(!arg){ throw new Error("usage: /dump <out.txt>"); }
-    const out=this._resolve(pathArg(arg));
+    const out=this._workOut(pathArg(arg));
     const lines=this.fc.captures.map(([,fn,text])=>{ const clean=text.replace(/[\t\n\r]/g," "); return fn+"\t"+clean; });
     fs.writeFileSync(out,lines.join("\n")+(lines.length? "\n":""),"utf8");
     console.log(green("dumped "+this.fc.captures.length+" lines -> "+out));
@@ -391,7 +427,7 @@ class App{
   }
 
   async injectFile(file, encMode="utf8"){
-    const p=this._resolve(file);
+    const p=this._work(file);
     if(!fs.existsSync(p)||!fs.statSync(p).isFile()) throw new Error("no file: "+p);
     const t=new TranslateModule();
     const v=t.validate(t.readFile(p));
@@ -419,7 +455,7 @@ class App{
 
   /** opts: { out, from: "captures"|"untranslated"|<path>, lang, format } */
   exportTranslations({ out, from="captures", lang="", format=null }){
-    const outPath=this._resolve(out);
+    const outPath=this._workOut(out);
     const ext=path.extname(outPath).toLowerCase();
     format=format||({".json":"json",".csv":"csv",".po":"po",".tsv":"proxy_tsv"})[ext];
     if(!["json","csv","po","proxy_tsv"].includes(format)) throw new Error("unknown format for "+out+" (use .json/.csv/.po/.tsv or --format)");
@@ -427,7 +463,13 @@ class App{
     let items;
     if(from==="captures") items=this.fc.captures;
     else if(from==="untranslated") items=this.fc.misses;
-    else { const fp=this._resolve(from); if(!fs.existsSync(fp)) throw new Error("no file: "+fp); items=t.readFile(fp).strings; }
+    else {
+      const fp=this._work(from); if(!fs.existsSync(fp)) throw new Error("no file: "+fp);
+      if(/\.txt$/i.test(fp)){   // untranslated.txt from the native runtime: one escaped string per line
+        const unesc=x=>x.replace(/\\(.)/g,(m,c)=>c==="n"?"\n":c==="t"?"\t":c==="r"?"\r":c);
+        items=fs.readFileSync(fp,"utf8").split(/\r?\n/).filter(Boolean).map(l=>[0,"native",unesc(l)]);
+      } else items=t.readFile(fp).strings;
+    }
     if(format==="json"){
       if(!Array.isArray(items[0]||[])) throw new Error("JSON export takes captures/untranslated; to copy a translation file just copy it");
       const r=t.exportJSON(items,outPath,{mergeFrom:outPath,language:lang});
@@ -442,7 +484,7 @@ class App{
   cmd_validate(arg){
     const f=pathArg(arg);
     if(!f) throw new Error("usage: /validate <translations.json>");
-    const p=this._resolve(f);
+    const p=this._work(f);
     if(!fs.existsSync(p)) throw new Error("no file: "+p);
     const t=new TranslateModule();
     const r=t.validate(t.readFile(p));
@@ -457,7 +499,7 @@ class App{
 
   /** Next batch of entries to translate (JSON, for AI agents). opts: {file, offset, limit, only} */
   translationBatch({ file, offset=0, limit=50, only="untranslated" }){
-    const p=this._resolve(file);
+    const p=this._work(file);
     if(!fs.existsSync(p)) throw new Error("no file: "+p);
     const t=new TranslateModule();
     const r=t.batch(t.readFile(p),{offset,limit,only});
@@ -468,7 +510,8 @@ class App{
 
   /** Write translations / glossary into the file. opts: {file, entries:[{key|index,value}], glossary:[{term,translation,note}]} */
   translationApply({ file, entries=[], glossary=null }){
-    const p=this._resolve(file);
+    const p=this._work(file);
+    if(this._inGame(p)) throw new Error("refusing to write inside the game folder: "+p);
     if(!fs.existsSync(p)) throw new Error("no file: "+p);
     const t=new TranslateModule();
     const data=t.readFile(p);
@@ -491,35 +534,122 @@ class App{
     for(const [ts,fn,text] of m.slice(-n)) console.log("  ["+dim(fn)+"] "+text.slice(0,200));
   }
 
-  // ---- DLL proxy (no Frida at play time) ---------------------------
-  cmd_proxy_scan(arg){
-    const root=this._resolve(pathArg(arg));
-    if(!fs.existsSync(root)||!fs.statSync(root).isDirectory()) throw new Error("not a directory: "+root);
-    const list=scanProxyCandidates(root);
-    if(!list.length){ console.log(yellow("no DLL exports a supported function (")+Object.keys(SUPPORTED).join(", ")+yellow("). The text API is probably linked statically — use Frida (/hook) instead.")); return; }
-    console.log(bold(list.length+" proxy candidate(s):"));
-    for(const c of list) console.log("  "+cyan(c.dll)+"  ("+c.bits+"-bit, "+c.exports+" exports)  intercept: "+c.supported.join(", "));
+  // ---- Unity static extraction (UnityPy) ----
+  _python(){
+    const { spawnSync }=require("child_process");
+    const cands=process.env.NA_HOOK_PYTHON?[[process.env.NA_HOOK_PYTHON]]:(process.platform==="win32"?[["py","-3"],["python"],["python3"]]:[["python3"],["python"]]);
+    for(const c of cands){ const r=spawnSync(c[0],c.slice(1).concat(["-c","import sys;print(sys.version_info[0])"]),{encoding:"utf8"}); if(r.status===0&&/3/.test(r.stdout)) return c; }
+    return null;
+  }
+  /** Extract TextAsset / MonoBehaviour text with UnityPy and merge it into translations.json. */
+  unityExtract({ source=null, file="translations.json" }={}){
+    const { spawnSync }=require("child_process");
+    const py=this._python();
+    if(!py) throw new Error("Python 3 not found (set NA_HOOK_PYTHON). Then: pip install UnityPy");
+    const src=source?this._resolve(source):this.gameDir;
+    const outJson=this._workOut(path.join("unity","extract.json"));
+    const r=spawnSync(py[0],py.slice(1).concat([path.join(__dirname,"py","unity_extract.py"),src,outJson]),{encoding:"utf8",maxBuffer:256*1024*1024});
+    if(r.status===3) throw new Error("UnityPy is not installed for "+py.join(" ")+": run  "+py.join(" ")+" -m pip install UnityPy");
+    if(r.status!==0) throw new Error("unity_extract failed: "+(r.stderr||r.stdout||"").trim().slice(0,800));
+    const res=JSON.parse(fs.readFileSync(outJson,"utf8"));
+    const tr=this._workOut(file);
+    const st=new TranslateModule().exportJSON(res.strings.map(x=>[0,x.source,x.text]),tr,{ mergeFrom:tr });
+    console.log("unity assets: "+res.files+" files, "+res.strings.length+" strings"+(res.monobehaviours_without_typetree?", "+res.monobehaviours_without_typetree+" MonoBehaviours skipped (no type tree: IL2CPP build)":"")+(res.errors.length?", "+res.errors.length+" unreadable":""));
+    console.log("merged into "+tr+": "+st.added+" new (total "+st.total+")");
+    return { files:res.files, strings:res.strings.length, added:st.added, noTypetree:res.monobehaviours_without_typetree };
   }
 
-  /** /dll_proxy <game.dll> [--fns a,b] [--tr translations.json] [--out dir] */
-  cmd_dll_proxy(arg){
-    const tokens=splitArgs(arg);
-    let dll=null, fns=null, tr=null, out=null;
-    for(let i=0;i<tokens.length;i++){
-      if(tokens[i]==="--fns"&&tokens[i+1]) fns=tokens[++i].split(",").map(x=>x.trim()).filter(Boolean);
-      else if(tokens[i]==="--tr"&&tokens[i+1]) tr=this._resolve(tokens[++i]);
-      else if(tokens[i]==="--out"&&tokens[i+1]) out=this._resolve(tokens[++i]);
-      else if(!dll) dll=this._resolve(tokens[i]);
-    }
-    if(!dll) throw new Error("usage: /dll_proxy <game.dll> [--fns lua_tolstring,...] [--tr translations.json] [--out dir]");
-    const r=new DllProxyGenerator().generate({ originalDll:dll, functions:fns, translationFile:tr, outDir:out });
-    console.log(green("proxy project for "+r.dllName+" ("+r.bits+"-bit) -> ")+r.outDir);
-    console.log("  intercept : "+r.intercepted.join(", "));
-    console.log("  forwarded : "+r.forwarded+" exports to "+r.origName+(r.noname?" (+"+r.noname+" by ordinal)":""));
-    if(r.translations!=null) console.log("  translations: "+r.translations+" pairs in na-hook-translations.tsv");
-    console.log("  files     : "+r.files.join(", "));
-    for(const w of r.warnings) console.log(yellow("  ! ")+w);
-    console.log(bold("next: ")+"run build.bat, then install.bat (renames the game DLL; undo with uninstall.bat)");
+  // ---- play with Frida: spawn + mount + inject + resume, RAM only ----
+  async play({ exe=null, file="translations.json" }={}){
+    if(!(await this._ensureFrida())) throw new Error("frida is required for na-hook play (or use /native to build the launcher)");
+    const scan=detect.detect(this.gameDir); this.lastScan=scan;
+    const gameExe=exe?this._resolve(exe):scan.main_exe;
+    if(!gameExe||!fs.existsSync(gameExe)) throw new Error("game exe not found"+(exe?": "+gameExe:" (use --exe)"));
+    const tr=this._work(file);
+    if(!fs.existsSync(tr)) throw new Error("no translation file: "+tr);
+    const pid=await this.fc.spawn(gameExe,[]);
+    console.log(green("spawned ")+path.basename(gameExe)+" (pid "+pid+")");
+    const pak=path.join(this.workDir,"unreal",unreal.PATCH_NAME);
+    if(unreal.paksDir(this.gameDir)&&fs.existsSync(pak)) await this.unrealMount({});
+    await this.injectFile(tr);
+    await this.fc.resume();
+    console.log(green("playing with translations")+dim(" — close the game to finish; untranslated strings are merged into "+path.basename(tr)));
+    const why=await this.fc.waitDetached();
+    const n=this.fc.misses.length;
+    if(n){
+      new TranslateModule().exportJSON(this.fc.misses,tr,{ mergeFrom:tr });
+      console.log(green("game closed ("+why+"): ")+n+" untranslated strings added to "+tr);
+    } else console.log(green("game closed ("+why+"): no new untranslated strings"));
+    return n;
+  }
+
+  // ---- native runtime (play without Frida, game folder untouched) ----
+  /** opts: { exe (relative to game dir or absolute), file (translations.json) } */
+  nativeBuild({ exe=null, file="translations.json" }={}){
+    const scan=detect.detect(this.gameDir);
+    const gameExe=exe?this._resolve(exe):scan.main_exe;
+    if(!gameExe||!fs.existsSync(gameExe)) throw new Error("game exe not found"+(exe?": "+gameExe:" (pass exe)"));
+    const bits=pe.readPeInfo(gameExe).bits;
+    if(!bits) throw new Error("cannot read the architecture of "+gameExe);
+    const tr=this._work(file);
+    let ue=null;
+    const pak=path.join(this.workDir,"unreal",unreal.PATCH_NAME), pd=unreal.paksDir(this.gameDir);
+    if(pd&&fs.existsSync(pak)) ue={ paksDir:pd, pak };
+    const outDir=this._workOut(path.join("native",bits+"bit"));
+    const r=nativeGen.generate({ outDir, gameExe, bits, translationFile:fs.existsSync(tr)?tr:null, unreal:ue });
+    console.log(green("native runtime project ("+bits+"-bit) -> ")+r.outDir);
+    console.log("  game      : "+gameExe);
+    console.log("  translations: "+(r.translations==null?yellow("none yet (export translations.json, then run again)"):r.translations+" pairs"));
+    if(ue) console.log("  unreal    : virtual mount of "+path.basename(pak)+" into "+pd);
+    console.log(bold("next: ")+(r.needsBuild?"run build.bat once, then play.bat":"play.bat (already built; translations refreshed)"));
+    return r;
+  }
+
+  // ---- Unreal (UE4 / UE5): .locres <-> translations.json, patch pak, virtual mount ----
+  _translator(file){
+    const t=new TranslateModule();
+    const flat=flattenMap(t.readFile(this._work(file)));
+    const L=templateMatch.compileTemplates(flat);
+    return s=>Object.prototype.hasOwnProperty.call(flat,s)?flat[s]:templateMatch.matchTemplate(L,s);
+  }
+  unrealExtract({ aesKey=null }={}){
+    const r=unreal.extract({ gameDir:this.gameDir, workDir:this.workDir, aesKey });
+    const version=unreal.pickVersion(r.paks);
+    fs.writeFileSync(path.join(this.workDir,"unreal","extract.json"),JSON.stringify({ paks:r.paks, version, paks_dir:unreal.paksDir(this.gameDir) },null,2));
+    const okN=r.paks.filter(p=>p.ok).length;
+    console.log("paks: "+okN+"/"+r.paks.length+" read (pak version "+(version||"?")+") -> "+r.root);
+    for(const p of r.paks.filter(p=>!p.ok)) console.log("  FAILED "+path.basename(p.pak)+": "+p.error);
+    const c=unreal.cultures(r.root);
+    console.log(".locres files: "+r.locres.length+"  cultures: "+(Object.entries(c).map(([k,v])=>k+"("+v+")").join(", ")||"none"));
+    if(!r.locres.length) throw new Error("no .locres found"+(r.paks.some(p=>/aes|encrypt|key/i.test(p.error||""))?" — the paks look encrypted: pass the game's AES key (aes_key)":" — text may be hard-coded or in IoStore-only containers"));
+    return { cultures:c, version };
+  }
+  unrealImport({ culture="en", file="translations.json" }={}){
+    const root=path.join(this.workDir,"unreal","extract");
+    const out=this._workOut(file);
+    const t=new TranslateModule();
+    const data=fs.existsSync(out)?t.readFile(out):{ metadata:{ tool:"na-hook", created:new Date().toISOString(), language:"", format_version:"1.0", source:"unreal:"+culture }, strings:[] };
+    const r=unreal.importToMap(root,culture,data);
+    if(!r.files) throw new Error("no '"+culture+"' .locres in "+root+" (cultures: "+Object.keys(unreal.cultures(root)).join(", ")+")");
+    t.writeFile(out,data);
+    console.log("imported "+r.added+" new strings from "+r.files+" .locres ("+culture+") -> "+out+"  (total "+r.total+")");
+  }
+  unrealBuild({ culture="en", file="translations.json", pack=true }={}){
+    let meta={}; try{ meta=JSON.parse(fs.readFileSync(path.join(this.workDir,"unreal","extract.json"),"utf8")); }catch(e){}
+    const r=unreal.buildPatch({ workDir:this.workDir, culture, translate:this._translator(file), version:meta.version, pack });
+    console.log("translated "+r.translated+"/"+r.total+" entries in "+r.files+" .locres ("+culture+")");
+    console.log(r.pakPath?"patch pak: "+r.pakPath+"  (game folder untouched; load it with unreal_mount before frida_resume)":"translated .locres: "+r.buildRoot);
+    return r;
+  }
+  async unrealMount({ pak=null }={}){
+    const dir=unreal.paksDir(this.gameDir);
+    if(!dir) throw new Error("no Content/Paks folder found under "+this.gameDir);
+    const real=pak?this._work(pak):path.join(this.workDir,"unreal",unreal.PATCH_NAME);
+    if(!fs.existsSync(real)) throw new Error("no patch pak at "+real+" (run unreal_build)");
+    if(this._inGame(real)) throw new Error("the patch pak must live outside the game folder: "+real);
+    await this.fc.mountUnreal(dir,[{ name:unreal.PATCH_NAME, real }]);
+    console.log("virtual mount: "+unreal.PATCH_NAME+" appears in "+dir+" (real file: "+real+")");
+    for(const [ts,kind,text] of this.fc.lastEvents(3)) console.log("  ["+kind+"] "+text);
   }
 
   cmd_fonts(arg){
@@ -545,7 +675,10 @@ class App{
     if(!m){ return; }
     const name=(m[1]||"").toLowerCase(); let arg=(m[2]||"").trim();
     if(name==="quit"||name==="exit"){ this._quit=true; return; }
-    const H={scan:a=>this.cmd_scan(a),profile:a=>this.cmd_profile(a),info:()=>this.cmd_info(),files:a=>this.cmd_files(a),pe:a=>this.cmd_pe(a),strings:a=>this.cmd_strings(a),attach:a=>this.cmd_attach(a),spawn:a=>this.cmd_spawn(a),resume:()=>this.cmd_resume(),modules:()=>this.cmd_modules(),hook:a=>this.cmd_hook(a),hook_exports:a=>this.cmd_hook_exports(a),list_hooks:()=>this.cmd_list_hooks(),translate:a=>this.cmd_translate(a),inject:a=>this.cmd_inject(a),export:a=>this.cmd_export(a),validate:a=>this.cmd_validate(a),untranslated:a=>this.cmd_untranslated(a),proxy_scan:a=>this.cmd_proxy_scan(a),fonts:a=>this.cmd_fonts(a),dll_proxy:a=>this.cmd_dll_proxy(a),log:a=>this.cmd_log(a),search:a=>this.cmd_search(a),dump:a=>this.cmd_dump(a),events:a=>this.cmd_events(a),help:()=>this.cmd_help()};
+    const H={scan:a=>this.cmd_scan(a),profile:a=>this.cmd_profile(a),info:()=>this.cmd_info(),files:a=>this.cmd_files(a),pe:a=>this.cmd_pe(a),strings:a=>this.cmd_strings(a),attach:a=>this.cmd_attach(a),spawn:a=>this.cmd_spawn(a),resume:()=>this.cmd_resume(),modules:()=>this.cmd_modules(),hook:a=>this.cmd_hook(a),hook_exports:a=>this.cmd_hook_exports(a),list_hooks:()=>this.cmd_list_hooks(),translate:a=>this.cmd_translate(a),inject:a=>this.cmd_inject(a),export:a=>this.cmd_export(a),validate:a=>this.cmd_validate(a),untranslated:a=>this.cmd_untranslated(a),unreal_extract:a=>{ const t=splitArgs(a); const i=t.indexOf("--aes"); return this.unrealExtract({ aesKey:i>=0?t[i+1]:null }); },
+      unreal_import:a=>{ const t=splitArgs(a); return this.unrealImport({ culture:t[0]||"en", file:t[1]||"translations.json" }); },
+      unreal_build:a=>{ const t=splitArgs(a); return this.unrealBuild({ culture:t[0]||"en", file:t[1]||"translations.json" }); },
+      unreal_mount:a=>this.unrealMount({ pak:pathArg(a)||null }),fonts:a=>this.cmd_fonts(a),unity_extract:a=>this.unityExtract({ source:pathArg(a)||null }),native:a=>{ const t=splitArgs(a); const ie=t.indexOf("--exe"), it=t.indexOf("--tr"); return this.nativeBuild({ exe:ie>=0?t[ie+1]:null, file:it>=0?t[it+1]:"translations.json" }); },log:a=>this.cmd_log(a),search:a=>this.cmd_search(a),dump:a=>this.cmd_dump(a),events:a=>this.cmd_events(a),help:()=>this.cmd_help()};
     const h=H[name];
     if(!h){ console.log(red("unknown command: /")+name+dim("  (see /help)")); return; }
     try{ await h(arg); }catch(e){ console.log(red("error: ")+e.message); }
@@ -555,6 +688,7 @@ class App{
     await this._ensureFrida();
     console.log(bold("na-hook ")+dim("(frida: "+(isFridaOk()?"ok":"NOT INSTALLED")+")"));
     console.log(dim("game dir: ")+this.gameDir);
+    console.log(dim("work dir: ")+this.workDir+dim("  (translations, dumps, builds — never written into the game folder)"));
     if(!isFridaOk()) console.log(yellow("note: frida chưa khả dụng — /attach, /spawn, /hook sẽ không chạy"));
     if(fs.existsSync(this.gameDir)&&fs.statSync(this.gameDir).isDirectory()) this.cmd_scan("");
     else console.log(yellow("starting dir is not a folder; use /scan <path> to point at a game"));
@@ -584,6 +718,11 @@ function parseArgs(argv){
   if(!argv.length) return {dir:null};
   const first=argv[0];
   if(first==="run") return {dir:argv[1]||null};
+  if(first==="play"){
+    const rest=argv.slice(1); const opt=k=>{ const i=rest.indexOf(k); return i>=0?rest[i+1]:null; };
+    const dir=rest.find((t,i)=>!t.startsWith("--")&&!(i>0&&rest[i-1].startsWith("--")))||null;
+    return {play:true,dir,exe:opt("--exe"),tr:opt("--tr")};
+  }
   if(first==="profile"){
     const rest=argv.slice(1);
     return {profile:true,dir:rest.find(t=>!t.startsWith("--"))||null,json:rest.includes("--json")};
@@ -706,13 +845,18 @@ async function cmdMcpConfig(argv){
 function main(argv){
   if(argv[0]==="mcp"){ mcp.runMcpServer(); return 0; }
   if(argv[0]==="mcp-config"){ return cmdMcpConfig(argv.slice(1)); }
-  const {dir,help,bad,profile,json}=parseArgs(argv);
+  const {dir,help,bad,profile,json,play,exe,tr}=parseArgs(argv);
+  if(play){
+    const app=new App(dir);
+    return app.play({ exe, file:tr||"translations.json" }).then(()=>app.fc.stop()).then(()=>0,e=>{ console.error(red("play failed: ")+e.message); return 1; });
+  }
   if(help){
     console.log(bold("na-hook")+" - Game Translation Toolkit");
     console.log("\nUsage:");
     console.log("  na-hook                       # use current directory");
     console.log('  na-hook run "C:\\Games\\X"      # a specific directory');
     console.log('  na-hook "C:\\Games\\X"          # same (positional)');
+    console.log('  na-hook play "C:\\Games\\X" [--exe Game.exe] [--tr translations.json]  # play translated (Frida, RAM only)');
     console.log("  na-hook mcp                     # run MCP server (stdio) for AI agents");
     console.log("  na-hook mcp-config [--agent <id>] [--print] [--cmd <cmd...>]  # add na-hook to an AI agent's MCP config");
     console.log('  na-hook profile [dir] [--json] # one-shot game profile (no frida needed, for AI)');

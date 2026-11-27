@@ -1,15 +1,15 @@
 # na-hook — Game Translation Toolkit (npm / npx)
 
-CLI + MCP server cho **dịch game Windows** (offline/single-player). Hỗ trợ đa engine, đa runtime, pipeline dịch hoàn chỉnh từ quét game → bắt text → dịch bảo toàn tag → inject runtime. Không sửa file game gốc.
+CLI + MCP server cho **dịch game Windows** (offline/single-player): AI agent quét game → lấy text → dịch (giữ tag, glossary) → áp bản dịch. **Không thêm, sửa hay đổi tên bất kỳ file nào trong thư mục game**: mọi thứ na-hook tạo ra nằm trong thư mục làm việc riêng (`~/.na-hook/games/<game>`, đổi bằng `NA_HOOK_WORKDIR`), bản dịch được áp vào game **trong RAM**.
 
-- **Nhận diện engine/runtime** (Unity/Unreal/Godot/Electron, Lua/Mono/IL2CPP/V8, 32/64-bit)
-- **Phân tích tĩnh** (PE header, import/export table, trích chuỗi từ file data)
-- **Hook động qua Frida** (Lua / Unity-Mono chạy ổn; Unreal / Godot / generic ở mức thử nghiệm; export tùy ý)
-- **Bắt & lưu chuỗi text runtime** → search / dump TSV → `translations.json` (merge, không mất bản dịch cũ) / CSV / PO
-- **Kiểm tra bản dịch**: placeholder (`{0}`, `%s`…) sai là lỗi, tag markup/độ dài là cảnh báo
-- **Inject runtime (Frida)**: thay text khi game chạy, vẫn tiếp tục bắt chuỗi chưa dịch
-- **DLL Proxy** (không cần Frida khi chơi): sinh project C++ bọc `lua51.dll` / `mono-2.0-bdwgc.dll`, forward mọi export, kèm build/install/uninstall
-- **MCP Server** (stdio, 21 tools): AI agent (Claude, opencode, Hermes…) điều khiển toàn bộ quy trình
+- **Nhận diện engine/runtime** (Unity Mono/IL2CPP, Unreal UE4/UE5, Godot, RPG Maker, Ren'Py, Kirikiri, Lua, 32/64-bit) + **hướng dịch khuyến nghị** theo engine
+- **Unity (Mono + IL2CPP)**: hook `Text` / `TMP_Text` / `TextMesh` / `TextElement` / `GUIContent` + `OnEnable` (text trong prefab) qua API `mono_*` / `il2cpp_*`; đọc thẳng TextAsset/MonoBehaviour bằng **UnityPy** để dịch trước khi chơi
+- **Unreal (UE4 + UE5)**: tách `.locres` từ pak (repak) → `translations.json` → `.locres` đã dịch → patch pak trong thư mục làm việc → **mount ảo** (engine "thấy" pak trong `Content/Paks` nhưng file thật nằm ngoài)
+- **Lua / native**: `lua_tolstring`, `mono_string_new*`, GDI `*W`, export tùy ý
+- **Dịch**: `translations.json` (merge, không mất bản dịch cũ), template cho chuỗi động (`Score: %d` → `Score: 120`), glossary, validate (placeholder sai = lỗi), dịch theo lô cho AI (`translation_batch` / `translation_apply`), CSV / PO
+- **Áp bản dịch**: Frida (`translate_inject`, `na-hook play`) hoặc **runtime native** không cần Frida (`native_build`: launcher + DLL MinHook, nạp DLL từ thư mục làm việc vào tiến trình game)
+- **Kiểm tra font** tiếng Việt (đọc `cmap` TTF/OTF/TTC)
+- **MCP Server** (stdio, 28 tools): Claude, opencode, Cursor, Hermes… điều khiển toàn bộ quy trình
 
 ## Cài đặt & chạy
 
@@ -64,7 +64,7 @@ fg> /help
 | `/spawn <exe> [args]` | Khởi động game với Frida inject (tạm dừng) |
 | `/resume` | Chạy tiếp sau spawn + hook |
 | `/modules` | Liệt kê module của tiến trình |
-| `/hook <lua\|unity_mono\|unreal\|godot\|generic\|tag_detect\|auto>` | Nạp hook capture (thay hook capture cũ, không ảnh hưởng bản dịch đang inject) |
+| `/hook <unity\|lua\|unity_mono\|unreal\|godot\|generic\|tag_detect\|auto>` | Nạp hook capture (thay hook capture cũ, không ảnh hưởng bản dịch đang inject) |
 | `/hook_exports <n1,n2,...> [--arg N] [--enc ansi\|utf16]` | Hook export tùy ý theo tên (điểm mở rộng). `--arg` đếm từ 0. `--enc ansi` thực chất đọc **UTF-8** (đúng với ASCII; text theo code page Windows như CP1252/CP1258 có dấu sẽ bị lỗi) — hàm `*W` dùng `utf16` |
 | `/list_hooks` | Liệt kê tất cả hook scripts có sẵn |
 
@@ -72,14 +72,15 @@ fg> /help
 
 | Lệnh | Ý nghĩa |
 |---|---|
-| `/export <file> [--from captures\|untranslated\|<tr.json>] [--lang vi]` | `.json`: tạo/mở rộng file dịch (**merge**, giữ nguyên `value` đã dịch). `.csv` / `.po`: cho người dịch. `.tsv`: định dạng DLL proxy (cần `--from <tr.json>`) |
+| `/export <file> [--from captures\|untranslated\|<tr.json>] [--lang vi]` | `.json`: tạo/mở rộng file dịch (**merge**, giữ nguyên `value` đã dịch). `.csv` / `.po`: cho người dịch. `.tsv`: bảng dịch của runtime native (cần `--from <tr.json>`); `--from` nhận cả `untranslated.txt` |
 | `/validate <tr.json>` | Kiểm tra placeholder/tag, key trùng, tiến độ dịch |
 | `/inject <tr.json> [utf8\|utf16]` | Validate rồi inject (Frida). Hook capture vẫn chạy song song |
 | `/translate <tr.json>` | = `/inject <file> utf8` |
 | `/untranslated [n]` | Chuỗi game đã hiển thị trong lúc inject nhưng chưa có bản dịch |
 | `/fonts [dir]` | Kiểm tra font .ttf/.otf/.ttc của game có đủ 134 chữ cái tiếng Việt không |
-| `/proxy_scan [dir]` | Tìm DLL có thể bọc proxy (export `lua_tolstring`, `mono_string_new*`…) |
-| `/dll_proxy <game.dll> [--fns a,b] [--tr tr.json] [--out dir]` | Sinh project DLL proxy |
+| `/unity_extract [path]` | Unity: đọc text từ asset (UnityPy) → `translations.json` |
+| `/unreal_extract [--aes KEY]` · `/unreal_import [culture]` · `/unreal_build [culture]` · `/unreal_mount` | Unreal: `.locres` → dịch → patch pak → mount ảo |
+| `/native [--exe X] [--tr tr.json]` | Sinh runtime native (launcher + DLL) — chơi không cần Frida |
 
 > Đường dẫn có dấu cách: đặt trong ngoặc kép, ví dụ `/inject "D:\Games\Reverse 1999\translations.json"`.
 
@@ -146,7 +147,7 @@ fg> /untranslated              # chuỗi mới gặp nhưng chưa dịch
 fg> /export translations.json --from untranslated
     ...dịch tiếp → /inject translations.json (nạp lại)...
 ```
-Hook inject: `lua_tolstring` (cập nhật cả `*len`), `mono_string_new`, `mono_string_new_len`, `DrawTextW` / `TextOutW` / `ExtTextOutW` (bản `*A` chỉ nhận bản dịch thuần ASCII).
+Hook inject: Unity UI text (`set_text` của `Text`/`TMP_Text`/`TextMesh`/`TextElement`/`GUIContent` + `OnEnable` cho text có sẵn trong prefab, IL2CPP và Mono), `lua_tolstring` (cập nhật cả `*len`), `mono_string_new`, `mono_string_new_len`, `DrawTextW` / `TextOutW` / `ExtTextOutW` (bản `*A` chỉ nhận bản dịch thuần ASCII). Tất cả chỉ trong RAM — thư mục game không bị thêm/sửa file nào.
 
 ### Bước 6 — Kiểm tra trong game
 - Chữ hiện ô vuông → font không có glyph tiếng Việt. Chạy `/fonts` (MCP `font_check`): liệt kê font thiếu chữ nào và cách thay theo engine. na-hook không tự sửa font.
@@ -229,34 +230,51 @@ lua_tolstring	Timekeeper, we must go.
 
 ## Engine & Hook hỗ trợ
 
-| Engine / Runtime | Hook capture | Inject (Frida) | DLL proxy | Ghi chú |
+| Engine / Runtime | Lấy text | Áp bản dịch (RAM) | Không cần Frida (`native_build`) | Ghi chú |
 |---|---|---|---|---|
-| **Lua** (DLL riêng: `lua51.dll`, `xlua.dll`, `tolua.dll`…) | `/hook lua` | ✅ `lua_tolstring` | ✅ `lua_tolstring`, `luaL_checklstring` | Lua link tĩnh vào exe: không có export → dùng `/hook_exports` hoặc file data |
-| **Unity Mono** | `/hook unity_mono` | ✅ `mono_string_new*` | ✅ `mono-2.0-bdwgc.dll` | Chỉ bắt chuỗi tạo qua API native; text trong asset nên dịch ở tầng file (vd. XUnity.AutoTranslator) |
-| **Unity IL2CPP** | ✖ | ✖ | ✖ | Dùng AssetRipper / XUnity.AutoTranslator; na-hook chỉ xác nhận IL2CPP |
-| **Unreal** | `/hook unreal` (thử nghiệm) | ✖ | ✖ | Game shipping thường không export `FString`; nên dùng `.locres` / UE4SS |
-| **Godot** | `/hook godot` (thử nghiệm) | ✖ | ✖ | Nên dùng file dịch `.translation` / CSV trong `.pck` |
+| **Unity Mono** | `/hook unity`, `/unity_extract` (UnityPy) | ✅ setters + `OnEnable` | ✅ | API `mono_*` |
+| **Unity IL2CPP** | `/hook unity`, `/unity_extract` (MonoBehaviour cần type tree) | ✅ setters + `OnEnable` | ✅ | API `il2cpp_*` của `GameAssembly.dll` (game xoá/làm rối export thì không dùng được) |
+| **Unreal UE4 / UE5** | `/unreal_extract` → `/unreal_import` (`.locres` trong pak, cần [repak](https://github.com/trumank/repak)) | ✅ patch pak + `/unreal_mount` | ✅ (mount ảo trong DLL) | Pak mã hoá: cần khoá AES (`--aes`). Game bật kiểm tra chữ ký pak có thể từ chối pak lạ |
+| **Lua** (DLL riêng: `lua51.dll`, `xlua.dll`, `tolua.dll`…) | `/hook lua` | ✅ `lua_tolstring` | ✅ | Lua link tĩnh vào exe: `/hook_exports` |
 | **Native / GDI** | `/hook generic`, `/hook_exports` | ✅ `DrawTextW`/`TextOutW`/`ExtTextOutW` | ✖ | |
-| **RPG Maker MV/MZ** | ✖ | ✖ | ✖ | Dịch thẳng `data/*.json` (giữ mã `\C[n]`, `\N[n]` — `/validate` kiểm tra) |
-| **RPG Maker XP/VX/Ace**, **Ren'Py**, **Kirikiri** | ✖ | ✖ | ✖ | Dùng tool riêng (Translator++, Ren'Py `tl/`, patch.xp3) |
+| **Godot** | `/hook godot` (thử nghiệm) | ✖ | ✖ | Nên dùng `.translation` / CSV trong `.pck` |
+| **RPG Maker MV/MZ** | dịch thẳng `data/*.json` | – | – | Giữ mã `\C[n]`, `\N[n]` (`/validate` kiểm tra) |
+| **RPG Maker XP/VX/Ace**, **Ren'Py**, **Kirikiri** | tool riêng (Translator++, Ren'Py `tl/`, patch.xp3) | – | – | |
 
-`/profile` (MCP `game_profile`) trả thêm `routes`: hướng dịch khuyến nghị cho từng engine phát hiện được (dịch file, tool cộng đồng, Frida, DLL proxy) kèm các bước, và `fonts`: tóm tắt độ phủ tiếng Việt của font.
+`/profile` (MCP `game_profile`) trả thêm `routes` (hướng dịch theo engine + các bước) và `fonts` (độ phủ tiếng Việt).
 
-### DLL Proxy (không cần Frida khi chơi)
-
+### Unity
 ```bash
-fg> /proxy_scan                                   # DLL nào bọc được?
-fg> /dll_proxy lua51.dll --tr translations.json   # sinh project vào <thư mục DLL>\na-hook-proxy\
+fg> /unity_extract                   # (tuỳ chọn) đọc text từ asset bằng UnityPy -> translations.json, dịch trước khi chơi
+fg> /spawn Game.exe
+fg> /hook unity                      # bắt UI text (setters + prefab qua OnEnable)
+fg> /resume                          # ...chơi...
+fg> /export translations.json        # merge, rồi dịch
+fg> /inject translations.json        # áp bản dịch trong RAM, vẫn bắt chuỗi chưa dịch (/untranslated)
 ```
-Project gồm `lua51_proxy.cpp`, `lua51.def` (forward **mọi** export sang `lua51_orig.dll`, giữ nguyên ordinal), `build.bat` (MSVC hoặc MinGW-w64, đúng 32/64-bit), `install.bat`, `uninstall.bat`, `na-hook-translations.tsv`.
+`/unity_extract` cần Python 3 + `pip install UnityPy` (`NA_HOOK_PYTHON` để chọn interpreter). Bản IL2CPP: MonoBehaviour không có type tree sẽ bị bỏ qua (được báo số lượng); TextAsset vẫn đọc được.
 
-1. `build.bat` → `lua51.dll` (proxy)
-2. `install.bat` → đổi tên DLL gốc thành `lua51_orig.dll`, chép proxy + bản dịch vào thư mục game
-3. Chạy game bình thường, xem `na-hook-proxy.log` trong thư mục game
-4. Cập nhật bản dịch: `/export na-hook-translations.tsv --from translations.json` rồi chép đè cạnh DLL
-5. Gỡ: `uninstall.bat`
+### Unreal (UE4 / UE5)
+```bash
+fg> /unreal_extract [--aes 0xKEY]    # repak unpack */Content/Localization/** -> work dir; báo culture
+fg> /unreal_import en                # .locres "en" -> translations.json (ngữ cảnh namespace/key)
+    ...dịch (translation_batch / translation_apply)...
+fg> /unreal_build en                 # .locres đã dịch (giữ version, key, hash) -> work dir/unreal/zz_na-hook_P.pak
+fg> /spawn Game-Win64-Shipping.exe
+fg> /unreal_mount                    # PHẢI trước /resume: pak được mount lúc khởi động
+fg> /resume
+```
+Patch pak ghi đè text của culture đang dùng (vd. `en`) nên không cần game hỗ trợ tiếng Việt. Mount ảo hook `FindFirstFile(Ex)W` / `FindNextFileW` / `CreateFileW` / `GetFileAttributes(Ex)W` để engine thấy `zz_na-hook_P.pak` trong `Content/Paks` — file thật vẫn ở thư mục làm việc. UE5 IoStore: `.locres` vẫn nằm trong `.pak` nên repak đủ dùng.
 
-Proxy cũng khớp **template** cho chuỗi động (`Score: %d` → `Score: 120`), cùng luật với Frida inject (bộ khớp C++ được test đối chiếu với bản JS). Giới hạn: chỉ chặn được lời gọi **đi qua ranh giới DLL** (từ exe/DLL khác); lời gọi nội bộ trong DLL gốc không bị chặn. Proxy **có sửa thư mục game** (đổi tên 1 DLL, gỡ được); cập nhật game / "verify files" sẽ khôi phục DLL gốc.
+### Chơi có bản dịch
+```bash
+na-hook play "D:\Games\X" [--exe Game.exe] [--tr translations.json]
+```
+Spawn bằng Frida → mount (Unreal) → inject → resume; khi tắt game, chuỗi chưa dịch được tự merge vào `translations.json`.
+
+**Không cần Frida**: `/native` (MCP `native_build`) sinh project trong `work dir/native/<64|32>bit/`: `nahook_launch.exe` mở game ở trạng thái tạm dừng, nạp `nahook_rt.dll` (MinHook) **từ thư mục làm việc** vào tiến trình rồi cho game chạy. Runtime xử lý Unity (IL2CPP/Mono), Lua, mount ảo Unreal, template; chuỗi chưa dịch ghi vào `untranslated.txt` (nhập lại: `/export translations.json --from untranslated.txt`).
+1. `build.bat` một lần (Visual Studio C++ hoặc MinGW-w64, đúng 32/64-bit của game)
+2. `play.bat` để chơi. Sửa bản dịch → chạy lại `/native` để cập nhật bảng dịch (không cần build lại).
 
 ---
 
@@ -296,7 +314,7 @@ Thủ công:
 
 **Hermes / client MCP khác**: mọi client hỗ trợ transport **stdio** đều dùng cùng cấu hình `command + args` ở trên.
 
-### Tools (24)
+### Tools (28)
 
 | Tool | Ý nghĩa |
 |---|---|
@@ -309,7 +327,7 @@ Thủ công:
 | `frida_spawn` {exe, args?} | Chạy game với Frida (tạm dừng) |
 | `frida_resume` {} | Chạy tiếp sau spawn + hook |
 | `list_modules` {} | Module đã load |
-| `load_hook` {target} | Hook capture: `lua` / `unity_mono` / `unreal` / `godot` / `generic` / `tag_detect` / `auto` |
+| `load_hook` {target} | Hook capture: `unity` / `lua` / `unity_mono` / `unreal` / `godot` / `generic` / `tag_detect` / `auto` |
 | `hook_exports` {names, arg?, enc?} | Hook export tùy ý theo tên |
 | `get_captures` {limit?, source?} | Chuỗi đã bắt; `source: "untranslated"` = chuỗi chưa có bản dịch khi đang inject |
 | `search_captures` {pattern} | Tìm trong capture (regex/substring) |
@@ -322,54 +340,58 @@ Thủ công:
 | `translate_inject` {translation_file} | Validate + inject (Frida); gọi lại để nạp bản dịch mới |
 | `translate_list_hooks` {} | Liệt kê hook capture |
 | `font_check` {dir?} | Độ phủ chữ tiếng Việt của font trong thư mục game |
-| `dll_proxy_scan` {dir?} | Tìm DLL bọc proxy được |
-| `dll_proxy_generate` {original_dll, functions?, translation_file?, out_dir?} | Sinh project DLL proxy (cpp/def/build/install/uninstall/tsv) |
+| `unity_extract` {path?, translation_file?} | Unity: đọc TextAsset/MonoBehaviour bằng UnityPy → merge vào `translations.json` |
+| `unreal_extract` {aes_key?} | Unreal: tách `.locres` từ pak (repak) vào thư mục làm việc |
+| `unreal_import` {culture?, translation_file?} | Unreal: `.locres` của một culture → `translations.json` |
+| `unreal_build` {culture?, translation_file?} | Unreal: `.locres` đã dịch → `zz_na-hook_P.pak` (thư mục làm việc) |
+| `unreal_mount` {pak?} | Unreal: mount ảo patch pak (sau `frida_spawn`, trước `frida_resume`) |
+| `native_build` {exe?, translation_file?} | Sinh/làm mới runtime native (launcher + DLL) để chơi không cần Frida |
 
 Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` để agent biết dừng lại.
 
 > **Ví dụ hội thoại**: *"Dịch game ở D:\Games\R1999 sang tiếng Việt"* → AI gọi `game_profile` → `frida_spawn` → `load_hook lua` → `frida_resume` → **nhờ bạn chơi qua nội dung** → `get_captures` → `export_translations {out_file:"translations.json", language:"vi"}` → dịch theo lô, sửa `value` → `validate_translations` → `translate_inject` → bạn kiểm tra trong game → `get_captures {source:"untranslated"}` → `export_translations {source:"untranslated"}` → lặp lại.
 >
-> **Ví dụ DLL Proxy**: *"Làm bản dịch cài được, không cần Frida"* → `dll_proxy_scan` → `dll_proxy_generate {original_dll:"lua51.dll", translation_file:"translations.json"}` → bạn chạy `build.bat` rồi `install.bat`.
+> **Ví dụ Unreal**: *"Dịch game UE5 này"* → `game_profile` → `unreal_extract` → `unreal_import {culture:"en"}` → vòng `translation_batch`/`translation_apply` → `unreal_build` → `frida_spawn` → `unreal_mount` → `frida_resume`.
+>
+> **Ví dụ không cần Frida**: *"Cho tôi bản chơi được không cần Frida"* → `native_build` → bạn chạy `build.bat` rồi `play.bat`.
 
 ---
 
 ## Cấu trúc project
 
 ```
-bin/na-hook.js            # entry (shebang) - lệnh `na-hook`
-bin/na-hook-mcp.js        # entry MCP server - lệnh `na-hook mcp`
-src/cli.js                # REPL + lệnh /...
-src/detect.js             # nhận diện engine/runtime/arch
-src/pe.js                 # PE header, string, import table, export table (getExports)
-src/frida-ctrl.js         # attach/spawn, 2 script slot (capture + inject), injectFromMap()
-src/mcp-server.js         # MCP server (stdio) cho AI agent (21 tools)
-src/translate.js          # Translation I/O: export JSON(merge)/CSV/PO/proxy TSV, validate, tag extraction
-src/dll-proxy-gen.js      # DLL proxy project generator (forward exports + intercept lua/mono text)
-src/proxy-template-match.cpp  # C++ template matcher nhúng vào proxy
-src/template-match.js     # Template matcher (Frida inject + test)
-src/fonts.js              # Đọc cmap TTF/OTF/TTC, kiểm tra chữ tiếng Việt
-src/routes.js             # Gợi ý hướng dịch theo engine (file, tool cộng đồng, Frida, proxy)
-src/autocomplete.js       # Tab completion cho REPL
+bin/na-hook.js, bin/na-hook-mcp.js   # entry CLI / MCP server
+src/cli.js                # REPL + lệnh /..., play, work dir (không bao giờ ghi vào thư mục game)
+src/mcp-server.js         # MCP server (stdio, 28 tools)
+src/detect.js, routes.js  # nhận diện engine + hướng dịch theo engine
+src/pe.js, fonts.js       # PE import/export table; cmap TTF/OTF/TTC (font tiếng Việt)
+src/frida-ctrl.js         # Frida: 3 script slot (capture, inject, mount)
+src/translate.js          # translations.json: export/merge, CSV/PO/TSV, validate, batch/apply, glossary
+src/template-match.js     # template cho chuỗi động (Frida + Node)
+src/unreal.js, locres.js  # Unreal: repak, .locres đọc/ghi (Legacy → Optimized_CityHash64_UTF16), patch pak
+src/native-gen.js         # sinh project runtime native (launcher + DLL)
+src/native/               # nahook_rt.cpp, nahook_launch.cpp, template_match.inc (C++)
+src/vendor/minhook/       # MinHook (BSD-2)
+src/py/unity_extract.py   # UnityPy: TextAsset / MonoBehaviour -> chuỗi cần dịch
 src/hooks/
-  generic.js              # Hook export ứng viên chung (*string*, *localiz*…)
-  lua.js                  # Hook Lua C API (tolstring, tostring, checklstring…)
-  unity_mono.js           # Hook Unity Mono (mono_string_new, mono_string_new_len…)
-  unreal.js               # Hook Unreal FString/FText (thử nghiệm)
-  godot.js                # Hook Godot exports (thử nghiệm)
-  tag_detect.js           # Capture + phân loại tag ({0}, %d, \n, [color=], <size=>…)
-  inject_text.js          # Inject translations runtime — dùng cho /inject & translate_inject
-test/                     # smoke, translate, inject (Frida giả lập), workflow (+ MCP end-to-end), proxy-cpp (C++ vs JS), fixtures/lua51.dll
+  unity_text.js           # Unity UI text (IL2CPP + Mono): setters + OnEnable — /hook unity, inject
+  unreal_mount.js         # Unreal mount ảo (kernel32/kernelbase file API)
+  inject_text.js          # inject: Lua, mono_string_new*, GDI *W (+ unity_text)
+  lua.js, unity_mono.js, tag_detect.js, generic.js, unreal.js, godot.js
+test/                     # smoke, translate, inject (Frida/IL2CPP/Mono/kernel32 giả lập), workflow (+MCP),
+                          # unreal (repak giả hoặc thật), unity-extract (Python), native-cpp (C++ vs JS + build MinGW)
 ```
 
 ---
 
 ## Lưu ý an toàn & giới hạn
 
-- **IL2CPP**: không export `mono_*` → bắt ít; AssetRipper chắc chắn hơn.
+- **Không ghi vào thư mục game**: mọi file (bản dịch, dump, pak, project native, log) ở `~/.na-hook/games/<game>` (`NA_HOOK_WORKDIR`); na-hook từ chối ghi vào thư mục game.
 - **Anti-cheat online** (EAC/BattlEye/Vanguard): inject có thể bị chặn/ban — **chỉ dùng cho game offline/single-player**.
-- Frida: chỉ thay đổi trong RAM, không sửa file game trên đĩa.
-- DLL Proxy: cần biên dịch C++ (MSVC/MinGW). Có **đổi tên 1 DLL trong thư mục game** (gỡ bằng `uninstall.bat`).
-- Font: nếu font của game không có dấu tiếng Việt, chữ sẽ thành ô vuông — cần mod font riêng.
+- **Font**: font thiếu chữ tiếng Việt → ô vuông. `/fonts` cho biết font rời nào thiếu; font nằm trong asset (Unity/Unreal) cần mod riêng.
+- Unity IL2CPP bị làm rối export `il2cpp_*` → hook không tìm được hàm (báo `NONE`).
+- Unreal: pak mã hoá cần khoá AES; game bật kiểm tra chữ ký pak có thể từ chối patch pak.
+- Runtime native: launcher phải cùng kiến trúc với game (project sinh theo 32/64-bit của exe).
 
 ---
 
