@@ -418,16 +418,110 @@ function parseArgs(argv){
   return {help:true,bad:first};
 }
 
+// ---- MCP auto-config detection ----
+function detectMcpClients(){
+  const home=os.homedir();
+  const clients=[];
+  // opencode
+  const opencodeConfig=path.join(home,".opencode","opencode.json");
+  if(fs.existsSync(opencodeConfig)){
+    clients.push({id:"opencode",name:"opencode",configPath:opencodeConfig,type:"local"});
+  }
+  // Claude Code (CLI)
+  const claudeCodeConfig=path.join(home,".claude.json");
+  if(fs.existsSync(claudeCodeConfig)){
+    clients.push({id:"claude-code",name:"Claude Code (CLI)",configPath:claudeCodeConfig,type:"claude"});
+  }
+  // Claude Desktop
+  const claudeDesktopConfig=process.platform==="win32"
+    ?path.join(process.env.APPDATA||"","Claude","claude_desktop_config.json")
+    :path.join(home,"Library","Application Support","Claude","claude_desktop_config.json");
+  if(fs.existsSync(claudeDesktopConfig)){
+    clients.push({id:"claude-desktop",name:"Claude Desktop",configPath:claudeDesktopConfig,type:"claude"});
+  }
+  // Cursor
+  const cursorConfig=process.platform==="win32"
+    ?path.join(process.env.APPDATA||"","Cursor","mcp.json")
+    :path.join(home,".config","Cursor","mcp.json");
+  if(fs.existsSync(cursorConfig)){
+    clients.push({id:"cursor",name:"Cursor",configPath:cursorConfig,type:"cursor"});
+  }
+  // Continue (Windsurf)
+  const continueConfig=path.join(home,".continue","config.json");
+  if(fs.existsSync(continueConfig)){
+    clients.push({id:"continue",name:"Continue (Windsurf)",configPath:continueConfig,type:"continue"});
+  }
+  return clients;
+}
+
+function getMcpConfigForClient(client, naHookCmd){
+  const cmd=naHookCmd||"na-hook";
+  const cmdParts=cmd.split(/\s+/).filter(Boolean);
+  if(client.type==="local"){ // opencode
+    return {mcp:{"na-hook":{type:"local",command:[...cmdParts,"mcp"],enabled:true}}};
+  }
+  if(client.type==="claude"){ // Claude Code / Desktop
+    return {mcpServers:{"na-hook":{command:cmdParts[0],args:[...cmdParts.slice(1),"mcp"]}}};
+  }
+  if(client.type==="cursor"){ // Cursor uses same format as Claude
+    return {mcpServers:{"na-hook":{command:cmdParts[0],args:[...cmdParts.slice(1),"mcp"]}}};
+  }
+  if(client.type==="continue"){ // Continue uses mcpServers
+    return {mcpServers:{"na-hook":{command:cmdParts[0],args:[...cmdParts.slice(1),"mcp"]}}};
+  }
+  return null;
+}
+
+async function cmdMcpConfig(argv){
+  // Parse --cmd <command...> where command can have spaces
+  let naHookCmd=null;
+  const cmdMatch=argv.match(/--cmd\s+(.+)$/);
+  if(cmdMatch) naHookCmd=cmdMatch[1].trim();
+  const clients=detectMcpClients();
+  if(!clients.length){
+    console.log(yellow("Không phát hiện AI agent nào được cài (opencode, Claude, Cursor, Continue)."));
+    console.log(dim("Cài đặt agent trước, hoặc config thủ công theo README."));
+    return;
+  }
+  console.log(bold("\nPhát hiện các AI agent sau:"));
+  clients.forEach((c,i)=>console.log(`  ${i+1}. ${c.name}  ${dim("("+c.configPath+")")}`));
+  console.log(`  ${clients.length+1}. ${dim("Bỏ qua (config thủ công)")}`);
+  const rl=readline.createInterface({input:process.stdin,output:process.stdout});
+  const answer=await new Promise(res=>rl.question(cyan("\nChọn agent để config (1-"+(clients.length+1)+"): "),res));
+  rl.close();
+  const idx=parseInt(answer,10)-1;
+  if(idx<0||idx>=clients.length){ console.log(dim("Đã bỏ qua.")); return; }
+  const client=clients[idx];
+  const config=getMcpConfigForClient(client,naHookCmd);
+  if(!config){ console.log(red("Không hỗ trợ config cho: ")+client.name); return; }
+  let existing={};
+  try{ existing=JSON.parse(fs.readFileSync(client.configPath,"utf8")); }catch(e){}
+  // Deep merge for mcp/mcpServers
+  const merged=JSON.parse(JSON.stringify(existing));
+  for(const [key,value] of Object.entries(config)){
+    if(key==="mcp"||key==="mcpServers"){
+      merged[key]={...(merged[key]||{}),...value};
+    }else{
+      merged[key]=value;
+    }
+  }
+  fs.writeFileSync(client.configPath,JSON.stringify(merged,null,2),"utf8");
+  console.log(green("\u2713 Đã cập nhật: ")+client.configPath);
+  console.log(dim("Khởi động lại ")+client.name+dim(" để nạp MCP server."));
+}
+
 function main(argv){
   if(argv[0]==="mcp"){ mcp.runMcpServer(); return 0; }
+  if(argv[0]==="mcp-config"){ return cmdMcpConfig(argv.slice(1).join(" ")).then(()=>0); }
   const {dir,help,bad,profile,json}=parseArgs(argv);
   if(help){
-    console.log(bold("na-hook")+" - Frida-based game inspection CLI");
+    console.log(bold("na-hook")+" - Game Translation Toolkit");
     console.log("\nUsage:");
     console.log("  na-hook                       # use current directory");
     console.log('  na-hook run "C:\\Games\\X"      # a specific directory');
     console.log('  na-hook "C:\\Games\\X"          # same (positional)');
     console.log("  na-hook mcp                     # run MCP server (stdio) for AI agents");
+    console.log("  na-hook mcp-config [--cmd <cmd>] # auto-detect & config MCP for AI agents");
     console.log('  na-hook profile [dir] [--json] # one-shot game profile (no frida needed, for AI)');
     if(bad) console.log(yellow("note: '"+bad+"' is not a directory; use: na-hook run <dir>"));
     return 0;
