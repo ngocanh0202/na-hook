@@ -160,6 +160,9 @@ class ElevatedHelper {
       } else if (e && e.code === "ELEVATED_STARTUP_TIMEOUT") {
         code = "ELEVATED_STARTUP_TIMEOUT";
         message = e.message;
+      } else if (op === "spawn" || op === "attach") {
+        // Preserve the underlying Frida error while making the elevated execution path explicit.
+        message = "elevated helper " + op + " failed: " + message;
       }
       return { ok: false, error: { code, message, operation: op, fridaError: mapped } };
     }

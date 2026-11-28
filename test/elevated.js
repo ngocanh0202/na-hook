@@ -773,6 +773,7 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
     P.ctl.attach = async () => { throw new Error("attach failed: no such process"); };
     const e = await throwsAsync2(() => P.ctrl.attach("Some Game.exe"));
     ok(e && /no such process/.test(e.message), "initial op failure: the Frida error surfaces");
+    ok(e && /elevated helper attach failed/i.test(e.message), "initial op failure: the elevated operation context remains actionable");
     ok(P.ctrl.session === null && P.ctrl._client === null, "initial op failure: the broker closes its channel");
     await sleep(60);
     ok(P.helper.server && P.helper.server.listening === false, "initial op failure: the helper shuts down instead of idling");
