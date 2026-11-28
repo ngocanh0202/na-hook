@@ -1,0 +1,220 @@
+"use strict";
+// Task 2: elevated helper — local net server (one authenticated client) + request dispatch
+// through the fixed operation allowlist, plus the testable UAC launch command builder and
+// startup diagnostics (denial 1223 distinct from startup timeout).
+
+const net = require("net");
+const path = require("path");
+const crypto = require("crypto");
+const { spawn } = require("child_process");
+const { describeFridaError } = require("./frida-ctrl");
+const proto = require("./elevated-protocol");
+
+const ELEVATED_UAC_DENIAL_CODE = 1223;
+
+function defaultPipeName() {
+  const rand = crypto.randomBytes(6).toString("hex");
+  return process.platform === "win32" ? "\\\\.\\pipe\\nahook-helper-" + process.pid + "-" + rand : "/tmp/nahook-helper-" + rand + ".sock";
+}
+
+/**
+ * Elevated helper: owns the local net server waiting for exactly one authenticated client,
+ * validates every frame (handshake/version/token, operation allowlist, frame limits) and
+ * dispatches validated operations to the injected controller.
+ */
+class ElevatedHelper {
+  constructor({ controller, net: netModule, token, version, pipe, frameLimit } = {}) {
+    this.controller = controller || null;
+    this.net = netModule || net;
+    this.token = typeof token === "string" ? token : null;
+    this.version = Number(version) || proto.ELEVATED_PROTOCOL_VERSION;
+    this.pipe = pipe || defaultPipeName();
+    this.frameLimit = frameLimit == null ? proto.ELEVATED_FRAME_LIMIT_BYTES : Number(frameLimit);
+    this.server = null;
+    this._authed = false;
+    this._client = null;
+  }
+
+  async start() {
+    if (this.server) throw new Error("elevated helper server already started");
+    const server = this.net.createServer((conn) => { this._onConnection(conn); });
+    this.server = server;
+    await new Promise((resolve, reject) => {
+      const onErr = (e) => { server.removeListener("error", onErr); reject(e); };
+      server.once("error", onErr);
+      server.listen(this.pipe, () => { server.removeListener("error", onErr); resolve(); });
+    });
+    return server;
+  }
+
+  stop() {
+    return new Promise((resolve) => {
+      if (!this.server) return resolve();
+      try { this.server.close(() => resolve()); } catch (e) { resolve(); }
+    });
+  }
+
+  async dispatch(request) {
+    if (!this._authed) {
+      const r = proto.validateHandshake(request, { token: this.token, version: this.version });
+      if (!r.ok) return { ok: false, error: r.error };
+      this._authed = true;
+      return { ok: true, result: { accepted: true, protocolVersion: this.version } };
+    }
+    const r = proto.validateOperation(request);
+    if (!r.ok) return { ok: false, error: r.error };
+    const op = r.op;
+    const fn = this.controller ? this.controller[op] : null;
+    if (typeof fn !== "function") return { ok: false, error: { code: "DISPATCH_ERROR", message: "controller has no operation: " + op } };
+    const argsMap = {
+      spawn: (p) => [p.exe, p.args],
+      attach: (p) => [p.target],
+      resume: () => [], detach: () => [], stop: () => [], modules: () => [], stopInject: () => [],
+      loadHook: (p) => [p.hook],
+      hookExports: (p) => [p.names, p.enc, p.argindex],
+      injectData: (p) => [p.map, p.enc],
+      mountUnreal: (p) => [p.paksDir, p.vfiles],
+    };
+    try {
+      const result = await fn.apply(this.controller, argsMap[op](r.params) || []);
+      return { ok: true, result };
+    } catch (e) {
+      const mapped = describeFridaError(e, { operation: op });
+      return { ok: false, error: { code: mapped.fridaErrorCode != null ? mapped.fridaErrorCode : "DISPATCH_ERROR", message: mapped.message, operation: op, fridaError: mapped } };
+    }
+  }
+
+  _onConnection(conn) {
+    const reply = (envelope) => { try { conn.write(proto.encodeFrame(envelope)); } catch (e) {} };
+    if (this._client) {
+      // Single-client rule: only one helper client is accepted.
+      reply({ ok: false, error: { code: proto.ERROR_EXCESS_CLIENT, message: "helper accepts a single client" } });
+      try { conn.destroy(); } catch (e) {}
+      return;
+    }
+    this._client = conn;
+    let buffer = "";
+    const onData = (chunk) => {
+      buffer += chunk.toString("utf8");
+      if (Buffer.byteLength(buffer, "utf8") > this.frameLimit) {
+        reply({ ok: false, error: { code: proto.FRAME_ERROR_TOO_LARGE, message: "frame exceeds limit of " + this.frameLimit + " bytes" } });
+        try { conn.destroy(); } catch (e) {}
+        buffer = "";
+        return;
+      }
+      let idx = buffer.indexOf("\n");
+      while (idx >= 0) {
+        const frameText = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 1);
+        idx = buffer.indexOf("\n");
+        void this._processFrame(conn, frameText);
+      }
+    };
+    conn.on("data", onData);
+    conn.on("end", () => { if (buffer && buffer.trim()) void this._processFrame(conn, buffer); });
+    conn.on("error", () => { /* client error: drop */ });
+  }
+
+  async _processFrame(conn, frameText) {
+    const parsed = proto.parseFrame(frameText);
+    if (!parsed.ok) {
+      this._reply(conn, { ok: false, error: parsed.error });
+      if (!this._authed) { try { conn.end(); } catch (e) {} }
+      return;
+    }
+    const res = await this.dispatch(parsed.value);
+    this._reply(conn, res);
+    if (!res.ok && !this._authed) { try { conn.end(); } catch (e) {} }
+  }
+
+  _reply(conn, envelope) { try { conn.write(proto.encodeFrame(envelope)); } catch (e) {} }
+}
+
+// ---------------- UAC launch command + startup diagnostics ----------------
+
+function encodePsCommand(command) { return Buffer.from(command, "utf16le").toString("base64"); }
+function decodePsCommand(encoded) { return Buffer.from(encoded, "base64").toString("utf16le"); }
+function psQuote(p) { return "'" + String(p).replace(/'/g, "''") + "'"; }
+
+/** Build the Windows UAC launch command (powershell.exe -NoProfile -NonInteractive -EncodedCommand). */
+function buildElevatedLaunchCommand({ helperPath, configPath, nodePath, verb = "RunAs", platform = process.platform } = {}) {
+  if (platform !== "win32") throw new Error("UAC elevation (Start-Process -Verb RunAs) is only supported on Windows; refusing to launch on platform: " + platform);
+  if (!helperPath || !path.isAbsolute(helperPath)) throw new Error("elevated helper requires an absolute helper path");
+  if (!configPath || !path.isAbsolute(configPath)) throw new Error("elevated helper requires an absolute helper config path");
+  const nodeExe = nodePath || process.execPath;
+  const psCommand = [
+    "$ErrorActionPreference = 'Stop'",
+    "Start-Process -FilePath " + psQuote(nodeExe) + " -ArgumentList @(" + psQuote(helperPath) + ", " + psQuote(configPath) + ") -Verb " + verb,
+  ].join("; ");
+  const encodedCommand = encodePsCommand(psCommand);
+  return { file: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-EncodedCommand", encodedCommand], command: psCommand, encodedCommand };
+}
+
+function isUacDenial(error) {
+  const code = error && typeof error === "object" ? (error.code != null ? error.code : error.fridaErrorCode) : null;
+  if (code === ELEVATED_UAC_DENIAL_CODE) return true;
+  const msg = String((error && error.message) || error || "");
+  return /1223|user (declined|denied)|declined the|consent prompt|prompt was declined/i.test(msg);
+}
+
+function createUacDenialError(context) {
+  const err = new Error("UAC elevation was declined (Windows error 1223); the elevated helper was not started");
+  err.code = ELEVATED_UAC_DENIAL_CODE;
+  err.elevated = true;
+  err.uacDenial = true;
+  err.context = context || {};
+  return err;
+}
+
+function createStartupTimeoutError(context, timeoutMs) {
+  const err = new Error("elevated helper startup timed out after " + (timeoutMs || 30000) + "ms");
+  err.code = "ELEVATED_STARTUP_TIMEOUT";
+  err.elevated = true;
+  err.timeoutMs = timeoutMs;
+  err.context = context || {};
+  return err;
+}
+
+/** Start a child process with an injected spawn implementation; bounded wait with timeout/cleanup. */
+function startElevatedProcess({ command, spawnFn, timeoutMs = 30000 } = {}) {
+  const impl = spawnFn || ((file, args) => spawn(file, args, { stdio: ["ignore", "ignore", "ignore"] }));
+  return new Promise((resolve, reject) => {
+    let child = null;
+    try { child = impl(command.file, command.args); } catch (e) { return reject(e); }
+    let settled = false;
+    let timer = null;
+    const cleanup = () => {
+      if (timer) { clearTimeout(timer); timer = null; }
+      try { child.removeListener("exit", onExit); } catch (e) {}
+      try { child.removeListener("error", onError); } catch (e) {}
+    };
+    const onExit = (code, signal) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve({ child, code, signal });
+    };
+    const onError = (err) => { if (settled) return; settled = true; cleanup(); reject(err); };
+    timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try { child.kill && child.kill(); } catch (e) {}
+      reject(createStartupTimeoutError({ command }, timeoutMs));
+    }, timeoutMs);
+    child.once("exit", onExit);
+    child.once("error", onError);
+  });
+}
+
+module.exports = {
+  ElevatedHelper,
+  ELEVATED_UAC_DENIAL_CODE,
+  encodePsCommand,
+  decodePsCommand,
+  buildElevatedLaunchCommand,
+  isUacDenial,
+  createUacDenialError,
+  createStartupTimeoutError,
+  startElevatedProcess,
+};

@@ -86,6 +86,179 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
   ok(threw, "injectData: unknown encoding rejects");
   ok(fc.session.scripts.length === 5, "injectData: unknown encoding rejects before script load");
 
+  // ---------------- Task 2: local helper protocol + operation allowlist ----------------
+  const proto = require("../src/elevated-protocol");
+  const helperMod = require("../src/elevated-helper");
+  const { EventEmitter } = require("events");
+
+  ok(proto && proto.ELEVATED_PROTOCOL_VERSION === 1, "elevated protocol: ELEVATED_PROTOCOL_VERSION is 1");
+  ok(proto.ELEVATED_FRAME_LIMIT_BYTES === 128 * 1024 * 1024, "elevated protocol: ELEVATED_FRAME_LIMIT_BYTES is 128 MiB");
+  ok(Array.isArray(proto.ALLOWED_OPERATIONS) && proto.ALLOWED_OPERATIONS.length > 2, "elevated protocol: ALLOWED_OPERATIONS exported");
+  ok(typeof proto.encodeFrame === "function", "elevated protocol: encodeFrame exported");
+  ok(proto.encodeFrame({ op: "ping" }) === '{"op":"ping"}\n', "elevated protocol: encodeFrame newline-delimits JSON");
+  ok(proto.parseFrame('{"op":"ping"}\n').ok, "elevated protocol: parseFrame accepts newline-delimited JSON object");
+  ok(!proto.parseFrame("{oops").ok, "elevated protocol: parseFrame rejects malformed JSON");
+  ok(!proto.parseFrame(JSON.stringify([1])).ok, "elevated protocol: parseFrame rejects arrays");
+  ok(!proto.parseFrame("42").ok, "elevated protocol: parseFrame rejects non-objects");
+  ok(proto.tokenMatches("secret", "secret") && !proto.tokenMatches("secret", "wrong") && !proto.tokenMatches("secret", "sec"), "elevated protocol: token comparison handles mismatches");
+
+  ok(proto.validateHandshake({ op: "handshake", version: 1, token: "secret" }, { token: "secret", version: 1 }).ok, "elevated protocol: valid handshake accepted");
+  let rh = proto.validateHandshake({ op: "handshake", version: 2, token: "secret" }, { token: "secret", version: 1 });
+  ok(!rh.ok && rh.error && rh.error.code === "BAD_VERSION", "elevated protocol: wrong version rejected (BAD_VERSION)");
+  let rt = proto.validateHandshake({ op: "handshake", version: 1, token: "bad" }, { token: "secret", version: 1 });
+  ok(!rt.ok && rt.error && rt.error.code === "BAD_TOKEN", "elevated protocol: wrong token rejected (BAD_TOKEN)");
+  ok(!proto.validateHandshake({ op: "handshake", version: 1 }, { token: "secret", version: 1 }).ok, "elevated protocol: handshake requires token");
+
+  ok(!proto.validateOperation({ op: "eval", code: "x" }).ok, "elevated protocol: unknown op rejected");
+  ok(proto.validateOperation({ op: "resume" }).ok, "elevated protocol: resume allowed");
+  ok(!proto.validateOperation({ op: "spawn" }).ok, "elevated protocol: spawn requires exe");
+  ok(!proto.validateOperation({ op: "spawn", exe: "Game.exe", evil: true }).ok, "elevated protocol: unknown field rejected");
+  ok(!proto.validateOperation({ op: "injectData", map: { metadata: {} } }).ok, "elevated protocol: injectData requires map.strings[]");
+
+  function makeFakeController() {
+    const calls = [];
+    const c = {
+      calls,
+      async modules() { calls.push("modules"); return ["mod_a"]; },
+      async resume() { calls.push("resume"); },
+      async stop() { calls.push("stop"); },
+      async attach(t) { calls.push(["attach", t]); return 77; },
+    };
+    return c;
+  }
+  function makeFakeNet() {
+    const server = new EventEmitter();
+    server.path = null;
+    server.listen = (t, cb) => { server.path = t; server.emit("listening"); if (typeof cb === "function") cb(); return server; };
+    server.close = (cb) => { server.emit("close"); if (typeof cb === "function") cb(); return server; };
+    let handler = null;
+    const net = { createServer: (h) => { handler = h; return server; } };
+    return { net, server, handler: () => handler };
+  }
+  function makeFakeConn() {
+    const conn = new EventEmitter();
+    conn.writes = [];
+    conn.destroyed = false;
+    conn.write = (s) => { conn.writes.push(s); return true; };
+    conn.end = () => { conn.emit("end"); };
+    conn.destroy = () => { conn.destroyed = true; };
+    return conn;
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const fakeCtl = makeFakeController();
+  const helper = new helperMod.ElevatedHelper({ controller: fakeCtl, net: { createServer: () => null }, token: "secret", version: proto.ELEVATED_PROTOCOL_VERSION });
+  ok(helper instanceof helperMod.ElevatedHelper, "ElevatedHelper: exported from src/elevated-helper");
+  let dh = await helper.dispatch({ op: "handshake", version: proto.ELEVATED_PROTOCOL_VERSION, token: "bad" });
+  ok(dh.ok === false && dh.error && dh.error.code === "BAD_TOKEN", "ElevatedHelper: dispatch rejects wrong token");
+  ok(fakeCtl.calls.length === 0, "ElevatedHelper: wrong token never reaches controller");
+  dh = await helper.dispatch({ op: "handshake", version: 99, token: "secret" });
+  ok(dh.ok === false && dh.error && dh.error.code === "BAD_VERSION", "ElevatedHelper: dispatch rejects wrong version");
+  dh = await helper.dispatch({ op: "handshake", version: proto.ELEVATED_PROTOCOL_VERSION, token: "secret" });
+  ok(dh.ok === true, "ElevatedHelper: dispatch accepts valid handshake (version/token)");
+  dh = await helper.dispatch({ op: "bogus" });
+  ok(dh.ok === false && dh.error && dh.error.code === "UNKNOWN_OP", "ElevatedHelper: dispatch rejects unknown op");
+  ok(fakeCtl.calls.length === 0, "ElevatedHelper: unknown op cannot invoke controller methods");
+  dh = await helper.dispatch({ op: "modules" });
+  ok(dh.ok === true && JSON.stringify(dh.result) === JSON.stringify(["mod_a"]), "ElevatedHelper: dispatch calls controller for allowed op");
+  ok(JSON.stringify(fakeCtl.calls[0]) === JSON.stringify("modules"), "ElevatedHelper: controller invoked for allowed op");
+  dh = await helper.dispatch({ op: "spawn", exe: "Game.exe", evil: true });
+  ok(dh.ok === false, "ElevatedHelper: invalid op params rejected");
+  fakeCtl.modules = async () => { const e = new Error("spawn failed: 0x2E4"); e.code = 740; throw e; };
+  dh = await helper.dispatch({ op: "modules" });
+  ok(dh.ok === false && dh.error && dh.error.code === 740, "ElevatedHelper: controller frida error mapped via describeFridaError");
+
+  const netA = makeFakeNet();
+  const hServer = new helperMod.ElevatedHelper({ controller: makeFakeController(), net: netA.net, token: "secret", version: proto.ELEVATED_PROTOCOL_VERSION });
+  await hServer.start();
+  const connA = makeFakeConn(); netA.handler()(connA);
+  connA.emit("data", JSON.stringify({ op: "handshake", version: proto.ELEVATED_PROTOCOL_VERSION, token: "secret" }) + "\n");
+  await sleep(20);
+  ok(connA.writes.length === 1 && connA.writes[0] && JSON.parse(connA.writes[0]).ok === true, "ElevatedHelper: net server accepts valid handshake");
+  ok(JSON.parse(connA.writes[0]).result.accepted === true, "ElevatedHelper: handshake response accepted:true");
+  connA.emit("data", JSON.stringify({ op: "modules" }) + "\n");
+  await sleep(20);
+  ok(connA.writes.length === 2 && connA.writes[1] && JSON.parse(connA.writes[1]).ok === true, "ElevatedHelper: net server dispatches allowed op");
+  ok(connA.writes[1] && JSON.parse(connA.writes[1]).result[0] === "mod_a", "ElevatedHelper: allowed op returns controller result");
+  connA.emit("data", "not-json\n");
+  await sleep(20);
+  ok(connA.writes.length === 3 && connA.writes[2] && JSON.parse(connA.writes[2]).ok === false && JSON.parse(connA.writes[2]).error && JSON.parse(connA.writes[2]).error.code === "MALFORMED_FRAME", "ElevatedHelper: malformed frame rejected with MALFORMED_FRAME");
+  await hServer.stop();
+
+  const netB = makeFakeNet();
+  const hBad = new helperMod.ElevatedHelper({ controller: makeFakeController(), net: netB.net, token: "secret", version: proto.ELEVATED_PROTOCOL_VERSION });
+  await hBad.start();
+  const connB = makeFakeConn(); netB.handler()(connB);
+  connB.emit("data", JSON.stringify({ op: "handshake", version: 99, token: "secret" }) + "\n");
+  await sleep(20);
+  ok(connB.writes.length === 1 && connB.writes[0] && JSON.parse(connB.writes[0]).ok === false && JSON.parse(connB.writes[0]).error && JSON.parse(connB.writes[0]).error.code === "BAD_VERSION", "ElevatedHelper: wrong version over net rejected");
+  await hBad.stop();
+
+  const netC = makeFakeNet();
+  const hBig = new helperMod.ElevatedHelper({ controller: makeFakeController(), net: netC.net, token: "secret", version: proto.ELEVATED_PROTOCOL_VERSION, frameLimit: 64 });
+  await hBig.start();
+  const connC = makeFakeConn(); netC.handler()(connC);
+  connC.emit("data", JSON.stringify({ op: "handshake", version: 1, token: "secret", pad: "x".repeat(200) }) + "\n");
+  await sleep(20);
+  ok(connC.writes.length === 1 && connC.writes[0] && JSON.parse(connC.writes[0]).ok === false && JSON.parse(connC.writes[0]).error && JSON.parse(connC.writes[0]).error.code === "FRAME_TOO_LARGE", "ElevatedHelper: oversized frame rejected with FRAME_TOO_LARGE");
+  ok(connC.destroyed === true, "ElevatedHelper: oversized frame closes the client");
+  await hBig.stop();
+
+  const netD = makeFakeNet();
+  const hSc = new helperMod.ElevatedHelper({ controller: makeFakeController(), net: netD.net, token: "secret", version: proto.ELEVATED_PROTOCOL_VERSION });
+  await hSc.start();
+  const hs1 = makeFakeConn(); netD.handler()(hs1); hs1.emit("data", JSON.stringify({ op: "handshake", version: 1, token: "secret" }) + "\n"); hs1.emit("end"); await sleep(20);
+  ok(hs1.writes.length === 1 && JSON.parse(hs1.writes[0]).ok === true, "ElevatedHelper: first client handshake ok over net");
+  const hs2 = makeFakeConn(); netD.handler()(hs2); hs2.emit("data", JSON.stringify({ op: "handshake", version: 1, token: "secret" }) + "\n"); hs2.emit("end"); await sleep(20);
+  ok(hs2.writes.length === 1 && hs2.writes[0] && JSON.parse(hs2.writes[0]).ok === false, "ElevatedHelper: second client rejected");
+  ok(hs2.destroyed === true, "ElevatedHelper: second client connection closed");
+  ok(hs1.writes.length === 1, "ElevatedHelper: first client unaffected by second client rejection");
+  await hSc.stop();
+
+  // ---------------- Task 2: UAC launch command + denial/timeout diagnostics ----------------
+  ok(typeof helperMod.buildElevatedLaunchCommand === "function", "elevated helper: buildElevatedLaunchCommand exported");
+  ok(typeof helperMod.startElevatedProcess === "function", "elevated helper: startElevatedProcess exported");
+  ok(typeof helperMod.isUacDenial === "function", "elevated helper: isUacDenial exported");
+  ok(typeof helperMod.encodePsCommand === "function" && typeof helperMod.decodePsCommand === "function", "elevated helper: ps encode/decode exported");
+  let buildErr = null;
+  try { helperMod.buildElevatedLaunchCommand({ helperPath: "/tmp/opencode/na-hook-helper.js", configPath: "/tmp/opencode/helper-config.json" }); } catch (e) { buildErr = e; }
+  ok(buildErr && /windows/i.test(buildErr.message), "UAC launcher: non-Windows platform refused");
+  let launch = null;
+  try { launch = helperMod.buildElevatedLaunchCommand({ helperPath: "/tmp/opencode/na-hook-helper.js", configPath: "/tmp/opencode/helper-config.json", nodePath: "C:\\Program Files\\nodejs\\node.exe", platform: "win32" }); } catch (e) { ok(false, "UAC launcher: windows command built -> " + e.message); }
+  if (launch) {
+    ok(launch.file === "powershell.exe", "UAC launcher: powershell.exe selected");
+    ok(Array.isArray(launch.args) && launch.args[0] === "-NoProfile" && launch.args[1] === "-NonInteractive" && launch.args[2] === "-EncodedCommand" && typeof launch.args[3] === "string", "UAC launcher: powershell -NoProfile -NonInteractive -EncodedCommand");
+    const decoded = helperMod.decodePsCommand(launch.args[3]);
+    ok(/Start-Process/.test(decoded) && /-Verb RunAs/.test(decoded), "UAC launcher: encoded command runs Start-Process -Verb RunAs");
+    ok(decoded.indexOf("/tmp/opencode/na-hook-helper.js") >= 0, "UAC launcher: helper absolute path present");
+    ok(decoded.indexOf("/tmp/opencode/helper-config.json") >= 0, "UAC launcher: config path present");
+    ok(decoded.indexOf("C:\\Games\\Some Tracking Data\\game.exe") < 0, "UAC launcher: no target/tracking data interpolated into PowerShell source");
+    ok(helperMod.encodePsCommand(decoded) === launch.args[3], "UAC launcher: ps encode/decode round trip");
+  }
+  const uacErr = helperMod.createUacDenialError({});
+  ok(uacErr && uacErr.code === 1223, "UAC launcher: denial error carries code 1223");
+  ok(helperMod.isUacDenial(uacErr), "UAC launcher: denial mapped for error 1223");
+  const tErr = helperMod.createStartupTimeoutError({}, 30000);
+  ok(tErr && tErr.code === "ELEVATED_STARTUP_TIMEOUT", "UAC launcher: startup timeout error distinct");
+  ok(!helperMod.isUacDenial(tErr), "UAC launcher: startup timeout is not a UAC denial");
+
+  function fakeChild() {
+    const c = new EventEmitter();
+    c.pid = 4242;
+    c.killed = false;
+    c.kill = () => { c.killed = true; return true; };
+    return c;
+  }
+  let spErr = null;
+  try { await helperMod.startElevatedProcess({ command: { file: "powershell.exe", args: ["-EncodedCommand", "x"] }, spawnFn: () => fakeChild(), timeoutMs: 20 }); } catch (e) { spErr = e; }
+  ok(spErr && spErr.code === "ELEVATED_STARTUP_TIMEOUT", "UAC launcher: startup timeout error mapped");
+  ok(!helperMod.isUacDenial(spErr), "UAC launcher: timeout error is not a UAC denial");
+  const child2 = fakeChild();
+  const p2 = helperMod.startElevatedProcess({ command: { file: "powershell.exe", args: [] }, spawnFn: () => child2, timeoutMs: 3000 });
+  setTimeout(() => { child2.emit("exit", 1223, null); }, 5);
+  const outcome = await p2;
+  ok(outcome && outcome.code === 1223, "UAC launcher: helper exit code 1223 (denial) surfaced");
+
   console.log("\n" + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log("  FAIL " + (e.stack || e)); process.exit(1); });
