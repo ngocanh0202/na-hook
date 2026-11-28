@@ -49,11 +49,14 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
 
   function fakeSession() {
     const scripts = [];
-    return { scripts, pid: 4242,
-      async createScript(src) { const s = { src, handlers: [], unloaded: false, message: { connect: (h) => s.handlers.push(h) },
-        async load() {}, async unload() { s.unloaded = true; }, emit(p) { s.handlers.forEach((h) => h({ type: "send", payload: p })); } };
-        scripts.push(s); return s; },
+    const s = { scripts, pid: 4242, _detachHandlers: [],
+      detached: { connect: (h) => { s._detachHandlers.push(h); } },
+      emitDetached(reason) { s._detachHandlers.forEach((h) => h(reason || "process-terminated")); },
+      async createScript(src) { const sc = { src, handlers: [], unloaded: false, message: { connect: (h) => sc.handlers.push(h) },
+        async load() {}, async unload() { sc.unloaded = true; }, emit(p) { sc.handlers.forEach((h) => h({ type: "send", payload: p })); } };
+        scripts.push(sc); return sc; },
       async detach() {} };
+    return s;
   }
 
   const fc = new FridaCtrl();
@@ -302,6 +305,199 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
   setTimeout(() => { child2.emit("exit", 1223, null); }, 5);
   const outcome = await p2;
   ok(outcome && outcome.code === 1223, "UAC launcher: helper exit code 1223 (denial) surfaced");
+
+  // ---------------- Task 3: remote controller (ElevatedFridaCtrl) + broker lifecycle ----------------
+  const elevatedMod = require("../src/elevated-ctrl");
+  const netReal = require("net");
+  const fsReal = require("fs");
+  const pathReal = require("path");
+  const osReal = require("os");
+  ok(typeof elevatedMod.ElevatedFridaCtrl === "function", "ElevatedFridaCtrl: exported from src/elevated-ctrl");
+
+  class FakeCtrl extends FridaCtrl {
+    constructor() { super(); this.calls = []; }
+    async attach(t) { this.calls.push(["attach", t]); this.session = fakeSession(); this.pid = this.session.pid; this.target_name = t; this._spawned = false; return this.pid; }
+    async spawn(exe, args = []) { this.calls.push(["spawn", exe, args]); this.session = fakeSession(); this.pid = this.session.pid; this.target_name = exe; this._spawned = true; return this.pid; }
+    async resume() { this.calls.push(["resume"]); }
+    async modules() { this.calls.push(["modules"]); if (!this.session) throw new Error("not attached."); return ["mod_a"]; }
+    async detach() { this.calls.push(["detach"]); await super.detach(); }
+    async stop() { this.calls.push(["stop"]); await super.stop(); }
+  }
+
+  let pairSeq = 0;
+  const tmpRoots = [];
+  function tmpDir(prefix) { const d = fsReal.mkdtempSync(pathReal.join(osReal.tmpdir(), prefix)); tmpRoots.push(d); return d; }
+  async function makePair(opts = {}) {
+    pairSeq++;
+    const pipe = pathReal.join(osReal.tmpdir(), "nahook-ectrl-" + process.pid + "-" + pairSeq + ".sock");
+    const token = "secret-" + pairSeq;
+    const ctl = new FakeCtrl();
+    const helper = new helperMod.ElevatedHelper({ controller: ctl, net: netReal, token, version: 1, pipe,
+      allowed: opts.allowed || ["Some Game.exe"], gameRoot: opts.gameRoot, workDir: opts.workDir });
+    await helper.start();
+    const launches = [];
+    const ctrl = new elevatedMod.ElevatedFridaCtrl({
+      pipe, token, workDir: opts.workDir || tmpDir("nahook-ectrl-work-"), gameRoot: opts.gameRoot,
+      startupTimeoutMs: opts.startupTimeoutMs || 5000,
+      launcher: opts.launcher || (async (info) => { launches.push(info); }),
+    });
+    return { pipe, token, ctl, helper, ctrl, launches };
+  }
+
+  // -- explicit elevated start: attach reaches the helper with the initial-target lock --
+  {
+    const P = await makePair();
+    ok(P.ctrl instanceof FridaCtrl, "ElevatedFridaCtrl: mirrors FridaCtrl (instanceof)");
+    const pid = await P.ctrl.attach("Some Game.exe");
+    ok(pid === 4242, "remote attach: returns the helper controller pid");
+    ok(P.launches.length === 1, "remote attach: elevated helper launched exactly once");
+    ok(P.launches[0] && P.launches[0].kind === "attach" && P.launches[0].target === "Some Game.exe", "remote attach: launcher received the initial target");
+    ok(P.ctrl.pid === 4242 && P.ctrl._spawned === false && !!P.ctrl.session, "remote attach: session state refreshed from the response");
+    ok(P.ctrl.target_name === "Some Game.exe", "remote attach: target name kept");
+    ok(JSON.stringify(P.ctl.calls[0]) === JSON.stringify(["attach", "Some Game.exe"]), "remote attach: helper controller invoked with the target");
+    const cfgPath = pathReal.join(P.ctrl.workDir, "elevated-helper.json");
+    ok(!fsReal.existsSync(cfgPath), "remote attach: session config deleted after connect");
+
+    let busy = null; try { await P.ctrl.attach("Some Game.exe"); } catch (e) { busy = e; }
+    ok(busy && /already active/i.test(busy.message), "remote attach: second start while active is rejected");
+
+    await P.ctrl.resume();
+    ok(P.ctl.calls.some((c) => c[0] === "resume"), "remote resume: dispatched to the helper controller");
+    const mods = await P.ctrl.modules();
+    ok(JSON.stringify(mods) === JSON.stringify(["mod_a"]), "remote modules: returns helper module list");
+
+    const hk = await P.ctrl.loadHook("lua");
+    ok(hk === "lua" && !!P.ctl.scripts.capture, "remote loadHook: capture script loaded on the helper");
+    let badHook = null; try { await P.ctrl.loadHook("not a hook!"); } catch (e) { badHook = e; }
+    ok(badHook && /invalid hook name/i.test(badHook.message), "remote loadHook: invalid hook name rejected before dispatch");
+
+    // incremental Frida messages: helper script -> broker state, no full snapshot
+    P.ctl.scripts.capture.emit({ type: "string", fn: "lua_tolstring", text: "Hello elevated" });
+    await sleep(50);
+    ok(P.ctrl.captures.some((c) => c[2] === "Hello elevated"), "remote events: captured string forwarded incrementally to the broker");
+    ok(P.ctl.captures.some((c) => c[2] === "Hello elevated"), "remote events: helper controller keeps its own captures too");
+    P.ctl.scripts.capture.emit({ type: "info", text: "hooked exports: x" });
+    await sleep(50);
+    ok(P.ctrl.events.some((e) => e[2] === "hooked exports: x"), "remote events: info events forwarded through the existing handler");
+
+    const n = await P.ctrl.injectData(MAP, "utf8");
+    ok(n === 5 && !!P.ctl.scripts.inject, "remote injectData: helper loaded the inject script and returned the count");
+    ok(P.ctrl.injected && P.ctrl.injected.count === 5 && P.ctrl.injected.enc === "utf8", "remote injectData: broker injected state refreshed");
+    P.ctl.scripts.inject.emit({ type: "miss", fn: "lua_tolstring", text: "Untranslated line" });
+    await sleep(50);
+    ok(P.ctrl.misses.some((m) => m[2] === "Untranslated line"), "remote events: untranslated misses forwarded to the broker");
+    await P.ctrl.stopInject();
+    ok(P.ctrl.injected === null && P.ctl.scripts.inject === null, "remote stopInject: injection unloaded on both sides");
+
+    const trFile = pathReal.join(tmpDir("nahook-ectrl-map-"), "translations.json");
+    fsReal.writeFileSync(trFile, JSON.stringify(MAP));
+    const nFile = await P.ctrl.injectFromMap(trFile, "utf8");
+    ok(nFile === 5 && P.ctrl.injected.file === trFile, "remote injectFromMap: normal side reads the file, helper receives data only");
+
+    const denied = await P.helper.dispatch({ op: "attach", target: "C:\\Windows\\System32\\cmd.exe" });
+    ok(denied.ok === false && denied.error.code === "TARGET_NOT_ALLOWED", "remote: target outside the initial allowlist is rejected by the helper");
+    await P.ctrl.stop();
+    ok(P.ctrl.session === null && P.ctrl._spawned === false, "remote stop: session state cleared");
+    ok(P.ctrl.captures.some((c) => c[2] === "Hello elevated"), "remote stop: captures retained after the session ends");
+    await P.ctrl.stop(); // idempotent
+    ok(true, "remote stop: idempotent during shutdown");
+    let dead = null; try { await P.ctrl.modules(); } catch (e) { dead = e; }
+    ok(dead && /not attached/i.test(dead.message), "remote stop: later operations report not attached");
+    await P.helper.stop();
+  }
+
+  // -- spawn: argument list + _spawned state --
+  {
+    const P = await makePair();
+    const pid = await P.ctrl.spawn("Some Game.exe", ["-windowed"]);
+    ok(pid === 4242 && P.ctrl._spawned === true, "remote spawn: spawned state set");
+    const sp = P.ctl.calls.find((c) => c[0] === "spawn");
+    ok(sp && sp[1] === "Some Game.exe" && JSON.stringify(sp[2]) === JSON.stringify(["-windowed"]), "remote spawn: exe + argument list forwarded");
+    await P.ctrl.detach();
+    ok(P.ctrl.session === null, "remote detach: session ended");
+    await P.helper.stop();
+  }
+
+  // -- unexpected target detach: final event + helper closes, broker retains state --
+  {
+    const P = await makePair();
+    await P.ctrl.attach("Some Game.exe");
+    const wd = P.ctrl.waitDetached();
+    P.ctl.session.emitDetached("process-terminated");
+    const reason = await wd;
+    ok(/process-terminated/.test(String(reason)), "remote waitDetached: resolves with the helper detach reason");
+    await sleep(50);
+    ok(P.ctrl.session === null, "remote detach notification: session cleared");
+    await P.helper.stop();
+  }
+
+  // -- broker disconnect: retained state, fresh session can start --
+  {
+    const P = await makePair();
+    await P.ctrl.attach("Some Game.exe");
+    P.ctl.scripts.capture ? null : await P.ctrl.loadHook("lua");
+    P.ctl.scripts.capture.emit({ type: "string", fn: "lua_tolstring", text: "kept after disconnect" });
+    await sleep(50);
+    await P.ctrl.detach();
+    ok(P.ctrl.captures.some((c) => c[2] === "kept after disconnect"), "broker disconnect: captures remain queryable");
+    const P2 = await makePair();
+    const pid2 = await P2.ctrl.attach("Some Game.exe");
+    ok(pid2 === 4242 && P2.ctrl.captures.length === 0, "fresh session: a new helper starts with clean capture state");
+    await P2.ctrl.stop(); await P.helper.stop(); await P2.helper.stop();
+  }
+
+  // -- UAC denial + startup timeout + bad token: actionable errors, no residue --
+  {
+    const P = await makePair({ launcher: async () => { throw helperMod.createUacDenialError({}); } });
+    let e1 = null; try { await P.ctrl.attach("Some Game.exe"); } catch (e) { e1 = e; }
+    ok(e1 && e1.code === 1223, "remote start: UAC denial surfaced as 1223");
+    ok(P.ctrl.session === null, "remote start: UAC denial leaves no active session");
+    ok(!fsReal.existsSync(pathReal.join(P.ctrl.workDir, "elevated-helper.json")), "remote start: UAC denial cleans up the session config");
+    await P.helper.stop();
+  }
+  {
+    const pipe = pathReal.join(osReal.tmpdir(), "nahook-ectrl-dead-" + process.pid + ".sock");
+    const ctrl = new elevatedMod.ElevatedFridaCtrl({ pipe, token: "x", workDir: tmpDir("nahook-ectrl-timeout-"), startupTimeoutMs: 200, launcher: async () => {} });
+    let e2 = null; try { await ctrl.attach("Some Game.exe"); } catch (e) { e2 = e; }
+    ok(e2 && e2.code === "ELEVATED_STARTUP_TIMEOUT", "remote start: connect failure becomes a startup timeout");
+    ok(ctrl.session === null, "remote start: timeout leaves no active session");
+  }
+  {
+    const P = await makePair();
+    P.ctrl.token = "wrong-token";
+    let e3 = null; try { await P.ctrl.attach("Some Game.exe"); } catch (e) { e3 = e; }
+    ok(e3 && /BAD_TOKEN|token/i.test(String(e3.code || "") + " " + e3.message), "remote start: wrong session token rejected at handshake");
+    ok(P.ctrl.session === null, "remote start: bad token leaves no active session");
+    await P.helper.stop();
+  }
+
+  // -- Unreal mount: path policy on BOTH sides --
+  {
+    const gameRoot = tmpDir("nahook-egame-");
+    const paks = pathReal.join(gameRoot, "Game", "Content", "Paks");
+    fsReal.mkdirSync(paks, { recursive: true });
+    const workDir = tmpDir("nahook-ework-");
+    const realPak = pathReal.join(workDir, "zz_na-hook_P.pak");
+    fsReal.writeFileSync(realPak, "PAK");
+    const P = await makePair({ gameRoot, workDir });
+    await P.ctrl.spawn("Some Game.exe", []);
+    let outside = null;
+    try { await P.ctrl.mountUnreal(pathReal.join(osReal.tmpdir(), "elsewhere"), [{ name: "zz_na-hook_P.pak", real: realPak }]); } catch (e) { outside = e; }
+    ok(outside && /paks/i.test(outside.message), "remote mount: paks dir outside the game root rejected locally");
+    let badReal = null;
+    try { await P.ctrl.mountUnreal(paks, [{ name: "zz_na-hook_P.pak", real: pathReal.join(gameRoot, "in-game.pak") }]); } catch (e) { badReal = e; }
+    ok(badReal && /work/i.test(badReal.message), "remote mount: patch file outside the work dir rejected locally");
+    let badName = null;
+    try { await P.ctrl.mountUnreal(paks, [{ name: "../evil.pak", real: realPak }]); } catch (e) { badName = e; }
+    ok(badName && /basename|name/i.test(badName.message), "remote mount: virtual name with traversal rejected locally");
+    await P.ctrl.mountUnreal(paks, [{ name: "zz_na-hook_P.pak", real: realPak }]);
+    ok(!!P.ctl.scripts.mount, "remote mount: validated inputs build the standard mount script on the helper");
+    const noRoots = new helperMod.ElevatedHelper({ controller: new FakeCtrl(), net: { createServer: () => null }, token: "secret", version: 1, allowed: ["Some Game.exe"] });
+    await noRoots.dispatch({ op: "handshake", version: 1, token: "secret" });
+    const mDenied = await noRoots.dispatch({ op: "mountUnreal", paksDir: paks, vfiles: [{ name: "zz_na-hook_P.pak", real: realPak }] });
+    ok(mDenied.ok === false, "helper mount: fails closed when the launch config has no game/work roots");
+    await P.ctrl.stop(); await P.helper.stop();
+  }
 
   console.log("\n" + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);

@@ -6,6 +6,7 @@
 // errors through describeFridaError from src/frida-ctrl.
 
 const crypto = require("crypto");
+const path = require("path");
 
 const ELEVATED_PROTOCOL_VERSION = 1;
 const ELEVATED_FRAME_LIMIT_BYTES = 128 * 1024 * 1024; // 128 MiB
@@ -153,6 +154,38 @@ function validateOperation(request, { allowed } = {}) {
   return { ok: true, op, params };
 }
 
+// Root containment check (Windows paths compare case-insensitively).
+function insideRoot(root, candidate) {
+  if (typeof root !== "string" || !root || typeof candidate !== "string" || !candidate) return false;
+  const r = path.resolve(root);
+  const c = path.resolve(candidate);
+  const norm = (s) => (process.platform === "win32" ? s.toLowerCase() : s);
+  const rr = norm(r), cc = norm(c);
+  return cc === rr || cc.indexOf(rr + path.sep) === 0;
+}
+
+/**
+ * Unreal mount policy, enforced on BOTH the normal and the elevated side (design):
+ * the engine Paks dir must be below the approved game root, every real patch file below the
+ * approved work dir, and virtual names plain basenames. Fails closed when roots are missing.
+ * Returns { ok: true } or { ok: false, error: { code, message } }.
+ */
+function validateMountPaths({ paksDir, vfiles, gameRoot, workDir } = {}) {
+  if (!gameRoot || !workDir) return badParams("mountUnreal requires the launch config game root and work dir");
+  if (!insideRoot(gameRoot, paksDir)) {
+    return { ok: false, error: { code: ERROR_TARGET_NOT_ALLOWED, message: "paks dir is outside the approved game root: " + paksDir } };
+  }
+  for (const v of vfiles || []) {
+    if (!v || path.basename(v.name) !== v.name || /[\\/]/.test(v.name) || v.name === "." || v.name === "..") {
+      return badParams("mountUnreal virtual names must be plain basenames: " + (v && v.name));
+    }
+    if (!insideRoot(workDir, v.real)) {
+      return { ok: false, error: { code: ERROR_TARGET_NOT_ALLOWED, message: "patch file is outside the approved work dir: " + (v && v.real) } };
+    }
+  }
+  return { ok: true };
+}
+
 module.exports = {
   ELEVATED_PROTOCOL_VERSION,
   ELEVATED_FRAME_LIMIT_BYTES,
@@ -171,4 +204,6 @@ module.exports = {
   tokenMatches,
   validateHandshake,
   validateOperation,
+  validateMountPaths,
+  insideRoot,
 };

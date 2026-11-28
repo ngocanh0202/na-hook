@@ -23,7 +23,7 @@ function defaultPipeName() {
  * dispatches validated operations to the injected controller.
  */
 class ElevatedHelper {
-  constructor({ controller, net: netModule, token, version, pipe, frameLimit, allowed } = {}) {
+  constructor({ controller, net: netModule, token, version, pipe, frameLimit, allowed, gameRoot, workDir } = {}) {
     this.controller = controller || null;
     this.net = netModule || net;
     this.token = typeof token === "string" ? token : null;
@@ -32,6 +32,9 @@ class ElevatedHelper {
     this.frameLimit = frameLimit == null ? proto.ELEVATED_FRAME_LIMIT_BYTES : Number(frameLimit);
     // Session allowlist of spawn/attach targets recorded in the launch config; empty means none are allowed.
     this.allowed = Array.isArray(allowed) ? allowed.filter((t) => typeof t === "string") : [];
+    // Approved roots for the Unreal mount policy (from the launch config); absent = mount fails closed.
+    this.gameRoot = typeof gameRoot === "string" ? gameRoot : null;
+    this.workDir = typeof workDir === "string" ? workDir : null;
     this.server = null;
     this._authed = false;
     this._client = null;
@@ -39,6 +42,7 @@ class ElevatedHelper {
 
   async start() {
     if (this.server) throw new Error("elevated helper server already started");
+    this._instrumentController();
     const server = this.net.createServer((conn) => { this._onConnection(conn); });
     this.server = server;
     await new Promise((resolve, reject) => {
@@ -58,6 +62,38 @@ class ElevatedHelper {
     });
   }
 
+  /** Forward the controller's Frida script messages to the broker as asynchronous event frames. */
+  _instrumentController() {
+    const c = this.controller;
+    if (!c || typeof c._onMessage !== "function" || c.__elevatedWrapped) return;
+    const orig = c._onMessage;
+    const self = this;
+    c._onMessage = function (msg) {
+      try { orig.call(c, msg); } catch (e) {}
+      self._sendEvent({ event: "frida", message: msg });
+    };
+    c.__elevatedWrapped = true;
+  }
+
+  /** Events (Frida messages, detach notifications) are frames without a request/response envelope. */
+  _sendEvent(frame) {
+    if (!this._client || !this._authed) return;
+    try { this._client.write(proto.encodeFrame(frame)); } catch (e) {}
+  }
+
+  /** After spawn/attach: flush one final detached event, then close so no idle elevated process remains. */
+  _watchDetached() {
+    const c = this.controller;
+    if (!c || typeof c.waitDetached !== "function") return;
+    Promise.resolve()
+      .then(() => c.waitDetached())
+      .then((reason) => {
+        this._sendEvent({ event: "detached", reason: String(reason) });
+        try { if (this.server) this.server.close(); } catch (e) {}
+      })
+      .catch(() => {});
+  }
+
   async dispatch(request) {
     if (!this._authed) {
       const r = proto.validateHandshake(request, { token: this.token, version: this.version });
@@ -68,6 +104,10 @@ class ElevatedHelper {
     const r = proto.validateOperation(request, { allowed: this.allowed });
     if (!r.ok) return { ok: false, error: r.error };
     const op = r.op;
+    if (op === "mountUnreal") {
+      const m = proto.validateMountPaths({ paksDir: r.params.paksDir, vfiles: r.params.vfiles, gameRoot: this.gameRoot, workDir: this.workDir });
+      if (!m.ok) return { ok: false, error: m.error };
+    }
     const fn = this.controller ? this.controller[op] : null;
     if (typeof fn !== "function") return { ok: false, error: { code: "DISPATCH_ERROR", message: "controller has no operation: " + op } };
     const argsMap = {
@@ -81,6 +121,7 @@ class ElevatedHelper {
     };
     try {
       const result = await fn.apply(this.controller, argsMap[op](r.params) || []);
+      if (op === "spawn" || op === "attach") this._watchDetached();
       return { ok: true, result };
     } catch (e) {
       const mapped = describeFridaError(e, { operation: op });
