@@ -191,25 +191,27 @@ async function writeInventory(manifest, outFile) {
   return payload;
 }
 
-function boundExtensions(exts, max = MAX_EXTENSION_PREVIEW) {
+function boundExtensions(exts, cap) {
   const out = {};
+  const max = cap == null ? MAX_EXTENSION_PREVIEW : cap;
   const keys = Object.keys(exts || {}).sort();
   const sorted = keys.map((k) => [k, exts[k]]).sort((a, b) => (b[1].count || 0) - (a[1].count || 0));
   for (const [k, v] of sorted) { if (Object.keys(out).length >= max) break; out[k] = v; }
   return out;
 }
 
-function boundErrors(errors, max = MAX_ERROR_PREVIEW) {
+function boundErrors(errors, cap) {
   const list = Array.isArray(errors) ? errors : [];
-  return { total: list.length, preview: list.slice(0, max) };
+  return { total: list.length, preview: list.slice(0, cap == null ? MAX_ERROR_PREVIEW : cap) };
 }
 
-function buildHighlights(files, maxFiles = MAX_HIGHLIGHT_FILES, maxLargest = MAX_HIGHLIGHT_LARGEST) {
+function buildHighlights(files, cap, largestCap) {
+  const max = cap == null ? MAX_HIGHLIGHT_FILES : cap;
   const byKind = (kind) => {
     const list = files.filter((f) => String(f.kind || "").toLowerCase() === kind);
-    return { kind, total: list.length, files: list.slice(0, maxFiles).map((f) => ({ name: f.name, path: f.path, extension: f.extension, kind: f.kind, size_bytes: f.size_bytes })) };
+    return { kind, total: list.length, files: list.slice(0, max).map((f) => ({ name: f.name, path: f.path, extension: f.extension, kind: f.kind, size_bytes: f.size_bytes })) };
   };
-  const ranked = files.slice().sort((a, b) => ((b.size_bytes || 0) - (a.size_bytes || 0)) || ((a.path || "") < (b.path || "") ? -1 : (a.path || "") > (b.path || "") ? 1 : 0)).slice(0, maxLargest);
+  const ranked = files.slice().sort((a, b) => ((b.size_bytes || 0) - (a.size_bytes || 0)) || ((a.path || "") < (b.path || "") ? -1 : (a.path || "") > (b.path || "") ? 1 : 0)).slice(0, largestCap == null ? MAX_HIGHLIGHT_LARGEST : largestCap);
   return {
     executables: byKind("executable"),
     archives: byKind("archive"),
@@ -248,47 +250,58 @@ function queryInventory(manifest, options) {
   const sorted = sortEntries(matches, sort);
   const page = sorted.slice(offset, offset + limit);
 
-  const build = (pageFiles, extensionLimit = MAX_EXTENSION_PREVIEW, errorLimit = MAX_ERROR_PREVIEW, highlightLimit = MAX_HIGHLIGHT_FILES, largestLimit = MAX_HIGHLIGHT_LARGEST) => ({
-    schema_version: 1,
-    scan_id: (manifest && manifest.scan_id) || null,
-    root: (manifest && manifest.root) || null,
-    started_at: (manifest && manifest.started_at) || null,
-    completed_at: (manifest && manifest.completed_at) || null,
-    duration_ms: (manifest && typeof manifest.duration_ms === "number") ? manifest.duration_ms : null,
-    cached: false,
-    summary: Object.assign({}, (manifest && manifest.summary) || {}, { extensions: boundExtensions((manifest && manifest.summary) ? manifest.summary.extensions : {}, extensionLimit) }),
-    highlights: buildHighlights(matches, highlightLimit, largestLimit),
-    filters: { kind, extension, name_contains: nameContains, min_size: minSize, sort, offset, limit },
-    total: matches.length,
-    offset,
-    count: pageFiles.length,
-    next_offset: offset + pageFiles.length,
-    truncated: false,
-    files: pageFiles,
-    errors: boundErrors(manifest ? manifest.errors : null, errorLimit),
-    manifest_file: (manifest && manifest.manifest_file) || null,
-  });
+  // Preview levels: shrink highlights/errors/extension previews BEFORE dropping page files,
+  // so a response always keeps at least one file and paging can never stall.
+  // level 0 = full previews (unchanged default); 1/2 = reduced; 3 = no previews; 4 = barebones metadata.
+  const PREVIEWS = [null, { cap: 2, largest: 3, errors: 2, exts: 10 }, { cap: 1, largest: 1, errors: 1, exts: 5 }, { cap: 0, largest: 0, errors: 0, exts: 0 }, { cap: 0, largest: 0, errors: 0, exts: 0 }];
+  const build = (pageFiles, level) => {
+    const lv = level || 0;
+    const p = PREVIEWS[lv];
+    const base = {
+      schema_version: 1,
+      scan_id: (manifest && manifest.scan_id) || null,
+      root: (manifest && manifest.root) || null,
+      cached: false,
+      filters: { kind, extension, name_contains: nameContains, min_size: minSize, sort, offset, limit },
+      total: matches.length,
+      offset,
+      count: pageFiles.length,
+      next_offset: offset + pageFiles.length,
+      truncated: false,
+      files: pageFiles,
+      manifest_file: (manifest && manifest.manifest_file) || null,
+    };
+    if (lv >= 4) return base; // last resort: keep one file, drop every optional preview/metadata field
+    base.started_at = (manifest && manifest.started_at) || null;
+    base.completed_at = (manifest && manifest.completed_at) || null;
+    base.duration_ms = (manifest && typeof manifest.duration_ms === "number") ? manifest.duration_ms : null;
+    base.summary = Object.assign({}, (manifest && manifest.summary) || {}, { extensions: boundExtensions((manifest && manifest.summary) ? manifest.summary.extensions : {}, p && p.exts) });
+    base.highlights = buildHighlights(matches, p && p.cap, p && p.largest);
+    base.errors = boundErrors(manifest ? manifest.errors : null, p && p.errors);
+    return base;
+  };
+  const fits = (r) => Buffer.byteLength(JSON.stringify(r), "utf8") <= maxBytes;
 
-  let response = build(page);
+  let response = build(page, 0);
   let trimmed = false;
-  if (Buffer.byteLength(JSON.stringify(response), "utf8") > maxBytes) {
+  if (!fits(response)) {
     trimmed = true;
-    let chosen = null, emptyFallback = null;
-    const previewLevels = [
-      [MAX_EXTENSION_PREVIEW, MAX_ERROR_PREVIEW, MAX_HIGHLIGHT_FILES, MAX_HIGHLIGHT_LARGEST],
-      [0, 0, 0, 0],
-    ];
-    for (const bounds of previewLevels) {
-      for (let n = page.length; n >= 0; n--) {
-        const cand = build(page.slice(0, n), ...bounds);
-        if (Buffer.byteLength(JSON.stringify(cand), "utf8") > maxBytes) continue;
-        if (n > 0 || page.length === 0) { chosen = cand; break; }
-        if (!emptyFallback) emptyFallback = cand;
+    let chosen = null;
+    for (const level of [1, 2, 3]) {
+      let found = false;
+      for (let n = page.length; n >= 1; n--) {
+        const cand = build(page.slice(0, n), level);
+        if (fits(cand)) { chosen = cand; found = true; break; }
       }
-      if (chosen) break;
+      if (found) break;
     }
-    response = chosen || emptyFallback;
-    if (!response) throw new Error("inventory response metadata exceeds maxBytes: " + maxBytes);
+    if (!chosen) {
+      // Nothing fit (e.g. previews alone exceed the budget): barebones metadata + one file,
+      // so the response stays small, valid JSON and next_offset still advances.
+      chosen = build(page.slice(0, Math.min(1, page.length)), 4);
+      if (!fits(chosen)) throw new Error("inventory response metadata exceeds maxBytes: " + maxBytes);
+    }
+    response = chosen;
   }
   const count = response.files.length;
   response.count = count;

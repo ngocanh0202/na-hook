@@ -130,7 +130,9 @@ send({type:'info', text:"hooked exports: " + NAMES.join(", ")});
 `;
 
 class FridaCtrl{
-  constructor(){
+  constructor(options={}){
+    // Optional injected frida binding (tests); production uses the module-level `frida`.
+    this._frida=options.frida||null;
     this.session=null; this.pid=null; this.target_name=null;
     // Two independent script slots so capturing keeps running while translations are injected.
     this.scripts={ capture:null, inject:null, mount:null };
@@ -138,13 +140,14 @@ class FridaCtrl{
     this.misses=[]; this._missSeen=new Set(); this.injected=null;
     this._onMessage=this._onMessage.bind(this);
   }
-  _require(){ if(!FRIDA_OK) throw new Error("frida not installed. Run: npm i -g na-hook  (or: npm i frida)"); }
+  _require(){ if(!this._frida&&!FRIDA_OK) throw new Error("frida not installed. Run: npm i -g na-hook  (or: npm i frida)"); }
+  _api(){ return this._frida||frida; }
 
   async attach(name){
     this._require();
     const target=/^\d+$/.test(String(name))?parseInt(name,10):name;
     try{
-      this.session=await frida.attach(target);
+      this.session=await this._api().attach(target);
       this.target_name=name; this._spawned=false;
       this.pid=(this.session&&typeof this.session.pid==="number")?this.session.pid:null;
       if(this.pid==null){ try{ this.pid=await this._sendOnce("send(Process.id)"); }catch(e){} }
@@ -153,13 +156,21 @@ class FridaCtrl{
   }
   async spawn(exe,args=[]){
     this._require();
-    try{ this.pid=await frida.spawn([exe].concat(args)); }catch(e){ throw describeFridaError(e,{operation:"spawn",exe}); }
-    try{ this.session=await frida.attach(this.pid); }catch(e){ throw describeFridaError(e,{operation:"spawn",exe}); }
-    this.target_name=path.basename(exe); this._spawned=true;
+    const api=this._api();
+    let pid;
+    try{ pid=await api.spawn([exe].concat(args)); }catch(e){ throw describeFridaError(e,{operation:"spawn",exe}); }
+    // Mark the spawn BEFORE attaching: a paused process we created must never be orphaned.
+    this.pid=pid; this._spawned=true;
+    try{ this.session=await api.attach(pid); }catch(e){
+      try{ await api.kill(pid); }catch(e2){}
+      this.pid=null; this._spawned=false;
+      throw describeFridaError(e,{operation:"spawn",exe});
+    }
+    this.target_name=path.basename(exe);
     return this.pid;
   }
-  async resume(){ if(this._spawned&&this.pid!=null) await frida.resume(this.pid); }
-  async stop(){ try{ if(this._spawned&&this.pid!=null) await frida.kill(this.pid); }catch(e){} await this.detach(); }
+  async resume(){ if(this._spawned&&this.pid!=null) await this._api().resume(this.pid); }
+  async stop(){ try{ if(this._spawned&&this.pid!=null) await this._api().kill(this.pid); }catch(e){} await this.detach(); }
   get script(){ return this.scripts.capture||this.scripts.inject; }
   async detach(){
     for(const k of Object.keys(this.scripts)){ try{ if(this.scripts[k]) await this.scripts[k].unload(); }catch(e){} this.scripts[k]=null; }

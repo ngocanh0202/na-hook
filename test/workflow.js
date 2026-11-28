@@ -236,6 +236,9 @@ function mcp() {
       ok(spawnTool.inputSchema.properties.elevated && spawnTool.inputSchema.properties.elevated.type === "boolean" && attachTool.inputSchema.properties.elevated && attachTool.inputSchema.properties.elevated.type === "boolean", "mcp: frida_spawn/frida_attach expose an optional elevated boolean");
       r = await tool("frida_attach", { target: "no-such-process", elevated: true });
       ok(r.err === true && /windows|UAC|elevated/i.test(r.text), "mcp: elevated start failure is actionable (explicit elevation only, no silent fallback)");
+      ok(names.includes("frida_stop") && names.includes("frida_detach"), "mcp: frida_stop/frida_detach exposed so the target can be changed");
+      r = await tool("frida_detach", {});
+      ok(r.err === false && /detached/i.test(r.text), "mcp: frida_detach without a session is a safe no-op");
       r = await tool("validate_translations", { translation_file: "translations.json" });
       ok(r.err === false && /translated/.test(r.text), "mcp: validate_translations (relative path inside dir with spaces)");
       r = await tool("export_translations", { out_file: "team sheet.csv", source: "translations.json" });

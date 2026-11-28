@@ -31,6 +31,8 @@ jobs:
         env:
           NA_HOOK_NO_AUTOINSTALL: "1"
         run: npm test
+      - name: Elevated helper tests (protocol / broker / App)
+        run: node test/elevated.js
 
   windows-install:
     name: Test (windows / node 20)
@@ -50,3 +52,5 @@ jobs:
         env:
           NA_HOOK_NO_AUTOINSTALL: "1"
         run: npm test
+      - name: Elevated helper tests (protocol / broker / App)
+        run: node test/elevated.js

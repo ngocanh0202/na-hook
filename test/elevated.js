@@ -355,7 +355,7 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
     ok(P.ctrl.pid === 4242 && P.ctrl._spawned === false && !!P.ctrl.session, "remote attach: session state refreshed from the response");
     ok(P.ctrl.target_name === "Some Game.exe", "remote attach: target name kept");
     ok(JSON.stringify(P.ctl.calls[0]) === JSON.stringify(["attach", "Some Game.exe"]), "remote attach: helper controller invoked with the target");
-    const cfgPath = pathReal.join(P.ctrl.workDir, "elevated-helper.json");
+    const cfgPath = P.ctrl._configPath();
     ok(!fsReal.existsSync(cfgPath), "remote attach: session config deleted after connect");
 
     let busy = null; try { await P.ctrl.attach("Some Game.exe"); } catch (e) { busy = e; }
@@ -487,7 +487,7 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
     let e1 = null; try { await P.ctrl.attach("Some Game.exe"); } catch (e) { e1 = e; }
     ok(e1 && e1.code === 1223, "remote start: UAC denial surfaced as 1223");
     ok(P.ctrl.session === null, "remote start: UAC denial leaves no active session");
-    ok(!fsReal.existsSync(pathReal.join(P.ctrl.workDir, "elevated-helper.json")), "remote start: UAC denial cleans up the session config");
+    ok(!fsReal.existsSync(P.ctrl._configPath()), "remote start: UAC denial cleans up the session config");
     await P.helper.stop();
   }
   {
@@ -567,7 +567,10 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
     ok(app.fc.captures.some((c) => c[2] === "retained text"), "app: retained captures readable through App.fc after the session ends");
     const localAgain = await (async () => { try { await app.attachTarget("Game.exe"); return null; } catch (e) { return e; } })();
     ok(!!localAgain, "app: ordinary start after an elevated session uses the local Frida path (frida missing here)");
-    ok(app.fc instanceof FridaCtrl && !(app.fc instanceof elevatedMod.ElevatedFridaCtrl), "app: ordinary start switches back to a fresh local controller (no silent elevation)");
+    ok(app.fc === retained, "app: a FAILED start keeps the retained controller (captures are not discarded)");
+    app._newLocalCtrl = () => { const c = new FridaCtrl(); c.attach = async (t) => { c.session = {}; c.pid = 1; c.target_name = t; return 1; }; return c; };
+    await app.attachTarget("Game.exe");
+    ok(app.fc instanceof FridaCtrl && !(app.fc instanceof elevatedMod.ElevatedFridaCtrl), "app: a successful ordinary start switches to a fresh local controller (no silent elevation)");
     await P.helper.stop();
   }
   {
@@ -607,6 +610,185 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
     app._newElevatedCtrl = () => new elevatedMod.ElevatedFridaCtrl({ pipe: pathReal.join(osReal.tmpdir(), "nahook-none-" + process.pid + ".sock"), token: "x", workDir: tmpDir("nahook-app-w-"), gameRoot: app.gameDir, launcher: async () => { throw helperMod.createUacDenialError({}); } });
     const err = await (async () => { try { await app.attachTarget("Some Game.exe", { elevated: true }); return null; } catch (e) { return e; } })();
     ok(err && err.code === 1223 && /declined/i.test(err.message), "app: UAC denial explains the denial instead of a generic failure");
+  }
+
+  // ---------------- Review fix pass (Critical/Important findings) ----------------
+  async function throwsAsync2(fn) { try { await fn(); return null; } catch (e) { return e; } }
+
+  // C2/I3: Windows argument quoting + PowerShell-side UAC denial mapping
+  {
+    const l2 = helperMod.buildElevatedLaunchCommand({ helperPath: "C:\\work dir\\na-hook-helper.js", configPath: "C:\\work dir\\cfg with space.json", nodePath: "C:\\Program Files\\nodejs\\node.exe", platform: "win32" });
+    const dec2 = helperMod.decodePsCommand(l2.args[3]);
+    const am = dec2.match(/-ArgumentList '((?:[^']|'')*)'/);
+    ok(!!am, "UAC launcher: -ArgumentList is passed as one Windows command-line string");
+    const argLine = am ? am[1].replace(/''/g, "'") : "";
+    ok(argLine.indexOf('"C:\\work dir\\na-hook-helper.js" "C:\\work dir\\cfg with space.json"') === 0, "UAC launcher: helper+config args are individually Windows-quoted (spaces survive Start-Process joining)");
+    ok(helperMod.winQuoteArg("C:\\dir with space\\") === '"C:\\dir with space\\\\"', "UAC launcher: a trailing backslash is doubled inside quotes");
+    ok(helperMod.winQuoteArg('a"b') === '"a\\"b"', "UAC launcher: embedded quotes are escaped for CommandLineToArgvW");
+    ok(/NativeErrorCode/.test(dec2) && /exit 1223/.test(dec2), "UAC launcher: PowerShell maps Win32 error 1223 (declined) to exit code 1223");
+  }
+
+  // C3: initial-target lock = operation kind + exact args + single use
+  {
+    const fcLock = new FakeCtrl();
+    const hLock = new helperMod.ElevatedHelper({ controller: fcLock, net: { createServer: () => null }, token: "secret", version: 1, initial: { kind: "spawn", target: "Some Game.exe", args: ["-a"] } });
+    await hLock.dispatch({ op: "handshake", version: 1, token: "secret" });
+    const wrongKind = await hLock.dispatch({ op: "attach", target: "Some Game.exe" });
+    ok(!wrongKind.ok && wrongKind.error.code === "TARGET_NOT_ALLOWED", "initial lock: an approved spawn target cannot be reused for attach");
+    const wrongArgs = await hLock.dispatch({ op: "spawn", exe: "Some Game.exe", args: ["-evil"] });
+    ok(!wrongArgs.ok && wrongArgs.error.code === "TARGET_NOT_ALLOWED", "initial lock: replacement spawn arguments rejected");
+    const okSpawn = await hLock.dispatch({ op: "spawn", exe: "Some Game.exe", args: ["-a"] });
+    ok(okSpawn.ok === true, "initial lock: the exact consented operation is accepted");
+    const again = await hLock.dispatch({ op: "spawn", exe: "Some Game.exe", args: ["-a"] });
+    ok(!again.ok && again.error.code === "INITIAL_TARGET_USED", "initial lock: the initial operation is single-use");
+    ok(fcLock.calls.filter((c) => c[0] === "spawn").length === 1, "initial lock: the controller only ever sees one spawn");
+  }
+
+  // I4: translation map limits, enforced helper-side before the controller
+  {
+    ok(proto.ELEVATED_MAP_MAX_ENTRIES > 0 && proto.ELEVATED_MAP_MAX_BYTES > 0 && proto.ELEVATED_MAP_MAX_FIELD_BYTES > 0, "protocol: translation map limits exported");
+    ok(proto.validateMapLimits({ strings: [{ key: "a", value: "b" }] }).ok, "protocol: a small map passes the limits");
+    ok(!proto.validateMapLimits({ strings: Array.from({ length: proto.ELEVATED_MAP_MAX_ENTRIES + 1 }, () => ({ key: "a", value: "b" })) }).ok, "protocol: too many entries rejected");
+    const tooBig = { strings: [{ key: "k", value: "x".repeat(proto.ELEVATED_MAP_MAX_FIELD_BYTES + 1) }] };
+    ok(!proto.validateMapLimits(tooBig).ok, "protocol: an oversized value rejected");
+    const hMap = new helperMod.ElevatedHelper({ controller: new FakeCtrl(), net: { createServer: () => null }, token: "secret", version: 1, allowed: ["Some Game.exe"] });
+    await hMap.dispatch({ op: "handshake", version: 1, token: "secret" });
+    const dMap = await hMap.dispatch({ op: "injectData", map: tooBig });
+    ok(!dMap.ok && dMap.error.code === "MAP_TOO_LARGE", "helper: an oversized translation map is rejected before the controller");
+  }
+
+  // I5: UTF-8 multibyte frames split at every byte, both directions
+  {
+    const netU = makeFakeNet();
+    const fcU = new FakeCtrl();
+    const hU = new helperMod.ElevatedHelper({ controller: fcU, net: netU.net, token: "secret", version: 1, allowed: ["Some Game.exe"] });
+    await hU.start();
+    const connU = makeFakeConn(); netU.handler()(connU);
+    const frames = JSON.stringify({ op: "handshake", version: 1, token: "secret" }) + "\n"
+      + JSON.stringify({ op: "attach", target: "Some Game.exe" }) + "\n"
+      + JSON.stringify({ op: "injectData", map: { strings: [{ key: "Xin chào", value: "Bắt đầu trò chơi" }] }, enc: "utf8" }) + "\n";
+    const bytes = Buffer.from(frames, "utf8");
+    for (let i = 0; i < bytes.length; i++) connU.emit("data", bytes.slice(i, i + 1));
+    await sleep(150);
+    ok(fcU.scripts.inject && fcU.scripts.inject.src.indexOf("Bắt đầu trò chơi") >= 0, "utf8: Vietnamese text survives byte-split frames unchanged");
+    ok(fcU.scripts.inject && !/�/.test(fcU.scripts.inject.src), "utf8: no replacement characters from split multibyte sequences");
+    await hU.stop();
+
+    const cB = new elevatedMod.ElevatedFridaCtrl({ workDir: tmpDir("nahook-utf8-"), token: "x" });
+    cB._client = { write: () => {}, on: () => {}, end: () => {}, destroy: () => {} };
+    const respP = cB._request({ op: "modules" });
+    await sleep(0); // let the serialized request register before feeding the response bytes
+    const respBytes = Buffer.from(JSON.stringify({ ok: true, result: ["mô-đun", "模块"] }) + "\n", "utf8");
+    for (let i = 0; i < respBytes.length; i++) cB._onData(respBytes.slice(i, i + 1));
+    const mods = await respP;
+    ok(JSON.stringify(mods) === JSON.stringify(["mô-đun", "模块"]), "utf8: the broker reassembles multibyte responses split across chunks");
+  }
+
+  // I2: helper first-connection watchdog
+  {
+    const netW = makeFakeNet();
+    const hW = new helperMod.ElevatedHelper({ controller: new FakeCtrl(), net: netW.net, token: "secret", version: 1, connectionTimeoutMs: 40 });
+    await hW.start();
+    await sleep(140);
+    ok(netW.server.closed === true, "helper: no broker within the connection watchdog -> the server closes (helper can exit)");
+  }
+
+  // C4: initial Frida operation failure cleans up broker AND helper
+  {
+    const P = await makePair();
+    P.ctl.attach = async () => { throw new Error("attach failed: no such process"); };
+    const e = await throwsAsync2(() => P.ctrl.attach("Some Game.exe"));
+    ok(e && /no such process/.test(e.message), "initial op failure: the Frida error surfaces");
+    ok(P.ctrl.session === null && P.ctrl._client === null, "initial op failure: the broker closes its channel");
+    await sleep(60);
+    ok(P.helper.server && P.helper.server.listening === false, "initial op failure: the helper shuts down instead of idling");
+  }
+  {
+    const P = await makePair();
+    P.ctl.spawn = async () => { throw new Error("spawn failed: 0x2E4"); };
+    const e = await throwsAsync2(() => P.ctrl.spawn("Some Game.exe", []));
+    ok(e && P.ctrl.session === null && P.ctrl._client === null, "initial op failure (spawn): broker + session cleaned up");
+    await sleep(60);
+    ok(P.helper.server && P.helper.server.listening === false, "initial op failure (spawn): the helper shuts down");
+  }
+
+  // C4b: a successfully spawned PID is rolled back when frida.attach fails
+  {
+    const killed = [];
+    const fakeFrida = { spawn: async () => 555, attach: async () => { throw new Error("attach denied"); }, kill: async (p) => { killed.push(p); } };
+    const fcRoll = new FridaCtrl({ frida: fakeFrida });
+    const eRoll = await throwsAsync2(() => fcRoll.spawn("Game.exe", []));
+    ok(eRoll && /attach denied/.test(eRoll.message), "spawn rollback: attach failure after a successful spawn surfaces");
+    ok(JSON.stringify(killed) === JSON.stringify([555]), "spawn rollback: the spawned (paused) process is killed, not orphaned");
+    ok(fcRoll._spawned === false && fcRoll.session === null, "spawn rollback: controller state reset");
+  }
+
+  // I6: remote reset ordering matches the real controller; injected cleared on disconnect
+  {
+    const P = await makePair();
+    await P.ctrl.attach("Some Game.exe");
+    const origCreate = P.ctl.session.createScript;
+    P.ctl.session.createScript = async (src) => { const s = await origCreate(src); const origLoad = s.load; s.load = async () => { await origLoad(); s.emit({ type: "string", fn: "lua", text: "load-time text" }); }; return s; };
+    await P.ctrl.loadHook("lua");
+    await sleep(60);
+    ok(P.ctrl.captures.some((c) => c[2] === "load-time text"), "remote parity: messages emitted during script load are not erased by a late reset");
+    await P.ctrl.injectData(MAP, "utf8");
+    ok(P.ctrl.injected && P.ctrl.injected.count === 5, "remote parity: injection active before the drop");
+    P.helper._client.destroy();
+    await sleep(60);
+    ok(P.ctrl.injected === null, "remote parity: injected state cleared when the helper disconnects");
+    await P.helper.stop();
+  }
+  {
+    const P = await makePair();
+    await P.ctrl.attach("Some Game.exe");
+    await P.ctrl.loadHook("lua");
+    P.ctl.scripts.capture.emit({ type: "string", fn: "lua", text: "before failed load" });
+    await sleep(60);
+    ok(P.ctrl.captures.length === 1, "remote parity: capture present before the failed load");
+    P.ctl.loadHook = async () => { throw new Error("boom"); };
+    const e = await throwsAsync2(() => P.ctrl.loadHook("lua"));
+    ok(!!e, "remote parity: a failed load rejects");
+    ok(P.ctrl.captures.length === 0, "remote parity: a failed load clears remote state just like the real controller");
+    await P.ctrl.stop(); await P.helper.stop();
+  }
+
+  // I1: App start transitions are atomic + guarded against concurrent starts
+  {
+    const P = await makePair();
+    const app = new App(tmpDir("nahook-app-"));
+    app._newElevatedCtrl = () => new elevatedMod.ElevatedFridaCtrl({ pipe: P.pipe, token: P.token, workDir: tmpDir("nahook-app-w-"), gameRoot: app.gameDir, launcher: async () => {} });
+    await app.attachTarget("Some Game.exe", { elevated: true });
+    const before = app.fc;
+    await app.fc.stop();
+    app._newElevatedCtrl = () => new elevatedMod.ElevatedFridaCtrl({ pipe: P.pipe, token: "bad", workDir: tmpDir("nahook-app-w-"), gameRoot: app.gameDir, launcher: async () => {} });
+    const err = await throwsAsync2(() => app.attachTarget("Some Game.exe", { elevated: true }));
+    ok(!!err && app.fc === before, "app: a failed elevated start retains the previous controller");
+    await P.helper.stop();
+  }
+  {
+    const P = await makePair();
+    const app = new App(tmpDir("nahook-app-"));
+    let release;
+    app._newElevatedCtrl = () => new elevatedMod.ElevatedFridaCtrl({ pipe: P.pipe, token: P.token, workDir: tmpDir("nahook-app-w-"), gameRoot: app.gameDir, launcher: () => new Promise((r) => { release = r; }) });
+    const first = app.attachTarget("Some Game.exe", { elevated: true });
+    const second = await throwsAsync2(() => app.attachTarget("Some Game.exe", { elevated: true }));
+    ok(second && /in progress/i.test(second.message), "app: concurrent starts are rejected by the start-in-progress guard");
+    release();
+    await first;
+    ok(app.fc.pid === 4242, "app: the guarded start completes normally");
+    await app.fc.stop(); await P.helper.stop();
+  }
+
+  // I7: stop/detach are exposed on the REPL surface
+  {
+    const app = new App(tmpDir("nahook-app-"));
+    ok(typeof app.cmd_stop === "function" && typeof app.cmd_detach === "function", "app: /stop and /detach commands exist");
+    const calls = [];
+    app.fc.stop = async () => { calls.push("stop"); };
+    app.fc.detach = async () => { calls.push("detach"); };
+    await app.cmd_stop(); await app.cmd_detach();
+    ok(JSON.stringify(calls) === JSON.stringify(["stop", "detach"]), "app: /stop and /detach reach the current controller");
   }
 
   console.log("\n" + pass + " passed, " + fail + " failed");

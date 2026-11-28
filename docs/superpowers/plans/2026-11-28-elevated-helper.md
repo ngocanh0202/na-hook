@@ -227,3 +227,18 @@ The design has been committed at `84751e0`. User approval was given by requestin
   `test/elevated.js` stays a standalone runner (per Task 4 step 4: the root test command is not
   modified for a file that is not part of the standard suite).
 - Remaining: the manual Windows/UAC release checklist in the design (cannot run on Linux).
+
+## Review pass (fresh reviewer on 26dc3a5..1a70bc0)
+
+Verdict "With fixes": 4 Critical + 8 Important, all corrected in one TDD pass on `fix/elevated-review`:
+fresh-work-dir config creation + per-session config names; Windows `CommandLineToArgvW` quoting for
+`Start-Process -ArgumentList`; initial-operation lock (kind + exact args + single use, atomic claim,
+serialized per-connection dispatch); initial-Frida-failure cleanup on both sides plus spawn/attach
+PID rollback; atomic App controller transitions with a start-in-progress guard; startup deadline
+covering the handshake and a helper first-connection watchdog; PowerShell-side UAC denial mapping
+(`NativeErrorCode` 1223); translation-map size limits on both sides; `StringDecoder` for split
+multibyte frames; remote reset ordering parity and `injected` cleared on disconnect; `/stop`,
+`/detach`, `frida_stop`, `frida_detach` exposed; inventory previews shrink before the page empties
+so paging always advances. `node test/elevated.js` now also runs as its own CI step.
+Deferred minor: the handshake `pkg` field is type-checked but not enforced against an expected
+package version. Live Windows/UAC validation remains on the manual checklist.

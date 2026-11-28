@@ -3,7 +3,7 @@
 
 const COMMANDS = [
   "/scan","/profile","/info","/files","/pe","/strings","/inventory",
-  "/attach","/spawn","/resume","/modules",
+  "/attach","/spawn","/resume","/stop","/detach","/modules",
   "/hook","/hook_exports","/list_hooks","/log","/search","/dump","/events",
   "/export","/validate","/inject","/translate","/untranslated",
   "/fonts","/unity_extract","/native","/unreal_extract","/unreal_import","/unreal_build","/unreal_mount",

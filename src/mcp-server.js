@@ -83,6 +83,8 @@ const TOOLS = [
     { exe: { type: "string", description: "Path to the game exe" }, args: { type: "array", items: { type: "string" }, description: "Extra launch args" },
       elevated: { type: "boolean", description: "Explicit UAC elevation for this target (Windows; a UAC prompt is shown; default false)" } }, ["exe"]),
   T("frida_resume", "Resume a spawned (paused) process. Call AFTER load_hook / hook_exports.", {}),
+  T("frida_stop", "End the current target session: kills a spawned game (detaches otherwise) and closes the elevated helper. Captures/misses stay queryable. Required before starting a different target.", {}),
+  T("frida_detach", "Detach from the target WITHOUT killing the game and close the elevated helper. Captures/misses stay queryable. Required before starting a different target.", {}),
   T("list_modules", "List loaded modules of the attached process.", {}),
   T("load_hook",
     "Load a capture hook script (replaces the previous capture hook, keeps any injected translations running). auto picks by engine detection. unity = UI text setters (Text, TMP_Text, TextMesh, TextElement, GUIContent) for IL2CPP and Mono; lua = Lua C API. unity_mono (mono_string_new only), unreal, godot, generic are fallbacks.",
@@ -195,6 +197,8 @@ async function handleTool(app, name, args){
       console.log("next: load_hook (or hook_exports), then frida_resume");
     });
     case "frida_resume": return captureText(() => app.cmd_resume());
+    case "frida_stop":   return captureText(() => app.cmd_stop());
+    case "frida_detach": return captureText(() => app.cmd_detach());
     case "list_modules": return captureText(() => app.cmd_modules());
     case "load_hook":    return captureText(() => app.cmd_hook(q(need("target"))));
     case "hook_exports": return captureText(() => app.cmd_hook_exports(

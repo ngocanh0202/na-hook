@@ -21,6 +21,8 @@ async function run(configPath) {
     allowed: config.allowed,
     gameRoot: config.gameRoot,
     workDir: config.workDir,
+    initial: config.initial,
+    connectionTimeoutMs: config.connectionTimeoutMs,
   });
   const server = await helper.start();
   // Block until the helper tears down: the server closes when the accepted client disconnects.

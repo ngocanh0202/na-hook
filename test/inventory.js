@@ -426,6 +426,28 @@ function synthManifest(files) {
     }
   }
 
+  // Review fix: previews shrink before the page empties; paging must always advance.
+  {
+    const longPath = (i) => "segment/".repeat(700) + "file-" + i + ".dat"; // ~6.3 KB per path
+    const manifest = {
+      schema_version: 1, scan_id: "s", root: "/tmp/x", started_at: null, completed_at: null, duration_ms: 1,
+      summary: { files: 20, symlinks: 0, directories: 1, total_bytes: 2000, extensions: { ".dat": { count: 20, bytes: 2000 } } },
+      errors: Array.from({ length: 5 }, (_, i) => ({ path: longPath(i), error: "EACCES" })),
+      files: Array.from({ length: 20 }, (_, i) => ({ name: "file-" + i + ".dat", path: longPath(i), extension: ".dat", kind: "data", size_bytes: 100, mtime: null, depth: 1 })),
+      manifest_file: "/tmp/x/inventory.json",
+    };
+    // Tight budget: the full previews alone exceed it, so previews must shrink BEFORE the page empties.
+    const r = inventory.queryInventory(manifest, { limit: 20, maxBytes: 20000 });
+    const bytes = Buffer.byteLength(JSON.stringify(r), "utf8");
+    ok(bytes <= 20000, "inventory: long-path previews shrink to fit the byte budget (" + bytes + " bytes)");
+    ok(r.files.length >= 1, "inventory: at least one file is returned so paging advances");
+    ok(r.next_offset > r.offset, "inventory: next_offset advances even under extreme preview pressure");
+    const r2 = inventory.queryInventory(manifest, { limit: 20, maxBytes: 20000, offset: r.next_offset });
+    ok(r2.offset === r.next_offset && r2.files.length >= 1, "inventory: the following page continues after the trimmed page");
+    const rDefault = inventory.queryInventory(manifest, { limit: 20 });
+    ok(Buffer.byteLength(JSON.stringify(rDefault), "utf8") <= inventory.DEFAULT_MAX_BYTES && rDefault.files.length >= 1, "inventory: default budget also fits and advances");
+  }
+
   fs.rmSync(root, { recursive: true, force: true });
   console.log("\n" + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);

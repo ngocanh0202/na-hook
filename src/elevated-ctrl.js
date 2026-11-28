@@ -10,6 +10,7 @@ const fs = require("fs");
 const path = require("path");
 const net = require("net");
 const crypto = require("crypto");
+const { StringDecoder } = require("string_decoder");
 const { FridaCtrl, flattenMap } = require("./frida-ctrl");
 const proto = require("./elevated-protocol");
 const helperMod = require("./elevated-helper");
@@ -53,16 +54,22 @@ class ElevatedFridaCtrl extends FridaCtrl {
     this._detachWaiters = [];
     this._closing = false;
     this._starting = false;
+    this._decoder = new StringDecoder("utf8");
+    this._configFile = null;
   }
 
   // ---------------- session startup (config + UAC launch + connect) ----------------
 
   _configPath() {
     if (!this.workDir) throw new Error("elevated helper requires a work dir for its session config");
-    return path.join(this.workDir, CONFIG_NAME);
+    return path.join(this.workDir, this._configFile || CONFIG_NAME);
   }
 
   _writeConfig(info) {
+    // A fresh App may have no work dir yet, and two App processes may share one: create the
+    // directory and use a per-session config filename so startup configs never clobber each other.
+    fs.mkdirSync(this.workDir, { recursive: true });
+    this._configFile = "elevated-helper-" + process.pid + "-" + crypto.randomBytes(4).toString("hex") + ".json";
     const configPath = this._configPath();
     const config = {
       token: this.token,
@@ -71,6 +78,8 @@ class ElevatedFridaCtrl extends FridaCtrl {
       pkg: this.pkg,
       // Initial-target lock: exactly the requested spawn exe / attach target, nothing else.
       allowed: [info.target],
+      // Consented initial operation: kind + target + argument list, single-use (helper enforces).
+      initial: { kind: info.kind, target: info.target, args: info.args || [] },
       gameRoot: this.gameRoot,
       workDir: this.workDir,
       log: path.join(this.workDir, "elevated-helper.log"),
@@ -124,7 +133,9 @@ class ElevatedFridaCtrl extends FridaCtrl {
       }
       void lastErr;
       this._adoptConnection(conn);
-      const hs = await this._request({ op: "handshake", version: this.version, token: this.token, pkg: this.pkg || undefined, pid: process.pid });
+      // The startup deadline covers the handshake too, not just the connect loop.
+      const remaining = Math.max(1, deadline - Date.now());
+      const hs = await this._request({ op: "handshake", version: this.version, token: this.token, pkg: this.pkg || undefined, pid: process.pid }, { timeoutMs: remaining });
       if (!hs || hs.accepted !== true) throw new Error("elevated helper handshake was not accepted");
       this._removeConfig(); // config (with the token) only lives until the channel is authenticated
     } catch (e) {
@@ -137,13 +148,15 @@ class ElevatedFridaCtrl extends FridaCtrl {
   _adoptConnection(conn) {
     this._client = conn;
     this._buffer = "";
+    this._decoder = new StringDecoder("utf8");
     conn.on("data", (chunk) => this._onData(chunk));
     conn.on("close", () => this._onDisconnect());
     conn.on("error", () => {});
   }
 
   _onData(chunk) {
-    this._buffer += chunk.toString("utf8");
+    // StringDecoder keeps a multibyte character split across two chunks intact.
+    this._buffer += this._decoder.write(chunk);
     if (Buffer.byteLength(this._buffer, "utf8") > proto.ELEVATED_FRAME_LIMIT_BYTES) {
       this._failPending({ code: proto.FRAME_ERROR_TOO_LARGE, message: "helper frame exceeds the protocol limit" });
       try { this._client.destroy(); } catch (e) {}
@@ -179,6 +192,7 @@ class ElevatedFridaCtrl extends FridaCtrl {
   _settle(frame) {
     const p = this._pending.shift();
     if (!p) return;
+    if (p.timer) clearTimeout(p.timer);
     if (frame.ok) p.resolve(frame.result);
     else {
       const e = frame.error || {};
@@ -192,17 +206,34 @@ class ElevatedFridaCtrl extends FridaCtrl {
   _failPending(error) {
     const p = this._pending.shift();
     if (!p) return;
+    if (p.timer) clearTimeout(p.timer);
     const err = new Error(error.message || "elevated helper protocol error");
     if (error.code != null) err.code = error.code;
     p.reject(err);
   }
 
   /** Serialized request/response: one outstanding operation, FIFO responses, async events interleave freely. */
-  _request(frame) {
+  _request(frame, opts = {}) {
     const run = () => new Promise((resolve, reject) => {
       if (!this._client) return reject(new Error("elevated helper is not connected"));
-      this._pending.push({ resolve, reject });
-      try { this._client.write(proto.encodeFrame(frame)); } catch (e) { this._pending.pop(); reject(e); }
+      const entry = { resolve, reject, timer: null };
+      if (opts.timeoutMs > 0) {
+        entry.timer = setTimeout(() => {
+          const i = this._pending.indexOf(entry);
+          if (i >= 0) this._pending.splice(i, 1);
+          const err = new Error("elevated helper did not answer within " + opts.timeoutMs + "ms");
+          err.code = "ELEVATED_STARTUP_TIMEOUT";
+          reject(err);
+        }, opts.timeoutMs);
+        if (typeof entry.timer.unref === "function") entry.timer.unref();
+      }
+      this._pending.push(entry);
+      try { this._client.write(proto.encodeFrame(frame)); } catch (e) {
+        const i = this._pending.indexOf(entry);
+        if (i >= 0) this._pending.splice(i, 1);
+        if (entry.timer) clearTimeout(entry.timer);
+        reject(e);
+      }
     });
     const p = this._chain.then(run, run);
     this._chain = p.catch(() => {});
@@ -220,6 +251,7 @@ class ElevatedFridaCtrl extends FridaCtrl {
     this._client = null;
     this.session = null;
     this._spawned = false;
+    this.injected = null; // the helper (and its injection) is gone: never report a stale injection
     const waiters = this._detachWaiters.splice(0);
     for (const w of waiters) { try { w("helper-disconnected"); } catch (e) {} }
     const pending = this._pending.splice(0);
@@ -239,13 +271,18 @@ class ElevatedFridaCtrl extends FridaCtrl {
 
   // ---------------- FridaCtrl-compatible operations ----------------
 
+  /** The initial spawn/attach is part of startup: if it fails, tear down broker AND helper. */
+  async _initialOperation(frame) {
+    try { return await this._request(frame); } catch (e) { this._teardown(); throw e; }
+  }
+
   async attach(target) {
     if (this.session || this._starting) throw new Error("an elevated session is already active; stop/detach it before starting another target");
     const name = String(target);
     this._starting = true;
     try {
       await this._startSession({ kind: "attach", target: name });
-      const pid = await this._request({ op: "attach", target: name });
+      const pid = await this._initialOperation({ op: "attach", target: name });
       this.session = { remote: true };
       this.pid = typeof pid === "number" ? pid : null;
       this.target_name = name;
@@ -267,7 +304,7 @@ class ElevatedFridaCtrl extends FridaCtrl {
     this._starting = true;
     try {
       await this._startSession({ kind: "spawn", target: exe, args });
-      const pid = await this._request({ op: "spawn", exe, args });
+      const pid = await this._initialOperation({ op: "spawn", exe, args });
       this.session = { remote: true };
       this.pid = typeof pid === "number" ? pid : null;
       this.target_name = path.basename(exe);
@@ -307,24 +344,28 @@ class ElevatedFridaCtrl extends FridaCtrl {
     if (target !== "unity" && this.availableHooks().indexOf(target) < 0) {
       throw new Error("no hook script: " + target + " (available: " + this.availableHooks().join(", ") + ")");
     }
-    await this._request({ op: "loadHook", hook: target });
+    // Mirror FridaCtrl._loadJs: clear capture state BEFORE the script loads, so strings emitted
+    // during load are never erased by a late reset (and a failed load leaves both sides cleared).
     this.captures = []; this._seen = new Set(); this.tags = {};
+    await this._request({ op: "loadHook", hook: target });
     return target;
   }
 
   async hookExports(names, enc = "ansi", argindex = 1) {
     if (!this.session) throw new Error("not attached. use /attach or /spawn first.");
     if (typeof names === "string") names = names.split(",").map((s) => s.trim()).filter(Boolean);
-    await this._request({ op: "hookExports", names, enc: enc === "utf16" ? "utf16" : "utf8", argindex: parseInt(argindex, 10) });
     this.captures = []; this._seen = new Set(); this.tags = {};
+    await this._request({ op: "hookExports", names, enc: enc === "utf16" ? "utf16" : "utf8", argindex: parseInt(argindex, 10) });
   }
 
   async injectData(mapData, encMode = "utf8", filePath = null) {
     if (!this.session) throw new Error("not attached. use /attach or /spawn first.");
     flattenMap(mapData); // validate the schema on the normal side before sending any data
     if (encMode !== "utf8" && encMode !== "utf16") throw new Error("encoding must be utf8 or utf16");
+    const lim = proto.validateMapLimits(mapData); // size limits BEFORE flattening/stringifying
+    if (!lim.ok) { const err = new Error(lim.error.message); err.code = lim.error.code; throw err; }
+    this.misses = []; this._missSeen = new Set(); // reset ordering mirrors the real controller
     const count = await this._request({ op: "injectData", map: mapData, enc: encMode });
-    this.misses = []; this._missSeen = new Set();
     this.injected = { file: filePath || null, count, enc: encMode };
     return count;
   }

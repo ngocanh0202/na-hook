@@ -65,6 +65,7 @@ fg> /help
 | `/attach <name\|pid> [--elevated]` | Attach vào tiến trình đang chạy (`--elevated`: helper UAC, chỉ game offline) |
 | `/spawn <exe> [args] [--elevated]` | Khởi động game với Frida inject (tạm dừng; `--elevated`: helper UAC) |
 | `/resume` | Chạy tiếp sau spawn + hook |
+| `/stop` · `/detach` | Kết thúc phiên target (`/stop` kill game đã spawn; `/detach` không kill) + đóng helper — dùng trước khi đổi target |
 | `/modules` | Liệt kê module của tiến trình |
 | `/hook <unity\|lua\|unity_mono\|unreal\|godot\|generic\|tag_detect\|auto>` | Nạp hook capture (thay hook capture cũ, không ảnh hưởng bản dịch đang inject) |
 | `/hook_exports <n1,n2,...> [--arg N] [--enc ansi\|utf16]` | Hook export tùy ý theo tên (điểm mở rộng). `--arg` đếm từ 0. `--enc ansi` thực chất đọc **UTF-8** (đúng với ASCII; text theo code page Windows như CP1252/CP1258 có dấu sẽ bị lỗi) — hàm `*W` dùng `utf16` |
@@ -316,7 +317,7 @@ Thủ công:
 
 **Hermes / client MCP khác**: mọi client hỗ trợ transport **stdio** đều dùng cùng cấu hình `command + args` ở trên.
 
-### Tools (29)
+### Tools (31)
 
 | Tool | Ý nghĩa |
 |---|---|
@@ -329,6 +330,8 @@ Thủ công:
 | `frida_attach` {target, elevated?} | Attach vào process đang chạy (`elevated:true`: helper UAC, chỉ khi người dùng yêu cầu) |
 | `frida_spawn` {exe, args?, elevated?} | Chạy game với Frida (tạm dừng; `elevated:true`: helper UAC) |
 | `frida_resume` {} | Chạy tiếp sau spawn + hook |
+| `frida_stop` {} | Kết thúc phiên target (kill game đã spawn, detach nếu attach) + đóng helper — bắt buộc trước khi đổi target |
+| `frida_detach` {} | Detach **không kill game** + đóng helper; captures/misses vẫn đọc được |
 | `list_modules` {} | Module đã load |
 | `load_hook` {target} | Hook capture: `unity` / `lua` / `unity_mono` / `unreal` / `godot` / `generic` / `tag_detect` / `auto` |
 | `hook_exports` {names, arg?, enc?} | Hook export tùy ý theo tên |
@@ -374,7 +377,7 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 bin/na-hook.js, bin/na-hook-mcp.js   # entry CLI / MCP server
 bin/na-hook-helper.js     # entry helper UAC nội bộ (chỉ đọc JSON config, không tương tác)
 src/cli.js                # REPL + lệnh /..., play, work dir (không bao giờ ghi vào thư mục game)
-src/mcp-server.js         # MCP server (stdio, 29 tools)
+src/mcp-server.js         # MCP server (stdio, 31 tools)
 src/detect.js, routes.js  # nhận diện engine + hướng dịch theo engine
 src/pe.js, fonts.js       # PE import/export table; cmap TTF/OTF/TTC (font tiếng Việt)
 src/frida-ctrl.js         # Frida: 3 script slot (capture, inject, mount)
@@ -412,7 +415,8 @@ OpenCode / MCP (không admin)
 ```
 
 - **Chỉ helper được nâng quyền**; OpenCode/MCP/CLI vẫn chạy quyền thường. UAC prompt hiển thị bình thường — không có bypass, không nâng quyền ngầm.
-- Helper bị **khoá vào đúng 1 target** (exe/args hoặc process name/PID ghi trong config lúc khởi động): mọi `spawn`/`attach` khác target bị từ chối (`TARGET_NOT_ALLOWED`), không có `eval`/script tuỳ ý/đọc-ghi file tuỳ ý. Bản dịch được tiến trình thường đọc rồi gửi **dữ liệu**, helper không nhận đường dẫn file dịch.
+- Helper bị **khoá vào đúng 1 operation khởi tạo** (`spawn`/`attach` ghi trong config: loại operation + target + **đúng danh sách args**, **dùng 1 lần**): đổi target/args, đảo spawn↔attach hay gọi lại lần nữa đều bị từ chối (`TARGET_NOT_ALLOWED` / `INITIAL_TARGET_USED`), không có `eval`/script tuỳ ý/đọc-ghi file tuỳ ý. Bản dịch được tiến trình thường đọc rồi gửi **dữ liệu** (giới hạn số entry + dung lượng ở **cả hai phía**), helper không nhận đường dẫn file dịch.
+- Config mỗi phiên một tên file riêng (không đè nhau giữa 2 tiến trình), tự tạo work dir nếu chưa có; helper có **watchdog chờ kết nối** và startup có **deadline** gồm cả handshake; nếu operation Frida đầu tiên thất bại thì broker **và** helper cùng dọn dẹp (spawn thành công nhưng attach lỗi → PID bị kill, không mồ côi process).
 - Kênh IPC local (named pipe) có **token phiên 256-bit** + so sánh timing-safe, chỉ **1 client**, giới hạn frame 128 MiB; config chứa token nằm trong work dir (mode `0600`) và bị **xoá ngay sau handshake** (hoặc khi khởi động thất bại).
 - Unreal mount kiểm tra **cả hai phía**: thư mục `Paks` phải thuộc game root đã duyệt, file pak thật phải thuộc work dir, tên ảo là basename trơn.
 - Helper **tự thoát** khi phiên kết thúc (stop/detach/game thoát/broker đóng). Sau đó `get_captures`, search, export vẫn đọc được dữ liệu đã giữ lại; lệnh `spawn`/`attach` tiếp theo mở phiên mới.

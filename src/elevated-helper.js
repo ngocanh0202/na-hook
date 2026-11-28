@@ -7,6 +7,7 @@ const net = require("net");
 const path = require("path");
 const crypto = require("crypto");
 const { spawn } = require("child_process");
+const { StringDecoder } = require("string_decoder");
 const { describeFridaError } = require("./frida-ctrl");
 const proto = require("./elevated-protocol");
 
@@ -23,7 +24,7 @@ function defaultPipeName() {
  * dispatches validated operations to the injected controller.
  */
 class ElevatedHelper {
-  constructor({ controller, net: netModule, token, version, pipe, frameLimit, allowed, gameRoot, workDir } = {}) {
+  constructor({ controller, net: netModule, token, version, pipe, frameLimit, allowed, gameRoot, workDir, initial, connectionTimeoutMs } = {}) {
     this.controller = controller || null;
     this.net = netModule || net;
     this.token = typeof token === "string" ? token : null;
@@ -35,6 +36,12 @@ class ElevatedHelper {
     // Approved roots for the Unreal mount policy (from the launch config); absent = mount fails closed.
     this.gameRoot = typeof gameRoot === "string" ? gameRoot : null;
     this.workDir = typeof workDir === "string" ? workDir : null;
+    // Consented initial operation {kind,target,args}: fixed in kind/target/args and single-use.
+    this.initial = initial && typeof initial === "object" ? initial : null;
+    this._initialClaimed = false;
+    // If no broker connects within this window the server closes so the helper never idles forever.
+    this.connectionTimeoutMs = Number(connectionTimeoutMs) > 0 ? Number(connectionTimeoutMs) : 60000;
+    this._watchdog = null;
     this.server = null;
     this._authed = false;
     this._client = null;
@@ -45,6 +52,10 @@ class ElevatedHelper {
     this._instrumentController();
     const server = this.net.createServer((conn) => { this._onConnection(conn); });
     this.server = server;
+    this._watchdog = setTimeout(() => {
+      if (!this._client) { try { this.server.close(); } catch (e) {} }
+    }, this.connectionTimeoutMs);
+    if (typeof this._watchdog.unref === "function") this._watchdog.unref();
     await new Promise((resolve, reject) => {
       const onErr = (e) => { server.removeListener("error", onErr); reject(e); };
       server.once("error", onErr);
@@ -55,6 +66,7 @@ class ElevatedHelper {
 
   stop() {
     return new Promise((resolve) => {
+      if (this._watchdog) { clearTimeout(this._watchdog); this._watchdog = null; }
       this._client = null;
       this._authed = false;
       if (!this.server) return resolve();
@@ -101,9 +113,20 @@ class ElevatedHelper {
       this._authed = true;
       return { ok: true, result: { accepted: true, protocolVersion: this.version } };
     }
-    const r = proto.validateOperation(request, { allowed: this.allowed });
+    // With a consented initial operation, the allowlist is exactly its target (fail closed otherwise).
+    const allow = this.allowed.length ? this.allowed : (this.initial && this.initial.target ? [this.initial.target] : []);
+    const r = proto.validateOperation(request, { allowed: allow });
     if (!r.ok) return { ok: false, error: r.error };
     const op = r.op;
+    if (op === "spawn" || op === "attach") {
+      const init = proto.validateInitialOperation(request, this.initial);
+      if (!init.ok) return { ok: false, error: init.error };
+      if (this._initialClaimed) {
+        return { ok: false, error: { code: proto.ERROR_INITIAL_TARGET_USED, message: "the consented initial " + op + " was already used; start a new elevated session for another target" } };
+      }
+      // Claim atomically BEFORE any await so pipelined frames cannot slip a second start through.
+      this._initialClaimed = true;
+    }
     if (op === "mountUnreal") {
       const m = proto.validateMountPaths({ paksDir: r.params.paksDir, vfiles: r.params.vfiles, gameRoot: this.gameRoot, workDir: this.workDir });
       if (!m.ok) return { ok: false, error: m.error };
@@ -148,7 +171,12 @@ class ElevatedHelper {
       return;
     }
     this._client = conn;
+    if (this._watchdog) { clearTimeout(this._watchdog); this._watchdog = null; }
     let buffer = "";
+    // Split on the newline BYTE via StringDecoder: a multibyte character may straddle two chunks.
+    const decoder = new StringDecoder("utf8");
+    let queue = Promise.resolve();
+    const enqueue = (frameText) => { queue = queue.then(() => this._processFrame(conn, frameText)).catch(() => {}); return queue; };
     const onClientClose = () => {
       // Client disconnected: release the single-client slot so a later client may reconnect,
       // and close the server so bin/na-hook-helper.js can stop the controller and exit.
@@ -157,7 +185,7 @@ class ElevatedHelper {
       try { if (this.server) this.server.close(); } catch (e) {}
     };
     const onData = (chunk) => {
-      buffer += chunk.toString("utf8");
+      buffer += decoder.write(chunk);
       if (Buffer.byteLength(buffer, "utf8") > this.frameLimit) {
         reply({ ok: false, error: { code: proto.FRAME_ERROR_TOO_LARGE, message: "frame exceeds limit of " + this.frameLimit + " bytes" } });
         try { conn.destroy(); } catch (e) {}
@@ -169,11 +197,11 @@ class ElevatedHelper {
         const frameText = buffer.slice(0, idx);
         buffer = buffer.slice(idx + 1);
         idx = buffer.indexOf("\n");
-        void this._processFrame(conn, frameText);
+        enqueue(frameText);
       }
     };
     conn.on("data", onData);
-    conn.on("end", () => { if (buffer && buffer.trim()) void this._processFrame(conn, buffer); });
+    conn.on("end", () => { buffer += decoder.end(); if (buffer && buffer.trim()) enqueue(buffer); });
     conn.on("error", () => { /* client error: drop */ });
     conn.on("close", onClientClose);
   }
@@ -199,15 +227,30 @@ function encodePsCommand(command) { return Buffer.from(command, "utf16le").toStr
 function decodePsCommand(encoded) { return Buffer.from(encoded, "base64").toString("utf16le"); }
 function psQuote(p) { return "'" + String(p).replace(/'/g, "''") + "'"; }
 
+/**
+ * Quote ONE argument for the Windows command line (CommandLineToArgvW rules):
+ * Start-Process -ArgumentList joins its array with spaces, so each path must arrive pre-quoted.
+ * Backslashes preceding a quote (and at the very end) are doubled; embedded quotes are escaped.
+ */
+function winQuoteArg(value) {
+  const s = String(value);
+  return '"' + s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1") + '"';
+}
+
 /** Build the Windows UAC launch command (powershell.exe -NoProfile -NonInteractive -EncodedCommand). */
 function buildElevatedLaunchCommand({ helperPath, configPath, nodePath, verb = "RunAs", platform = process.platform } = {}) {
   if (platform !== "win32") throw new Error("UAC elevation (Start-Process -Verb RunAs) is only supported on Windows; refusing to launch on platform: " + platform);
-  if (!helperPath || !path.isAbsolute(helperPath)) throw new Error("elevated helper requires an absolute helper path");
-  if (!configPath || !path.isAbsolute(configPath)) throw new Error("elevated helper requires an absolute helper config path");
+  const pathApi = platform === "win32" ? path.win32 : path; // Windows paths must validate on any host
+  if (!helperPath || !pathApi.isAbsolute(helperPath)) throw new Error("elevated helper requires an absolute helper path");
+  if (!configPath || !pathApi.isAbsolute(configPath)) throw new Error("elevated helper requires an absolute helper config path");
   const nodeExe = nodePath || process.execPath;
+  // One pre-quoted argument string: Start-Process would otherwise split paths containing spaces.
+  const argLine = winQuoteArg(helperPath) + " " + winQuoteArg(configPath);
+  // UAC denial surfaces as a Win32Exception with NativeErrorCode 1223, not as powershell's exit
+  // code; map it deliberately so the broker can distinguish denial from a generic launch failure.
   const psCommand = [
     "$ErrorActionPreference = 'Stop'",
-    "Start-Process -FilePath " + psQuote(nodeExe) + " -ArgumentList @(" + psQuote(helperPath) + ", " + psQuote(configPath) + ") -Verb " + verb,
+    "try { Start-Process -FilePath " + psQuote(nodeExe) + " -ArgumentList " + psQuote(argLine) + " -Verb " + verb + " -ErrorAction Stop } catch { $c = $null; if ($_.Exception -is [System.ComponentModel.Win32Exception]) { $c = $_.Exception.NativeErrorCode } elseif ($_.Exception.InnerException -is [System.ComponentModel.Win32Exception]) { $c = $_.Exception.InnerException.NativeErrorCode }; if ($c -eq 1223) { exit 1223 }; Write-Error $_; exit 1 }",
   ].join("; ");
   const encodedCommand = encodePsCommand(psCommand);
   return { file: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-EncodedCommand", encodedCommand], command: psCommand, encodedCommand };
@@ -275,6 +318,7 @@ module.exports = {
   ELEVATED_UAC_DENIAL_CODE,
   encodePsCommand,
   decodePsCommand,
+  winQuoteArg,
   buildElevatedLaunchCommand,
   isUacDenial,
   createUacDenialError,

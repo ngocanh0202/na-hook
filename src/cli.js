@@ -40,6 +40,8 @@ Available commands:
   /spawn <exe> [args...] [--elevated]
                                Launch a game with Frida injected (paused; --elevated: UAC helper)
   /resume                      Resume a spawned (paused) process
+  /stop                        End the target session (kills a spawned game) + close the helper
+  /detach                      Detach without killing the game + close the helper
   /modules                     List loaded modules of the attached process
 
   /hook <unity|lua|unity_mono|unreal|godot|generic|tag_detect|auto>
@@ -419,25 +421,50 @@ class App{
    * default        -> the local FridaCtrl (a retained remote controller is replaced by a fresh local one).
    * Never kills/swaps an ACTIVE target: the caller must stop/detach it first.
    */
-  _selectController(elevated){
+  _newLocalCtrl(){ return new FridaCtrl(); }
+  /**
+   * Atomic controller transition: the candidate is built WITHOUT being published, App.fc is only
+   * replaced after the start succeeds, and a failed start keeps the previous controller (and its
+   * retained captures). `_starting` rejects concurrent starts before either can launch a helper.
+   */
+  async _startWith(elevated,start){
+    if(this._starting) throw new Error("a target start is already in progress; wait for it to finish");
     if(this.fc.session) throw new Error("a target session is already active; stop/detach it before starting another target");
-    const remote=this.fc instanceof ElevatedFridaCtrl;
-    if(elevated) this.fc=this._newElevatedCtrl();
-    else if(remote) this.fc=new FridaCtrl();
-    return this.fc;
+    this._starting=true;
+    const prev=this.fc;
+    let candidate=null;
+    try{
+      const remote=prev instanceof ElevatedFridaCtrl;
+      candidate=elevated?this._newElevatedCtrl():(remote?this._newLocalCtrl():prev);
+      const pid=await start(candidate);
+      this.fc=candidate;
+      return pid;
+    }catch(e){
+      if(candidate&&candidate!==prev){ try{ await candidate.stop(); }catch(e2){} }
+      this.fc=prev;
+      throw e;
+    }finally{ this._starting=false; }
   }
   async attachTarget(target,{elevated=false}={}){
-    const fc=this._selectController(elevated);
-    const pid=await fc.attach(target);
+    const pid=await this._startWith(elevated,(fc)=>fc.attach(target));
     console.log(green("attached to ")+target+" (pid "+pid+")"+(elevated?dim("  [elevated helper]"):""));
     return pid;
   }
   async spawnGame(exe,args=[],{elevated=false}={}){
-    const fc=this._selectController(elevated);
-    const pid=await fc.spawn(exe,args);
+    const pid=await this._startWith(elevated,(fc)=>fc.spawn(exe,args));
     console.log(green("spawned (paused) ")+path.basename(exe)+" (pid "+pid+")"+(elevated?dim("  [elevated helper]"):""));
     console.log(dim("load a hook with /hook <target>, then /resume"));
     return pid;
+  }
+  /** /stop — end the target session (kills a spawned game, detaches otherwise) and close the helper. */
+  async cmd_stop(){
+    await this.fc.stop();
+    console.log(green("stopped")+dim("  (captures/misses retained; start a new target with /spawn or /attach)"));
+  }
+  /** /detach — detach without killing the game; the elevated helper (if any) shuts down too. */
+  async cmd_detach(){
+    await this.fc.detach();
+    console.log(green("detached")+dim("  (captures/misses retained; start a new target with /spawn or /attach)"));
   }
   async cmd_attach(arg){
     const tokens=splitArgs(arg||"");
@@ -777,7 +804,7 @@ class App{
     if(!m){ return; }
     const name=(m[1]||"").toLowerCase(); let arg=(m[2]||"").trim();
     if(name==="quit"||name==="exit"){ this._quit=true; return; }
-    const H={scan:a=>this.cmd_scan(a),profile:a=>this.cmd_profile(a),info:()=>this.cmd_info(),files:a=>this.cmd_files(a),inventory:a=>this.cmd_inventory(a),pe:a=>this.cmd_pe(a),strings:a=>this.cmd_strings(a),attach:a=>this.cmd_attach(a),spawn:a=>this.cmd_spawn(a),resume:()=>this.cmd_resume(),modules:()=>this.cmd_modules(),hook:a=>this.cmd_hook(a),hook_exports:a=>this.cmd_hook_exports(a),list_hooks:()=>this.cmd_list_hooks(),translate:a=>this.cmd_translate(a),inject:a=>this.cmd_inject(a),export:a=>this.cmd_export(a),validate:a=>this.cmd_validate(a),untranslated:a=>this.cmd_untranslated(a),unreal_extract:a=>{ const t=splitArgs(a); const i=t.indexOf("--aes"); return this.unrealExtract({ aesKey:i>=0?t[i+1]:null }); },
+    const H={scan:a=>this.cmd_scan(a),profile:a=>this.cmd_profile(a),info:()=>this.cmd_info(),files:a=>this.cmd_files(a),inventory:a=>this.cmd_inventory(a),pe:a=>this.cmd_pe(a),strings:a=>this.cmd_strings(a),attach:a=>this.cmd_attach(a),spawn:a=>this.cmd_spawn(a),resume:()=>this.cmd_resume(),stop:()=>this.cmd_stop(),detach:()=>this.cmd_detach(),modules:()=>this.cmd_modules(),hook:a=>this.cmd_hook(a),hook_exports:a=>this.cmd_hook_exports(a),list_hooks:()=>this.cmd_list_hooks(),translate:a=>this.cmd_translate(a),inject:a=>this.cmd_inject(a),export:a=>this.cmd_export(a),validate:a=>this.cmd_validate(a),untranslated:a=>this.cmd_untranslated(a),unreal_extract:a=>{ const t=splitArgs(a); const i=t.indexOf("--aes"); return this.unrealExtract({ aesKey:i>=0?t[i+1]:null }); },
       unreal_import:a=>{ const t=splitArgs(a); return this.unrealImport({ culture:t[0]||"en", file:t[1]||"translations.json" }); },
       unreal_build:a=>{ const t=splitArgs(a); return this.unrealBuild({ culture:t[0]||"en", file:t[1]||"translations.json" }); },
       unreal_mount:a=>this.unrealMount({ pak:pathArg(a)||null }),fonts:a=>this.cmd_fonts(a),unity_extract:a=>this.unityExtract({ source:pathArg(a)||null }),native:a=>{ const t=splitArgs(a); const ie=t.indexOf("--exe"), it=t.indexOf("--tr"); return this.nativeBuild({ exe:ie>=0?t[ie+1]:null, file:it>=0?t[it+1]:"translations.json" }); },log:a=>this.cmd_log(a),search:a=>this.cmd_search(a),dump:a=>this.cmd_dump(a),events:a=>this.cmd_events(a),help:()=>this.cmd_help()};

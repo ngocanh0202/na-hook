@@ -20,6 +20,14 @@ const ERROR_UNKNOWN_OP = "UNKNOWN_OP";
 const ERROR_INVALID_PARAMS = "INVALID_PARAMS";
 const ERROR_EXCESS_CLIENT = "EXCESS_CLIENT";
 const ERROR_TARGET_NOT_ALLOWED = "TARGET_NOT_ALLOWED";
+const ERROR_INITIAL_TARGET_USED = "INITIAL_TARGET_USED";
+const ERROR_MAP_TOO_LARGE = "MAP_TOO_LARGE";
+
+// Translation-map limits (independent of the 128 MiB frame cap), enforced on BOTH sides
+// before encoding/flattening and before any script source is built.
+const ELEVATED_MAP_MAX_ENTRIES = 200000;
+const ELEVATED_MAP_MAX_BYTES = 16 * 1024 * 1024;      // aggregate key+value bytes
+const ELEVATED_MAP_MAX_FIELD_BYTES = 256 * 1024;      // per key or value
 
 // Fixed operation set accepted by the elevated helper (design: elevated-side command policy).
 const ALLOWED_OPERATIONS = Object.freeze([
@@ -140,6 +148,8 @@ function validateOperation(request, { allowed } = {}) {
     params.names = req.names.map((n) => n.trim()); params.enc = enc; params.argindex = argindex;
   } else if (op === "injectData") {
     if (!isPlainObject(req.map) || !Array.isArray(req.map.strings)) return badParams("injectData requires map.strings[]");
+    const lim = validateMapLimits(req.map);
+    if (!lim.ok) return lim;
     let enc = "utf8";
     if ("enc" in req) { if (req.enc !== "utf8" && req.enc !== "utf16") return badParams("injectData enc must be utf8 or utf16"); enc = req.enc; }
     params.map = req.map; params.enc = enc;
@@ -186,6 +196,55 @@ function validateMountPaths({ paksDir, vfiles, gameRoot, workDir } = {}) {
   return { ok: true };
 }
 
+/** Aggregate translation-map size/shape limits. Returns { ok: true } or { ok: false, error }. */
+function validateMapLimits(map) {
+  if (!isPlainObject(map) || !Array.isArray(map.strings)) return badParams("injectData requires map.strings[]");
+  if (map.strings.length > ELEVATED_MAP_MAX_ENTRIES) {
+    return { ok: false, error: { code: ERROR_MAP_TOO_LARGE, message: "translation map has too many entries: " + map.strings.length + " (max " + ELEVATED_MAP_MAX_ENTRIES + ")" } };
+  }
+  let total = 0;
+  for (const s of map.strings) {
+    if (!isPlainObject(s)) return badParams("translation map entries must be objects");
+    const kb = typeof s.key === "string" ? Buffer.byteLength(s.key, "utf8") : 0;
+    const vb = typeof s.value === "string" ? Buffer.byteLength(s.value, "utf8") : 0;
+    if (kb > ELEVATED_MAP_MAX_FIELD_BYTES || vb > ELEVATED_MAP_MAX_FIELD_BYTES) {
+      return { ok: false, error: { code: ERROR_MAP_TOO_LARGE, message: "translation key/value exceeds " + ELEVATED_MAP_MAX_FIELD_BYTES + " bytes" } };
+    }
+    total += kb + vb;
+    if (total > ELEVATED_MAP_MAX_BYTES) {
+      return { ok: false, error: { code: ERROR_MAP_TOO_LARGE, message: "translation map exceeds " + ELEVATED_MAP_MAX_BYTES + " bytes of text" } };
+    }
+  }
+  return { ok: true };
+}
+
+/**
+ * Initial-operation lock: the consented spawn/attach is fixed in kind, target AND argument list.
+ * `initial` = { kind: "spawn"|"attach", target, args } from the launch config; when absent the
+ * legacy allowlist-only check applies. Single-use claiming is the helper's job (atomic).
+ */
+function validateInitialOperation(request, initial) {
+  const op = request.op;
+  if (op !== "spawn" && op !== "attach") return { ok: true };
+  if (!initial) return { ok: true };
+  if (op !== initial.kind) {
+    return { ok: false, error: { code: ERROR_TARGET_NOT_ALLOWED, message: "the launch config consented to " + initial.kind + " only, not " + op } };
+  }
+  if (op === "spawn") {
+    if (request.exe !== initial.target) {
+      return { ok: false, error: { code: ERROR_TARGET_NOT_ALLOWED, message: "spawn exe differs from the consented target: " + request.exe } };
+    }
+    const args = Array.isArray(request.args) ? request.args : [];
+    const fixed = Array.isArray(initial.args) ? initial.args : [];
+    if (JSON.stringify(args) !== JSON.stringify(fixed)) {
+      return { ok: false, error: { code: ERROR_TARGET_NOT_ALLOWED, message: "spawn arguments are fixed by the launch config" } };
+    }
+  } else if (request.target !== initial.target) {
+    return { ok: false, error: { code: ERROR_TARGET_NOT_ALLOWED, message: "attach target differs from the consented target: " + request.target } };
+  }
+  return { ok: true };
+}
+
 module.exports = {
   ELEVATED_PROTOCOL_VERSION,
   ELEVATED_FRAME_LIMIT_BYTES,
@@ -199,6 +258,13 @@ module.exports = {
   ERROR_INVALID_PARAMS,
   ERROR_EXCESS_CLIENT,
   ERROR_TARGET_NOT_ALLOWED,
+  ERROR_INITIAL_TARGET_USED,
+  ERROR_MAP_TOO_LARGE,
+  ELEVATED_MAP_MAX_ENTRIES,
+  ELEVATED_MAP_MAX_BYTES,
+  ELEVATED_MAP_MAX_FIELD_BYTES,
+  validateMapLimits,
+  validateInitialOperation,
   encodeFrame,
   parseFrame,
   tokenMatches,
