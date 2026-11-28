@@ -22,6 +22,16 @@ Call `game_profile` and read engines, `il2cpp`, runtimes, imports, `main_exe` an
 | Godot | Hooks are experimental. Prefer the `.translation` / CSV files in the `.pck` |
 | Unknown | `pe_info` on the exe, `list_files` + `extract_strings` on big data files, then `hook_exports` |
 
+### Full file map (when you need the whole tree)
+
+When you need the complete set of game files (orientation, data-file selection, verifying the scan):
+
+1. Call `game_inventory {dir?}` → returns **bounded JSON** over the cached full-file snapshot: `files` (page), `summary`, `highlights`, `errors`, `total`, `offset`, `count`, `next_offset`, `truncated`, `manifest_file`.
+2. Page with `offset`/`limit`; filter with `kind` / `extension` / `name_contains` / `min_size`; sort with `sort`. The snapshot is cached — filters/paging never rescan.
+3. Call `refresh: true` only when the game files actually changed on disk.
+
+`game_inventory` is the file-map tool; it does not change `game_profile` results (engine detection stays independent).
+
 ## 1. Capture (needs the human)
 
 1. `frida_spawn {exe}` (or `frida_attach` if already running)

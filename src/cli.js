@@ -14,6 +14,7 @@ const fonts=require("./fonts");
 const unreal=require("./unreal");
 const templateMatch=require("./template-match");
 const {flattenMap}=require("./frida-ctrl");
+const inventory=require("./inventory");
 
 // ---- minimal colour (plain when not a TTY) -------------------------
 const USE_COLOR=process.stdout.isTTY;
@@ -28,6 +29,8 @@ Available commands:
                                ready to paste into an AI for per-game advice.
   /info                        Show last scan result
   /files [subdir]              List files under the game dir (find data files)
+  /inventory [path] [--refresh]
+                               Game file inventory: cached scan -> summary + largest files
   /pe <file>                   PE info + import table of an exe/dll
   /strings <file> [minlen]     Extract ASCII/UTF16 strings from any file
 
@@ -122,6 +125,7 @@ class App{
   constructor(startDir){
     this.gameDir=path.resolve(startDir||process.cwd());
     this.lastScan=null;
+    this.inventoryCache=null;
     this.fc=new FridaCtrl();
   }
   _resolve(p){ return path.isAbsolute(p)?p:path.join(this.gameDir,p); }
@@ -156,6 +160,49 @@ class App{
     if((s.engines||[]).includes("Unreal")) return "unreal";
     if((s.engines||[]).includes("Godot")) return "godot";
     return "generic";
+  }
+
+  // ---- game inventory (one cached snapshot + bounded queries) ------
+  /** Cache key for a game root; Windows path comparison is case-insensitive. */
+  inventoryRootKey(p){
+    const norm=path.resolve(p);
+    return process.platform==="win32"?norm.toLowerCase():norm;
+  }
+  /**
+   * One cached inventory snapshot per game root, queried without rescanning.
+   * opts: { dir?, refresh?, offset?, limit?, kind?, extension?, name_contains?, min_size?, sort?, maxBytes? }
+   * Returns the bounded query response (files/summary/highlights/errors + paging metadata).
+   */
+  async gameInventory(options){
+    options=options||{};
+    const target=options.dir?this._resolve(String(options.dir)):this.gameDir;
+    const prevGameDir=this.gameDir;
+    const prevCache=this.inventoryCache;
+    const queryOpts={offset:options.offset,limit:options.limit,kind:options.kind,extension:options.extension,name_contains:options.name_contains,min_size:options.min_size,sort:options.sort};
+    if(options.maxBytes!=null) queryOpts.maxBytes=options.maxBytes;
+    try{
+      let manifest=null;
+      const key=this.inventoryRootKey(target);
+      const cached=this.inventoryCache;
+      if(!options.refresh && cached && cached.rootKey===key) manifest=cached.manifest;
+      let response;
+      if(manifest){
+        response=inventory.queryInventory(manifest,queryOpts);
+        response.cached=true;
+      }else{
+        const scan=await inventory.scanInventory(target);
+        this.gameDir=target; // a new root keeps its own work dir for the new manifest
+        const payload=await inventory.writeInventory(scan,this._workOut("inventory.json"));
+        response=inventory.queryInventory(payload,queryOpts);
+        response.cached=false;
+        this.inventoryCache={rootKey:key,manifest:payload};
+      }
+      return response;
+    }catch(e){
+      this.gameDir=prevGameDir;
+      this.inventoryCache=prevCache;
+      throw e;
+    }
   }
 
   // ---- auto-install frida -----------------------------------------
@@ -307,6 +354,22 @@ class App{
     rows.sort((a,b)=>b[0]-a[0]);
     console.log(bold("top "+Math.min(60,rows.length)+" files by size (under "+root+"):"));
     for(const [sz,rel] of rows.slice(0,60)) console.log("  "+human(sz).padStart(12)+" "+rel);
+  }
+
+  /** /inventory [path] [--refresh] — compact human summary from the cached inventory snapshot. */
+  async cmd_inventory(arg){
+    const tokens=splitArgs(arg||"");
+    let refresh=false, target=null;
+    for(const t of tokens){ if(t==="--refresh") refresh=true; else if(target===null) target=t; }
+    const dir=this._resolve(pathArg(target||""));
+    const res=await this.gameInventory({dir,refresh});
+    console.log(bold("INVENTORY — ")+dir);
+    console.log("  files   : "+res.summary.files+" regular / "+res.summary.symlinks+" symlink(s) / "+res.summary.directories+" director(ies)");
+    console.log("  bytes   : "+human(res.summary.total_bytes));
+    console.log("  manifest: "+res.manifest_file);
+    console.log("  errors  : "+(res.errors?res.errors.total:0));
+    const largest=(res.highlights&&res.highlights.largest&&res.highlights.largest.files)||[];
+    for(const f of largest.slice(0,5)) console.log("    "+human(f.size_bytes)+"  "+f.path);
   }
 
   async cmd_pe(arg){
@@ -675,7 +738,7 @@ class App{
     if(!m){ return; }
     const name=(m[1]||"").toLowerCase(); let arg=(m[2]||"").trim();
     if(name==="quit"||name==="exit"){ this._quit=true; return; }
-    const H={scan:a=>this.cmd_scan(a),profile:a=>this.cmd_profile(a),info:()=>this.cmd_info(),files:a=>this.cmd_files(a),pe:a=>this.cmd_pe(a),strings:a=>this.cmd_strings(a),attach:a=>this.cmd_attach(a),spawn:a=>this.cmd_spawn(a),resume:()=>this.cmd_resume(),modules:()=>this.cmd_modules(),hook:a=>this.cmd_hook(a),hook_exports:a=>this.cmd_hook_exports(a),list_hooks:()=>this.cmd_list_hooks(),translate:a=>this.cmd_translate(a),inject:a=>this.cmd_inject(a),export:a=>this.cmd_export(a),validate:a=>this.cmd_validate(a),untranslated:a=>this.cmd_untranslated(a),unreal_extract:a=>{ const t=splitArgs(a); const i=t.indexOf("--aes"); return this.unrealExtract({ aesKey:i>=0?t[i+1]:null }); },
+    const H={scan:a=>this.cmd_scan(a),profile:a=>this.cmd_profile(a),info:()=>this.cmd_info(),files:a=>this.cmd_files(a),inventory:a=>this.cmd_inventory(a),pe:a=>this.cmd_pe(a),strings:a=>this.cmd_strings(a),attach:a=>this.cmd_attach(a),spawn:a=>this.cmd_spawn(a),resume:()=>this.cmd_resume(),modules:()=>this.cmd_modules(),hook:a=>this.cmd_hook(a),hook_exports:a=>this.cmd_hook_exports(a),list_hooks:()=>this.cmd_list_hooks(),translate:a=>this.cmd_translate(a),inject:a=>this.cmd_inject(a),export:a=>this.cmd_export(a),validate:a=>this.cmd_validate(a),untranslated:a=>this.cmd_untranslated(a),unreal_extract:a=>{ const t=splitArgs(a); const i=t.indexOf("--aes"); return this.unrealExtract({ aesKey:i>=0?t[i+1]:null }); },
       unreal_import:a=>{ const t=splitArgs(a); return this.unrealImport({ culture:t[0]||"en", file:t[1]||"translations.json" }); },
       unreal_build:a=>{ const t=splitArgs(a); return this.unrealBuild({ culture:t[0]||"en", file:t[1]||"translations.json" }); },
       unreal_mount:a=>this.unrealMount({ pak:pathArg(a)||null }),fonts:a=>this.cmd_fonts(a),unity_extract:a=>this.unityExtract({ source:pathArg(a)||null }),native:a=>{ const t=splitArgs(a); const ie=t.indexOf("--exe"), it=t.indexOf("--tr"); return this.nativeBuild({ exe:ie>=0?t[ie+1]:null, file:it>=0?t[it+1]:"translations.json" }); },log:a=>this.cmd_log(a),search:a=>this.cmd_search(a),dump:a=>this.cmd_dump(a),events:a=>this.cmd_events(a),help:()=>this.cmd_help()};

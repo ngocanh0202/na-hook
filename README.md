@@ -9,7 +9,8 @@ CLI + MCP server cho **dịch game Windows** (offline/single-player): AI agent q
 - **Dịch**: `translations.json` (merge, không mất bản dịch cũ), template cho chuỗi động (`Score: %d` → `Score: 120`), glossary, validate (placeholder sai = lỗi), dịch theo lô cho AI (`translation_batch` / `translation_apply`), CSV / PO
 - **Áp bản dịch**: Frida (`translate_inject`, `na-hook play`) hoặc **runtime native** không cần Frida (`native_build`: launcher + DLL MinHook, nạp DLL từ thư mục làm việc vào tiến trình game)
 - **Kiểm tra font** tiếng Việt (đọc `cmap` TTF/OTF/TTC)
-- **MCP Server** (stdio, 28 tools): Claude, opencode, Cursor, Hermes… điều khiển toàn bộ quy trình
+- **MCP Server** (stdio, 29 tools): Claude, opencode, Cursor, Hermes… điều khiển toàn bộ quy trình
+- **Game inventory** (`game_inventory` MCP tool + `/inventory` REPL): quét game một lần → manifest toàn bộ file (ngoài game folder) → JSON giới hạn + lọc/paging trên snapshot đã cache; dùng để có bức tranh file đầy đủ cho AI agent
 
 ## Cài đặt & chạy
 
@@ -53,6 +54,7 @@ fg> /help
 | `/profile [path] [--json]` | **Hồ sơ game đầy đủ**: scan + import table của exe chính + file data lớn + gợi ý lệnh tiếp theo. `--json` = JSON thuần, paste thẳng vào AI |
 | `/info` | Xem lại kết quả scan |
 | `/files [subdir]` | Liệt kê file theo size (tìm file data) |
+| `/inventory [path] [--refresh]` | Quét/thu inventory game (cached scan → summary + preview file lớn nhất); MCP `game_inventory` là giao diện JSON có lọc/paging |
 | `/pe <file>` | Info PE + bảng import (hiện `lua_*`, `mono*`) |
 | `/strings <file> [minlen]` | Trích chuỗi ASCII/UTF16 từ bất kỳ file nào |
 
@@ -314,10 +316,11 @@ Thủ công:
 
 **Hermes / client MCP khác**: mọi client hỗ trợ transport **stdio** đều dùng cùng cấu hình `command + args` ở trên.
 
-### Tools (28)
+### Tools (29)
 
 | Tool | Ý nghĩa |
 |---|---|
+| `game_inventory` {dir?, refresh?, offset?, limit?, kind?, extension?, name_contains?, min_size?, sort?} | Quét game (một lần + cache) → manifest toàn bộ file (bên ngoài game folder) → JSON **giới hạn + có lọc/paging** + `highlights`/`errors`; dùng khi cần bức tranh file đầy đủ của game |
 | `game_profile` {dir?} | **Bắt đầu bằng tool này** — hồ sơ game + gợi ý bước tiếp theo |
 | `scan` {dir?} | Nhận diện engine/runtime/arch nhanh |
 | `list_files` {subdir?} | File theo size (tìm file data) |
@@ -347,6 +350,14 @@ Thủ công:
 | `unreal_mount` {pak?} | Unreal: mount ảo patch pak (sau `frida_spawn`, trước `frida_resume`) |
 | `native_build` {exe?, translation_file?} | Sinh/làm mới runtime native (launcher + DLL) để chơi không cần Frida |
 
+### Game inventory (`game_inventory`)
+
+- MCP tool `game_inventory {dir?, refresh?, offset?, limit?, kind?, extension?, name_contains?, min_size?, sort?}` quét game thành **manifest toàn bộ file** (regular files + symlinks không follow + directories + per-kind/extension stats + errors), ghi `inventory.json` vào thư mục làm việc của game (ngoài game folder — `NA_HOOK_WORKDIR`), rồi trả JSON **có giới hạn byte budget** (mặc định 160000) gồm `files` (trang), `summary`, `highlights`, `errors`, `total`, `offset`, `count`, `next_offset`, `truncated`, `manifest_file`.
+- Cache: `App` giữ **một snapshot** cho game root đã resolve (khóa cục bộ, case-insensitive trên Windows). Query filter/paging chỉ trên snapshot đã cache; `refresh: true` thì quét lại. Filter: `kind` (case-insensitive), `extension` (dot tùy chọn, case-insensitive), `name_contains` (substring, case-insensitive), `min_size` (tính cả). Sắp xếp: `size_desc` (mặc định), `path`, `name`, `mtime_desc` (relative path là tie-breaker).
+- REPL: `/inventory [path] [--refresh]` in tổng file/byte/error + preview file lớn nhất; MCP giữ giao diện JSON có lọc/paging.
+- Symlink/junction: không follow, được ghi nhận với `kind: "symlink"` (không lồng vào mục đích).
+- Hai công cụ này độc lập: `game_profile` (engine detection) không dùng snapshot inventory.
+
 Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` để agent biết dừng lại.
 
 > **Ví dụ hội thoại**: *"Dịch game ở D:\Games\R1999 sang tiếng Việt"* → AI gọi `game_profile` → `frida_spawn` → `load_hook lua` → `frida_resume` → **nhờ bạn chơi qua nội dung** → `get_captures` → `export_translations {out_file:"translations.json", language:"vi"}` → dịch theo lô, sửa `value` → `validate_translations` → `translate_inject` → bạn kiểm tra trong game → `get_captures {source:"untranslated"}` → `export_translations {source:"untranslated"}` → lặp lại.
@@ -362,7 +373,7 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 ```
 bin/na-hook.js, bin/na-hook-mcp.js   # entry CLI / MCP server
 src/cli.js                # REPL + lệnh /..., play, work dir (không bao giờ ghi vào thư mục game)
-src/mcp-server.js         # MCP server (stdio, 28 tools)
+src/mcp-server.js         # MCP server (stdio, 29 tools)
 src/detect.js, routes.js  # nhận diện engine + hướng dịch theo engine
 src/pe.js, fonts.js       # PE import/export table; cmap TTF/OTF/TTC (font tiếng Việt)
 src/frida-ctrl.js         # Frida: 3 script slot (capture, inject, mount)

@@ -50,6 +50,17 @@ const TOOLS = [
     { file: { type: "string", description: "Path to exe/dll (absolute or relative to game dir)" } }, ["file"]),
   T("extract_strings", "Extract ASCII/UTF16 strings from any file (data files, GameAssembly.dll ...).",
     { file: { type: "string" }, minlen: { type: "number", description: "Minimum string length (default 4)" } }, ["file"]),
+  T("game_inventory",
+    "Game file inventory: scan a game directory ONCE into a full file manifest (written outside the game folder) and return BOUNDED JSON (files + summary + highlights + errors + paging metadata). Use it whenever you need the full file map of a game. The snapshot is cached per game root; filters (kind/extension/name_contains/min_size) and paging (offset/limit) run on the cached snapshot without rescanning. refresh=true only when the game files changed on disk.",
+    { dir: { type: "string", description: "Game directory (default: server's current game dir); relative paths resolve against it" },
+      refresh: { type: "boolean", description: "Rescan even when a snapshot for the resolved root is cached (default false)" },
+      offset: { type: "number", description: "Zero-based offset after filtering and sorting (default 0, non-negative integer)" },
+      limit: { type: "number", description: "Requested page size (default 100, max 500); the response may return fewer items to stay within the response byte budget" },
+      kind: { type: "string", description: "Filter by kind (executable|library|archive|localization|script|config|font|media|data|other), case-insensitive" },
+      extension: { type: "string", description: "Filter by extension, dot optional, case-insensitive (e.g. pak or .pak)" },
+      name_contains: { type: "string", description: "Case-insensitive substring filter on the file name" },
+      min_size: { type: "number", description: "Inclusive minimum size filter in bytes" },
+      sort: { type: "string", enum: ["size_desc", "path", "name", "mtime_desc"], description: "Sort order (default size_desc); relative path is the deterministic tie-breaker" } }),
 
   // ---- Frida session ----
   T("frida_attach", "Attach Frida to a running process by name or PID.",
@@ -153,6 +164,14 @@ async function handleTool(app, name, args){
         for (const s of strs.slice(0, 500)) console.log("  " + s.slice(0, 160));
         if (strs.length > 500) console.log("  ... (" + (strs.length - 500) + " more)");
       });
+    case "game_inventory": return captureText(async () => {
+      const resp = await app.gameInventory({
+        dir: args.dir, refresh: args.refresh, offset: args.offset, limit: args.limit,
+        kind: args.kind, extension: args.extension, name_contains: args.name_contains,
+        min_size: args.min_size, sort: args.sort,
+      });
+      console.log(JSON.stringify(resp, null, 2));
+    });
     case "frida_attach": return captureText(() => app.cmd_attach(q(need("target"))));
     case "frida_spawn":  return captureText(async () => {
       const exe = app._resolve(need("exe"));
@@ -220,7 +239,7 @@ function runMcpServer(){
           protocolVersion: pv,
           capabilities: { tools: { listChanged: false } },
           serverInfo: SERVER_INFO,
-          instructions: "na-hook: translate offline Windows games. Workflow: 1) game_profile. 2) frida_spawn (or frida_attach) -> load_hook -> frida_resume; ask the HUMAN to play through menus/dialogue, then get_captures. 3) export_translations out_file=translations.json (merges, never loses values). 4) Loop: translation_batch -> translate (keep every tag/placeholder of `key`, follow the glossary, add new names/terms via translation_apply glossary) -> translation_apply (resend rejected entries). Then validate_translations. Run font_check: missing Vietnamese glyphs = boxes in game. 5) translate_inject; ask the human to check in-game; get_captures source=untranslated -> export_translations source=untranslated -> translate -> translate_inject again. 6) Play without Frida: native_build (human runs build.bat once, then play.bat). Unreal: unreal_extract -> unreal_import -> translate -> unreal_build -> unreal_mount (Frida, before frida_resume) or native_build. Nothing is ever written into the game folder; all files live in the work dir. Fonts without Vietnamese glyphs show boxes: report it, na-hook cannot fix fonts. Never use on games with anti-cheat. Frida status: " + (isFridaOk() ? "ok" : "NOT INSTALLED (static + translation-file + DLL proxy tools still work)") + ".",
+          instructions: "na-hook: translate offline Windows games. Workflow: 1) game_profile (or game_inventory {dir?} when you need the full file map: bounded JSON + cached snapshot, page with offset/limit and filter with kind/extension/name_contains/min_size/sort; refresh=true only when files changed). 2) frida_spawn (or frida_attach) -> load_hook -> frida_resume; ask the HUMAN to play through menus/dialogue, then get_captures. 3) export_translations out_file=translations.json (merges, never loses values). 4) Loop: translation_batch -> translate (keep every tag/placeholder of `key`, follow the glossary, add new names/terms via translation_apply glossary) -> translation_apply (resend rejected entries). Then validate_translations. Run font_check: missing Vietnamese glyphs = boxes in game. 5) translate_inject; ask the human to check in-game; get_captures source=untranslated -> export_translations source=untranslated -> translate -> translate_inject again. 6) Play without Frida: native_build (human runs build.bat once, then play.bat). Unreal: unreal_extract -> unreal_import -> translate -> unreal_build -> unreal_mount (Frida, before frida_resume) or native_build. Nothing is ever written into the game folder; all files live in the work dir. Fonts without Vietnamese glyphs show boxes: report it, na-hook cannot fix fonts. Never use on games with anti-cheat. Frida status: " + (isFridaOk() ? "ok" : "NOT INSTALLED (static + translation-file + DLL proxy tools still work)") + ".",
         });
         return;
       }

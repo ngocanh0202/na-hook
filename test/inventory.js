@@ -319,6 +319,92 @@ function synthManifest(files) {
     }
   }
 
+  // ================= Task 2: App cache + work dir + compact CLI output =================
+  {
+    process.env.NA_HOOK_WORKDIR = path.join(root, "work dir");
+    const workDir2 = path.join(root, "work dir");
+    const { App } = require("../src/cli");
+    const app = new App(game);
+    const realLog = console.log;
+    let captured = "";
+    let scans = 0;
+    const origScan = inventory.scanInventory;
+    inventory.scanInventory = async function (...a) { scans++; return origScan.apply(null, a); };
+
+    try {
+      // first call: scan + cache, manifest written outside the game folder
+      const r1 = await app.gameInventory({ dir: game, limit: 1 });
+      ok(r1.cached === false, "app: first gameInventory scans (cached false)");
+      ok(scans === 1, "app: first gameInventory call scanned once");
+      ok(r1.count === 1 && r1.files.length === 1, "app: default page returns the requested limit");
+      ok(r1.next_offset === 1, "app: next_offset = offset + returned count");
+      ok(typeof r1.manifest_file === "string" && path.isAbsolute(r1.manifest_file), "app: manifest_file is absolute");
+      ok(r1.manifest_file.indexOf(path.join(workDir2, "inventory.json")) === 0, "app: manifest is written to the work dir, outside the game");
+      ok(fs.existsSync(r1.manifest_file), "app: manifest file exists on disk");
+      ok(fs.readdirSync(game).length === 11, "app: inventory never writes into the game tree");
+
+      // filtered second call: cache hit, no new scan
+      const r2 = await app.gameInventory({ dir: game, limit: 1, kind: "executable" });
+      ok(r2.cached === true, "app: filtered second call reuses the cached snapshot (cached true)");
+      ok(scans === 1, "app: second call did NOT scan (scan counter still 1)");
+      ok(r2.files.length === 1 && r2.files[0].path === "Game.EXE", "app: cached query filters the snapshot without rescanning");
+
+      // cached data stays unchanged after a local change; refresh rescans
+      fs.writeFileSync(path.join(nested, "readme.txt"), Buffer.alloc(44));
+      const r3 = await app.gameInventory({ dir: game });
+      ok(r3.cached === true, "app: default-options call after a local change is still cached");
+      ok(r3.files.find((f) => f.path === "Game.EXE").size_bytes === 1234, "app: cached snapshot data unchanged after local edit");
+      const r4 = await app.gameInventory({ dir: game, refresh: true });
+      ok(r4.cached === false && r4.scan_id !== r3.scan_id, "app: refresh:true rescans and gets a new scan_id");
+      ok(scans === 2, "app: refresh performed the rescan");
+
+      // invalid pagination rejects and does not replace the valid cached snapshot
+      const cacheBefore = app.inventoryCache;
+      const e2 = await throwsAsync(() => app.gameInventory({ dir: game, limit: 0 }));
+      ok(e2 instanceof Error && /invalid limit/.test(e2.message), "app: invalid pagination rejects with a useful argument error");
+      ok(app.inventoryCache === cacheBefore, "app: invalid pagination does not replace the cached snapshot");
+
+      // invalid root rejects and restores the prior game dir + cache
+      const e1 = await throwsAsync(() => app.gameInventory({ dir: path.join(root, "missing root"), limit: 10 }));
+      ok(e1 instanceof Error && /not a directory/.test(e1.message), "app: invalid root rejects with a clear error");
+      ok(app.inventoryCache === cacheBefore, "app: failed scan keeps the previous valid cached snapshot");
+
+      // compact CLI output via /inventory
+      captured = "";
+      console.log = (...a) => { captured += a.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" ") + "\n"; };
+      try { await app.cmd_inventory(""); } finally { console.log = realLog; }
+      ok(/inventory\.json/.test(captured), "cli: /inventory prints the manifest path");
+      ok(/files/.test(captured) && /bytes/.test(captured), "cli: /inventory prints file/byte counts");
+      ok(/errors/.test(captured), "cli: /inventory prints error count");
+
+      // long-name / response-budget through the App
+      const longDir = fs.mkdtempSync(path.join(os.tmpdir(), "nahook inv2 "));
+      fs.writeFileSync(path.join(longDir, "VeryLongFileNameForTestingPurposes_2026_abcdefghij0123456789.dat"), Buffer.alloc(1000, 66));
+      const app2 = new App(longDir);
+      const rb = await app2.gameInventory({ dir: longDir, limit: 500, maxBytes: 2000 });
+      ok(Buffer.byteLength(JSON.stringify(rb), "utf8") <= 2000, "app: gameInventory response stays within the byte budget");
+      ok(rb.files.length >= 1, "app: gameInventory returns at least one file when one fits");
+      ok(rb.next_offset === rb.offset + rb.count, "app: gameInventory next_offset = offset + returned count");
+      fs.rmSync(longDir, { recursive: true, force: true });
+
+      // second game root -> its own work dir, not the first game's
+      const game2 = path.join(root, "Second Game");
+      fs.mkdirSync(game2);
+      fs.writeFileSync(path.join(game2, "Game.exe"), W(77));
+      const prevWorkEnv = process.env.NA_HOOK_WORKDIR;
+      process.env.NA_HOOK_WORKDIR = path.join(root, "work dir two");
+      const r5 = await app.gameInventory({ dir: game2, limit: 5 });
+      ok(r5.cached === false, "app: second game root scans (new cache key)");
+      ok(r5.manifest_file === path.join(root, "work dir two", "inventory.json"), "app: second game manifest goes to its own work dir, not the first game's");
+      ok(r5.files.length === 1 && r5.files[0].path === "Game.exe", "app: second game manifest holds the second game's files");
+      process.env.NA_HOOK_WORKDIR = prevWorkEnv;
+      fs.rmSync(game2, { recursive: true, force: true });
+    } finally {
+      inventory.scanInventory = origScan;
+      console.log = realLog;
+    }
+  }
+
   fs.rmSync(root, { recursive: true, force: true });
   console.log("\n" + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);

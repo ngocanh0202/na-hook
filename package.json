@@ -9,7 +9,7 @@
   "main": "src/cli.js",
   "scripts": {
     "start": "node bin/na-hook.js",
-    "test": "node test/smoke.js && node test/translate.js && node test/inject.js && node test/workflow.js && node test/unreal.js && node test/unity-extract.js && node test/native-cpp.js"
+    "test": "node test/smoke.js && node test/translate.js && node test/inject.js && node test/inventory.js && node test/workflow.js && node test/unreal.js && node test/unity-extract.js && node test/native-cpp.js"
   },
   "engines": {
     "node": ">=16"

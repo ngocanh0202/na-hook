@@ -238,6 +238,22 @@ function mcp() {
       ok(r.err === false && fs.existsSync(path.join(work, "team sheet.csv")), "mcp: export_translations csv to a path with spaces");
       r = await tool("game_profile", {});
       ok(r.err === false && /GAME PROFILE/.test(r.text) && /My Game/.test(r.text), "mcp: game_profile on a dir with spaces");
+      const invTool = tl.find((t) => t.name === "game_inventory");
+      ok(!!invTool, "mcp: game_inventory is listed");
+      ok(["dir", "refresh", "offset", "limit", "kind", "extension", "name_contains", "min_size", "sort"].every((k) => k in (invTool.inputSchema.properties || {})), "mcp: game_inventory schema exposes dir/refresh/offset/limit/kind/extension/name_contains/min_size/sort");
+      r = await tool("game_inventory", { dir: game, limit: 5 });
+      ok(!r.err, "mcp: game_inventory succeeds");
+      const inv = JSON.parse(r.text);
+      ok(Array.isArray(inv.files) && inv.summary && typeof inv.next_offset === "number", "mcp: game_inventory returns files + summary + next_offset");
+      ok(typeof inv.manifest_file === "string" && path.isAbsolute(inv.manifest_file), "mcp: game_inventory returns an absolute manifest_file");
+      ok(inv.manifest_file.indexOf(game) !== 0, "mcp: game_inventory manifest_file is outside the game folder");
+      const rNext = await tool("game_inventory", { dir: game, limit: 5, offset: inv.next_offset });
+      ok(!rNext.err, "mcp: game_inventory follows next_offset paging");
+      const invNext = JSON.parse(rNext.text);
+      ok(invNext.offset === inv.next_offset, "mcp: game_inventory second page uses the next offset");
+      ok(JSON.stringify(invNext.files) !== JSON.stringify(inv.files) || invNext.count === 0, "mcp: game_inventory next page does not overlap the previous page");
+      r = await tool("game_inventory", { dir: game, limit: 0 });
+      ok(r.err === true && /invalid limit/.test(r.text), "mcp: game_inventory invalid args -> isError with a useful argument error");
       // batch -> apply loop (client without file access)
       const bf = path.join(root, "batch tr.json");
       fs.writeFileSync(bf, JSON.stringify({ metadata: {}, strings: [

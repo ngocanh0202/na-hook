@@ -2,7 +2,7 @@
 // Pure command-completion + hint logic (no I/O, unit-testable).
 
 const COMMANDS = [
-  "/scan","/profile","/info","/files","/pe","/strings",
+  "/scan","/profile","/info","/files","/pe","/strings","/inventory",
   "/attach","/spawn","/resume","/modules",
   "/hook","/hook_exports","/list_hooks","/log","/search","/dump","/events",
   "/export","/validate","/inject","/translate","/untranslated",
@@ -18,6 +18,7 @@ const ARG_HINTS = {
   export: ["--from","--lang","--format"],
   native: ["--exe","--tr"],
   unreal_extract: ["--aes"],
+  inventory: ["--refresh"],
 };
 
 // Returns full-line completions for the given input line.

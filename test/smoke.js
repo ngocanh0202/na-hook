@@ -12,6 +12,9 @@ ok(a.complete("/sc").join() === "/scan", "autocomplete: /sc -> /scan");
 ok(a.complete("/h").includes("/hook") && a.complete("/h").includes("/help"), "autocomplete: /h -> hook + help");
 ok(a.complete("/prof").join() === "/profile", "autocomplete: /prof -> /profile");
 ok(a.complete("/hook l").join() === "/hook lua", "autocomplete: /hook l -> /hook lua (arg)");
+ok(a.complete("/inventory").join() === "/inventory", "autocomplete: /inventory -> /inventory");
+ok(a.complete("/inv").join() === "/inventory", "autocomplete: /inv -> /inventory");
+ok(a.complete("/inventory --ref").join() === "/inventory --refresh", "autocomplete: /inventory --ref -> /inventory --refresh");
 ok(a.hintFor("/") === "Tab = complete   /help = all commands", "hint: bare / shows menu hint");
 ok(a.hintFor("/zzz") === "no matching command", "hint: no match");
 
