@@ -86,7 +86,7 @@ async function scanInventory(root, options) {
   const concurrency = Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : DEFAULT_CONCURRENCY;
   const resolved = path.resolve(root);
   let st = null;
-  try { st = await fs.promises.stat(resolved); } catch (e) { throw new Error("not a directory: " + resolved); }
+  try { st = await fs.promises.lstat(resolved); } catch (e) { throw new Error("not a directory: " + resolved); }
   if (!st || !st.isDirectory()) throw new Error("not a directory: " + resolved);
 
   const startedAt = new Date().toISOString();
@@ -144,9 +144,8 @@ async function scanInventory(root, options) {
   const kinds = {};
   const extensions = {};
   for (const f of files) {
-    if (f.kind === "symlink") { symlinkCount++; continue; }
-    regularCount++;
     const size = typeof f.size_bytes === "number" ? f.size_bytes : 0;
+    if (f.kind === "symlink") { symlinkCount++; } else { regularCount++; }
     totalBytes += size;
     const k = kinds[f.kind] || (kinds[f.kind] = { count: 0, bytes: 0 });
     k.count++; k.bytes += size;
@@ -217,7 +216,7 @@ function buildHighlights(files) {
     archives: byKind("archive"),
     localization: byKind("localization"),
     fonts: byKind("font"),
-    largest: { kind: "largest", total: ranked.length, files: ranked.map((f) => ({ name: f.name, path: f.path, extension: f.extension, kind: f.kind, size_bytes: f.size_bytes })) },
+    largest: { kind: "largest", total: files.length, files: ranked.map((f) => ({ name: f.name, path: f.path, extension: f.extension, kind: f.kind, size_bytes: f.size_bytes })) },
   };
 }
 

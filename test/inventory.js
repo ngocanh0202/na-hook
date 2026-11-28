@@ -80,6 +80,17 @@ function synthManifest(files) {
     ok(e instanceof Error && /not a directory/.test(e.message), "scan: invalid root rejects with a clear error");
   }
 
+  // ================= symlink root must be rejected (lstat, no following) =================
+  {
+    const rootLink = path.join(root, "Root Link");
+    let linkedRoot = false;
+    try { fs.symlinkSync(root, rootLink); linkedRoot = true; } catch (e) { /* platform denied */ }
+    if (linkedRoot) {
+      const eRoot = await throwsAsync(() => inventory.scanInventory(rootLink));
+      ok(eRoot instanceof Error && /not a directory/.test(eRoot.message), "scan: symlink root is rejected (lstat must land on a real directory)");
+    } else ok(true, "scan: symlink root skipped (platform denied creation)");
+  }
+
   // ================= deep directory chain (iterative, no recursion) =================
   {
     const deepRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nahook deep "));
@@ -124,6 +135,28 @@ function synthManifest(files) {
       ok(!!linkEntry && linkEntry.kind === "symlink", "scan: symlink recorded as kind symlink");
       ok(mLink.summary.symlinks === 1, "scan: symlink counted in summary");
     } else ok(true, "scan: symlink skipped (platform denied creation)");
+  }
+
+  // ================= symlink entries contribute to summaries + byte totals =================
+  {
+    const symDir = fs.mkdtempSync(path.join(os.tmpdir(), "nahook sym2 "));
+    try {
+      fs.writeFileSync(path.join(symDir, "real.dat"), W(77));
+      const alias = path.join(symDir, "alias.dat");
+      let linkedFile = false;
+      try { fs.symlinkSync(path.join(symDir, "real.dat"), alias); linkedFile = true; } catch (e) { /* platform denied */ }
+      if (linkedFile) {
+        const mSym2 = await inventory.scanInventory(symDir);
+        const linkSize = fs.lstatSync(alias).size;
+        ok(mSym2.summary.symlinks === 1, "scan: file symlink counted in summary.symlinks");
+        ok(mSym2.summary.files === 1, "scan: summary.files keeps regular-file semantics (symlink excluded from regular count)");
+        ok(mSym2.summary.total_bytes === 77 + linkSize, "scan: symlink contributes to byte totals");
+        ok(mSym2.summary.kinds && mSym2.summary.kinds.symlink && mSym2.summary.kinds.symlink.count === 1, "scan: symlink contributes to kind summary");
+        ok(mSym2.summary.kinds && mSym2.summary.kinds.data && mSym2.summary.kinds.data.count === 1, "scan: regular file kind summary intact");
+        ok(mSym2.summary.extensions && mSym2.summary.extensions[".dat"] && mSym2.summary.extensions[".dat"].count === 2, "scan: symlink contributes to extension summary");
+        ok(mSym2.files.some((f) => f.path === "alias.dat" && f.kind === "symlink"), "scan: file symlink entry kept with kind symlink");
+      } else ok(true, "scan: file symlink skipped (platform denied creation)");
+    } finally { fs.rmSync(symDir, { recursive: true, force: true }); }
   }
 
   // ================= per-entry errors are recorded, scan continues =================
@@ -249,6 +282,17 @@ function synthManifest(files) {
       ok(qh.highlights && Array.isArray(qh.highlights.largest.files) && qh.highlights.largest.files.length > 0, "query: highlights largest files");
       ok(qh.highlights.largest.files[0].path === "engine.dll", "query: largest highlight is the biggest file");
       ok(qh.highlights.largest.files.length <= 10, "query: largest highlight bounded to 10");
+      ok(qh.highlights.largest.total === EXPECTED_FILES, "query: largest highlight total equals the filtered match count (" + EXPECTED_FILES + ")");
+      ok(qh.highlights.largest.files.length === 10, "query: largest highlight keeps top 10 files while total counts all matches");
+    }
+
+    // largest over a filtered set larger than the top-10 bound: total = full match count, files = top 10
+    {
+      const many = [];
+      for (let i = 0; i < 12; i++) { many.push(synthFile("big" + i + ".dat", "d" + i + "/big" + i + ".dat", 100 + i, { kind: "data" })); }
+      const qm = await inventory.queryInventory(synthManifest(many), { limit: 500 });
+      ok(qm.highlights.largest.total === 12, "query: largest highlight total equals filtered match count beyond top-10 bound");
+      ok(qm.highlights.largest.files.length === 10, "query: largest highlight files keeps top 10 while total counts all matches");
     }
 
     // error + extension previews do not change the full manifest
