@@ -187,6 +187,7 @@ class App{
       if(!options.refresh && cached && cached.rootKey===key) manifest=cached.manifest;
       let response;
       if(manifest){
+        this.gameDir=target; // cache hit: the resolved root is also the current game dir (keep cache + gameDir consistent)
         response=inventory.queryInventory(manifest,queryOpts);
         response.cached=true;
       }else{

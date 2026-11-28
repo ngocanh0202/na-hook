@@ -348,6 +348,10 @@ function synthManifest(files) {
       ok(r2.cached === true, "app: filtered second call reuses the cached snapshot (cached true)");
       ok(scans === 1, "app: second call did NOT scan (scan counter still 1)");
       ok(r2.files.length === 1 && r2.files[0].path === "Game.EXE", "app: cached query filters the snapshot without rescanning");
+      app.gameDir = path.join(root, "transient game");
+      const r2b = await app.gameInventory({ dir: game, limit: 1, kind: "executable" });
+      ok(r2b.cached === true, "app: cached query reuses the snapshot after the game dir changed");
+      ok(app.gameDir === game, "app: cache hit sets the resolved root into gameDir (cache + gameDir consistent)");
 
       // cached data stays unchanged after a local change; refresh rescans
       fs.writeFileSync(path.join(nested, "readme.txt"), Buffer.alloc(44));

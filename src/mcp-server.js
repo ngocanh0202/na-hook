@@ -32,6 +32,19 @@ function captureText(fn){
     .finally(() => { console.log = oLog; console.error = oErr; console.warn = oWarn; });
 }
 
+const MAX_TOOL_TEXT_CHARS = 200000;
+// Final delivery budget: when tool text exceeds it, trim at the last complete JSON value boundary
+// so a truncated (mid-string) payload is never shipped to the client as if it were complete JSON.
+function boundedToolText(text, budget) {
+  const s = String(text == null ? "" : text);
+  const limit = typeof budget === "number" && budget > 0 ? budget : MAX_TOOL_TEXT_CHARS;
+  if (Buffer.byteLength(s, "utf8") <= limit) return s;
+  const cut = s.slice(0, limit);
+  const end = Math.max(cut.lastIndexOf("}"), cut.lastIndexOf("]"));
+  const trimmed = end > 0 ? cut.slice(0, end + 1) : cut;
+  return trimmed;
+}
+
 const T = (name, description, properties, required) =>
   ({ name, description, inputSchema: { type: "object", properties, required: required || [] } });
 
@@ -170,7 +183,7 @@ async function handleTool(app, name, args){
         kind: args.kind, extension: args.extension, name_contains: args.name_contains,
         min_size: args.min_size, sort: args.sort,
       });
-      console.log(JSON.stringify(resp, null, 2));
+      console.log(JSON.stringify(resp)); // compact: queryInventory already trimmed to the byte budget; pretty-print could push delivery over the final budget and get truncated mid-JSON
     });
     case "frida_attach": return captureText(() => app.cmd_attach(q(need("target"))));
     case "frida_spawn":  return captureText(async () => {
@@ -250,7 +263,7 @@ function runMcpServer(){
         const name = msg.params && msg.params.name;
         try{
           const r = await handleTool(app, name, msg.params && msg.params.arguments);
-          respond(msg.id, { content: [{ type: "text", text: r.text.slice(0, 200000) }], isError: !r.ok });
+          respond(msg.id, { content: [{ type: "text", text: boundedToolText(r.text) }], isError: !r.ok });
         }catch(e){
           respond(msg.id, { content: [{ type: "text", text: String((e && e.stack) || e) }], isError: true });
         }

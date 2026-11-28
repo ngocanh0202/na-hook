@@ -243,6 +243,7 @@ function mcp() {
       ok(["dir", "refresh", "offset", "limit", "kind", "extension", "name_contains", "min_size", "sort"].every((k) => k in (invTool.inputSchema.properties || {})), "mcp: game_inventory schema exposes dir/refresh/offset/limit/kind/extension/name_contains/min_size/sort");
       r = await tool("game_inventory", { dir: game, limit: 5 });
       ok(!r.err, "mcp: game_inventory succeeds");
+      ok(!/\r?\n/.test(r.text.trim()), "mcp: game_inventory delivers single-line compact JSON (no pretty-print / truncation)");
       const inv = JSON.parse(r.text);
       ok(Array.isArray(inv.files) && inv.summary && typeof inv.next_offset === "number", "mcp: game_inventory returns files + summary + next_offset");
       ok(typeof inv.manifest_file === "string" && path.isAbsolute(inv.manifest_file), "mcp: game_inventory returns an absolute manifest_file");
