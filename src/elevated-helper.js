@@ -130,6 +130,9 @@ class ElevatedHelper {
     if (op === "mountUnreal") {
       const m = proto.validateMountPaths({ paksDir: r.params.paksDir, vfiles: r.params.vfiles, gameRoot: this.gameRoot, workDir: this.workDir });
       if (!m.ok) return { ok: false, error: m.error };
+      // Use the canonical paths that were actually authorized, not the original symlink spellings.
+      r.params.paksDir = m.value.paksDir;
+      r.params.vfiles = m.value.vfiles;
     }
     const fn = this.controller ? this.controller[op] : null;
     if (typeof fn !== "function") return { ok: false, error: { code: "DISPATCH_ERROR", message: "controller has no operation: " + op } };

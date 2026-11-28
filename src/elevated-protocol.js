@@ -6,6 +6,7 @@
 // errors through describeFridaError from src/frida-ctrl.
 
 const crypto = require("crypto");
+const fs = require("fs");
 const path = require("path");
 
 const ELEVATED_PROTOCOL_VERSION = 1;
@@ -193,7 +194,36 @@ function validateMountPaths({ paksDir, vfiles, gameRoot, workDir } = {}) {
       return { ok: false, error: { code: ERROR_TARGET_NOT_ALLOWED, message: "patch file is outside the approved work dir: " + (v && v.real) } };
     }
   }
-  return { ok: true };
+
+  // Lexical containment alone is insufficient: symlinks and Windows junctions can resolve outside
+  // an approved root. Canonicalize every existing path, then repeat containment and type checks.
+  const realPath = (p) => fs.realpathSync.native ? fs.realpathSync.native(p) : fs.realpathSync(p);
+  let realGame, realWork, realPaks, gameStat, workStat, paksStat;
+  try {
+    realGame = realPath(gameRoot); realWork = realPath(workDir); realPaks = realPath(paksDir);
+    gameStat = fs.statSync(realGame); workStat = fs.statSync(realWork); paksStat = fs.statSync(realPaks);
+  } catch (e) {
+    return badParams("mountUnreal roots and paks dir must exist and be readable: " + String((e && e.message) || e));
+  }
+  if (!gameStat.isDirectory() || !workStat.isDirectory()) return badParams("mountUnreal game/work roots must be directories");
+  if (!insideRoot(realGame, realPaks)) {
+    return { ok: false, error: { code: ERROR_TARGET_NOT_ALLOWED, message: "paks dir resolves outside the approved game root: " + paksDir } };
+  }
+  if (!paksStat.isDirectory()) return badParams("mountUnreal paks path must be a directory");
+
+  const realFiles = [];
+  for (const v of vfiles || []) {
+    let real, stat;
+    try { real = realPath(v.real); stat = fs.statSync(real); } catch (e) {
+      return badParams("mountUnreal patch file must exist and be readable: " + v.real);
+    }
+    if (!insideRoot(realWork, real)) {
+      return { ok: false, error: { code: ERROR_TARGET_NOT_ALLOWED, message: "patch file resolves outside the approved work dir: " + v.real } };
+    }
+    if (!stat.isFile()) return badParams("mountUnreal patch path must be a regular file: " + v.real);
+    realFiles.push({ name: v.name, real });
+  }
+  return { ok: true, value: { paksDir: realPaks, vfiles: realFiles } };
 }
 
 /** Aggregate translation-map size/shape limits. Returns { ok: true } or { ok: false, error }. */

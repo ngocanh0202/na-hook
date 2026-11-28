@@ -527,6 +527,29 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
     ok(badName && /basename|name/i.test(badName.message), "remote mount: virtual name with traversal rejected locally");
     await P.ctrl.mountUnreal(paks, [{ name: "zz_na-hook_P.pak", real: realPak }]);
     ok(!!P.ctl.scripts.mount, "remote mount: validated inputs build the standard mount script on the helper");
+
+    // Canonical containment: a path lexically below an approved root must not escape through a link.
+    const outsideRoot = tmpDir("nahook-emount-outside-");
+    const outsidePak = pathReal.join(outsideRoot, "outside.pak");
+    fsReal.writeFileSync(outsidePak, "OUTSIDE");
+    const linkedPaks = pathReal.join(gameRoot, "Game", "Content", "LinkedPaks");
+    const linkedPak = pathReal.join(workDir, "linked-patch.pak");
+    let linkedDirs = true, linkedFiles = true;
+    try { fsReal.symlinkSync(outsideRoot, linkedPaks, "junction"); } catch (e) { linkedDirs = false; }
+    try { fsReal.symlinkSync(outsidePak, linkedPak, "file"); } catch (e) { linkedFiles = false; }
+    if (linkedDirs) {
+      const linked = proto.validateMountPaths({ paksDir: linkedPaks, vfiles: [{ name: "zz_na-hook_P.pak", real: realPak }], gameRoot, workDir });
+      ok(!linked.ok && linked.error.code === "TARGET_NOT_ALLOWED", "remote mount: paks symlink/junction escaping the game root is rejected");
+    }
+    if (linkedFiles) {
+      const linked = proto.validateMountPaths({ paksDir: paks, vfiles: [{ name: "zz_na-hook_P.pak", real: linkedPak }], gameRoot, workDir });
+      ok(!linked.ok && linked.error.code === "TARGET_NOT_ALLOWED", "remote mount: patch symlink escaping the work dir is rejected");
+    }
+    const notDirectory = proto.validateMountPaths({ paksDir: realPak, vfiles: [{ name: "zz_na-hook_P.pak", real: realPak }], gameRoot: workDir, workDir });
+    ok(!notDirectory.ok, "remote mount: paks path must be a real directory");
+    const notFile = proto.validateMountPaths({ paksDir: paks, vfiles: [{ name: "zz_na-hook_P.pak", real: workDir }], gameRoot, workDir });
+    ok(!notFile.ok, "remote mount: patch path must be a regular file");
+
     const noRoots = new helperMod.ElevatedHelper({ controller: new FakeCtrl(), net: { createServer: () => null }, token: "secret", version: 1, allowed: ["Some Game.exe"] });
     await noRoots.dispatch({ op: "handshake", version: 1, token: "secret" });
     const mDenied = await noRoots.dispatch({ op: "mountUnreal", paksDir: paks, vfiles: [{ name: "zz_na-hook_P.pak", real: realPak }] });
