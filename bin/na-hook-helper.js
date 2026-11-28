@@ -18,14 +18,16 @@ async function run(configPath) {
     version: config.version,
     pipe: config.pipe,
     frameLimit: config.frameLimit,
+    allowed: config.allowed,
   });
   const server = await helper.start();
-  server.once("close", async () => {
-    try { if (typeof controller.stop === "function") await controller.stop(); } catch (e) {}
-    process.exit(0);
+  // Block until the helper tears down: the server closes when the accepted client disconnects.
+  await new Promise((resolve) => {
+    const onClose = () => { server.removeListener("close", onClose); resolve(); };
+    server.once("close", onClose);
   });
-  // Block until the broker closes the helper connection.
-  await new Promise(() => {});
+  try { if (typeof controller.stop === "function") await controller.stop(); } catch (e) {}
+  process.exit(0);
 }
 
 function main() {

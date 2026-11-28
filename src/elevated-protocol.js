@@ -18,6 +18,7 @@ const ERROR_BAD_VERSION = "BAD_VERSION";
 const ERROR_UNKNOWN_OP = "UNKNOWN_OP";
 const ERROR_INVALID_PARAMS = "INVALID_PARAMS";
 const ERROR_EXCESS_CLIENT = "EXCESS_CLIENT";
+const ERROR_TARGET_NOT_ALLOWED = "TARGET_NOT_ALLOWED";
 
 // Fixed operation set accepted by the elevated helper (design: elevated-side command policy).
 const ALLOWED_OPERATIONS = Object.freeze([
@@ -91,9 +92,11 @@ function badParams(message) { return { ok: false, error: { code: ERROR_INVALID_P
 
 /**
  * Validate an operation frame against the fixed allowlist + parameter shapes.
+ * options.allowed: array of permitted spawn/attach targets recorded in the launch config;
+ * when omitted (or empty), no executable/target is allowed (fail closed at the boundary).
  * Returns { ok: true, op, params } or { ok: false, error }.
  */
-function validateOperation(request) {
+function validateOperation(request, { allowed } = {}) {
   const req = isPlainObject(request) ? request : null;
   if (!req) return badParams("request must be a JSON object");
   const op = req.op;
@@ -102,18 +105,25 @@ function validateOperation(request) {
   }
   const spec = OP_FIELDS[op];
   const keys = Object.keys(req);
-  const allowed = new Set([...spec.required, ...spec.optional]);
-  for (const k of keys) if (!allowed.has(k)) return badParams("operation " + op + " got unknown field: " + k);
+  const allowedFields = new Set([...spec.required, ...spec.optional]);
+  for (const k of keys) if (!allowedFields.has(k)) return badParams("operation " + op + " got unknown field: " + k);
   for (const k of spec.required) if (!(k in req)) return badParams("operation " + op + " missing required field: " + k);
 
   const params = {};
+  const allowedList = Array.isArray(allowed) ? allowed : [];
   if (op === "spawn") {
     if (typeof req.exe !== "string" || !req.exe.trim()) return badParams("spawn requires a non-empty exe");
     const args = ("args" in req) ? req.args : [];
     if (!Array.isArray(args) || args.some((a) => typeof a !== "string")) return badParams("spawn args must be an array of strings");
+    if (allowedList.indexOf(req.exe) < 0) {
+      return { ok: false, error: { code: ERROR_TARGET_NOT_ALLOWED, message: "spawn exe not in elevated allowlist: " + req.exe } };
+    }
     params.exe = req.exe; params.args = args;
   } else if (op === "attach") {
     if (typeof req.target !== "string" || !req.target.trim()) return badParams("attach requires a target");
+    if (allowedList.indexOf(req.target) < 0) {
+      return { ok: false, error: { code: ERROR_TARGET_NOT_ALLOWED, message: "attach target not in elevated allowlist: " + req.target } };
+    }
     params.target = req.target;
   } else if (op === "loadHook") {
     if (typeof req.hook !== "string" || !req.hook.trim()) return badParams("loadHook requires a hook name");
@@ -155,6 +165,7 @@ module.exports = {
   ERROR_UNKNOWN_OP,
   ERROR_INVALID_PARAMS,
   ERROR_EXCESS_CLIENT,
+  ERROR_TARGET_NOT_ALLOWED,
   encodeFrame,
   parseFrame,
   tokenMatches,

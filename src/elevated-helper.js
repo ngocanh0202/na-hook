@@ -23,13 +23,15 @@ function defaultPipeName() {
  * dispatches validated operations to the injected controller.
  */
 class ElevatedHelper {
-  constructor({ controller, net: netModule, token, version, pipe, frameLimit } = {}) {
+  constructor({ controller, net: netModule, token, version, pipe, frameLimit, allowed } = {}) {
     this.controller = controller || null;
     this.net = netModule || net;
     this.token = typeof token === "string" ? token : null;
     this.version = Number(version) || proto.ELEVATED_PROTOCOL_VERSION;
     this.pipe = pipe || defaultPipeName();
     this.frameLimit = frameLimit == null ? proto.ELEVATED_FRAME_LIMIT_BYTES : Number(frameLimit);
+    // Session allowlist of spawn/attach targets recorded in the launch config; empty means none are allowed.
+    this.allowed = Array.isArray(allowed) ? allowed.filter((t) => typeof t === "string") : [];
     this.server = null;
     this._authed = false;
     this._client = null;
@@ -49,6 +51,8 @@ class ElevatedHelper {
 
   stop() {
     return new Promise((resolve) => {
+      this._client = null;
+      this._authed = false;
       if (!this.server) return resolve();
       try { this.server.close(() => resolve()); } catch (e) { resolve(); }
     });
@@ -61,7 +65,7 @@ class ElevatedHelper {
       this._authed = true;
       return { ok: true, result: { accepted: true, protocolVersion: this.version } };
     }
-    const r = proto.validateOperation(request);
+    const r = proto.validateOperation(request, { allowed: this.allowed });
     if (!r.ok) return { ok: false, error: r.error };
     const op = r.op;
     const fn = this.controller ? this.controller[op] : null;
@@ -80,7 +84,17 @@ class ElevatedHelper {
       return { ok: true, result };
     } catch (e) {
       const mapped = describeFridaError(e, { operation: op });
-      return { ok: false, error: { code: mapped.fridaErrorCode != null ? mapped.fridaErrorCode : "DISPATCH_ERROR", message: mapped.message, operation: op, fridaError: mapped } };
+      let code = mapped.fridaErrorCode != null ? mapped.fridaErrorCode : "DISPATCH_ERROR";
+      let message = mapped.message;
+      // Keep elevation/timeout failures distinct and actionable instead of collapsing to DISPATCH_ERROR.
+      if (isUacDenial(e)) {
+        code = ELEVATED_UAC_DENIAL_CODE;
+        message = "UAC elevation was declined (Windows error " + ELEVATED_UAC_DENIAL_CODE + "); the elevated helper was not started: " + String((e && e.message) || "");
+      } else if (e && e.code === "ELEVATED_STARTUP_TIMEOUT") {
+        code = "ELEVATED_STARTUP_TIMEOUT";
+        message = e.message;
+      }
+      return { ok: false, error: { code, message, operation: op, fridaError: mapped } };
     }
   }
 
@@ -94,6 +108,13 @@ class ElevatedHelper {
     }
     this._client = conn;
     let buffer = "";
+    const onClientClose = () => {
+      // Client disconnected: release the single-client slot so a later client may reconnect,
+      // and close the server so bin/na-hook-helper.js can stop the controller and exit.
+      if (this._client === conn) { this._client = null; }
+      this._authed = false;
+      try { if (this.server) this.server.close(); } catch (e) {}
+    };
     const onData = (chunk) => {
       buffer += chunk.toString("utf8");
       if (Buffer.byteLength(buffer, "utf8") > this.frameLimit) {
@@ -113,6 +134,7 @@ class ElevatedHelper {
     conn.on("data", onData);
     conn.on("end", () => { if (buffer && buffer.trim()) void this._processFrame(conn, buffer); });
     conn.on("error", () => { /* client error: drop */ });
+    conn.on("close", onClientClose);
   }
 
   async _processFrame(conn, frameText) {

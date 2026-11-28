@@ -114,6 +114,13 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
   ok(!proto.validateOperation({ op: "spawn" }).ok, "elevated protocol: spawn requires exe");
   ok(!proto.validateOperation({ op: "spawn", exe: "Game.exe", evil: true }).ok, "elevated protocol: unknown field rejected");
   ok(!proto.validateOperation({ op: "injectData", map: { metadata: {} } }).ok, "elevated protocol: injectData requires map.strings[]");
+  ok(proto.ERROR_TARGET_NOT_ALLOWED === "TARGET_NOT_ALLOWED", "elevated protocol: TARGET_NOT_ALLOWED error code exported");
+  ok(proto.validateOperation({ op: "spawn", exe: "Some Game.exe", args: [] }, { allowed: ["Some Game.exe"] }).ok, "elevated protocol: spawn exe within allowlist accepted");
+  const deniedSpawn = proto.validateOperation({ op: "spawn", exe: "C:\\Windows\\System32\\cmd.exe", args: [] }, { allowed: ["Some Game.exe"] });
+  ok(!deniedSpawn.ok && deniedSpawn.error && deniedSpawn.error.code === "TARGET_NOT_ALLOWED", "elevated protocol: spawn exe outside allowlist rejected");
+  const deniedAttach = proto.validateOperation({ op: "attach", target: "Other Game.exe" }, { allowed: ["Some Game.exe"] });
+  ok(!deniedAttach.ok && deniedAttach.error && deniedAttach.error.code === "TARGET_NOT_ALLOWED", "elevated protocol: attach target outside allowlist rejected");
+  ok(!proto.validateOperation({ op: "spawn", exe: "Some Game.exe", args: [] }).ok, "elevated protocol: spawn rejected when no allowlist configured");
 
   function makeFakeController() {
     const calls = [];
@@ -130,7 +137,8 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
     const server = new EventEmitter();
     server.path = null;
     server.listen = (t, cb) => { server.path = t; server.emit("listening"); if (typeof cb === "function") cb(); return server; };
-    server.close = (cb) => { server.emit("close"); if (typeof cb === "function") cb(); return server; };
+    server.closed = false;
+    server.close = (cb) => { server.closed = true; server.emit("close"); if (typeof cb === "function") cb(); return server; };
     let handler = null;
     const net = { createServer: (h) => { handler = h; return server; } };
     return { net, server, handler: () => handler };
@@ -167,6 +175,13 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
   fakeCtl.modules = async () => { const e = new Error("spawn failed: 0x2E4"); e.code = 740; throw e; };
   dh = await helper.dispatch({ op: "modules" });
   ok(dh.ok === false && dh.error && dh.error.code === 740, "ElevatedHelper: controller frida error mapped via describeFridaError");
+  fakeCtl.modules = async () => { const e = new Error("elevation prompt failed"); e.code = 1223; throw e; };
+  const dhUac = await helper.dispatch({ op: "modules" });
+  ok(dhUac.ok === false && dhUac.error && dhUac.error.code === 1223, "ElevatedHelper: UAC denial surfaced distinctly (1223) in dispatch error");
+  ok(/declined/i.test(String(dhUac.error && dhUac.error.message)), "ElevatedHelper: UAC denial error explains the denial");
+  fakeCtl.modules = async () => { throw helperMod.createStartupTimeoutError({}, 30000); };
+  const dhTimeout = await helper.dispatch({ op: "modules" });
+  ok(dhTimeout.ok === false && dhTimeout.error && dhTimeout.error.code === "ELEVATED_STARTUP_TIMEOUT", "ElevatedHelper: startup timeout surfaced distinctly in dispatch error");
 
   const netA = makeFakeNet();
   const hServer = new helperMod.ElevatedHelper({ controller: makeFakeController(), net: netA.net, token: "secret", version: proto.ELEVATED_PROTOCOL_VERSION });
@@ -214,6 +229,35 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
   ok(hs2.destroyed === true, "ElevatedHelper: second client connection closed");
   ok(hs1.writes.length === 1, "ElevatedHelper: first client unaffected by second client rejection");
   await hSc.stop();
+
+  // ---- Client disconnect: single-client state released + server closes (helper can exit) ----
+  const netE = makeFakeNet();
+  const hE = new helperMod.ElevatedHelper({ controller: makeFakeController(), net: netE.net, token: "secret", version: proto.ELEVATED_PROTOCOL_VERSION });
+  await hE.start();
+  const connE = makeFakeConn(); netE.handler()(connE);
+  connE.emit("data", JSON.stringify({ op: "handshake", version: proto.ELEVATED_PROTOCOL_VERSION, token: "secret" }) + "\n");
+  await sleep(20);
+  ok(connE.writes.length === 1 && JSON.parse(connE.writes[0]).ok === true, "ElevatedHelper: disconnect lifecycle: first client handshake ok");
+  ok(hE._client === connE, "ElevatedHelper: accepted client is tracked");
+  connE.emit("close");
+  await sleep(20);
+  ok(hE._client === null, "ElevatedHelper: single-client state released on disconnect");
+  ok(hE._authed === false, "ElevatedHelper: auth state released on disconnect");
+  ok(netE.server.closed === true, "ElevatedHelper: server closed after client disconnect (helper can clean up/exit)");
+  const connF = makeFakeConn(); netE.handler()(connF);
+  connF.emit("data", JSON.stringify({ op: "handshake", version: proto.ELEVATED_PROTOCOL_VERSION, token: "secret" }) + "\n");
+  await sleep(20);
+  ok(connF.writes.length === 1 && JSON.parse(connF.writes[0]).ok === true, "ElevatedHelper: a new client can handshake after the previous one disconnected");
+  await hE.stop();
+
+  const hAttach = new helperMod.ElevatedHelper({ controller: fakeCtl, net: { createServer: () => null }, token: "secret", version: proto.ELEVATED_PROTOCOL_VERSION, allowed: ["Some Game.exe"] });
+  await hAttach.dispatch({ op: "handshake", version: proto.ELEVATED_PROTOCOL_VERSION, token: "secret" });
+  const dAllowed = await hAttach.dispatch({ op: "attach", target: "Some Game.exe" });
+  ok(dAllowed.ok === true, "ElevatedHelper: attach target within allowlist accepted");
+  const callsBeforeDenied = fakeCtl.calls.length;
+  const dDenied = await hAttach.dispatch({ op: "attach", target: "C:\\Windows\\System32\\cmd.exe" });
+  ok(dDenied.ok === false && dDenied.error && dDenied.error.code === "TARGET_NOT_ALLOWED", "ElevatedHelper: attach target outside allowlist rejected");
+  ok(fakeCtl.calls.length === callsBeforeDenied, "ElevatedHelper: rejected target never reaches the controller");
 
   // ---------------- Task 2: UAC launch command + denial/timeout diagnostics ----------------
   ok(typeof helperMod.buildElevatedLaunchCommand === "function", "elevated helper: buildElevatedLaunchCommand exported");
