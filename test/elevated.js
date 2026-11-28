@@ -268,7 +268,7 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
   ok(typeof helperMod.isUacDenial === "function", "elevated helper: isUacDenial exported");
   ok(typeof helperMod.encodePsCommand === "function" && typeof helperMod.decodePsCommand === "function", "elevated helper: ps encode/decode exported");
   let buildErr = null;
-  try { helperMod.buildElevatedLaunchCommand({ helperPath: "/tmp/opencode/na-hook-helper.js", configPath: "/tmp/opencode/helper-config.json" }); } catch (e) { buildErr = e; }
+  try { helperMod.buildElevatedLaunchCommand({ helperPath: "/tmp/opencode/na-hook-helper.js", configPath: "/tmp/opencode/helper-config.json", platform: "linux" }); } catch (e) { buildErr = e; }
   ok(buildErr && /windows/i.test(buildErr.message), "UAC launcher: non-Windows platform refused");
   let launch = null;
   try { launch = helperMod.buildElevatedLaunchCommand({ helperPath: "/tmp/opencode/na-hook-helper.js", configPath: "/tmp/opencode/helper-config.json", nodePath: "C:\\Program Files\\nodejs\\node.exe", platform: "win32" }); } catch (e) { ok(false, "UAC launcher: windows command built -> " + e.message); }
@@ -327,9 +327,10 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
   let pairSeq = 0;
   const tmpRoots = [];
   function tmpDir(prefix) { const d = fsReal.mkdtempSync(pathReal.join(osReal.tmpdir(), prefix)); tmpRoots.push(d); return d; }
+  function testPipe(name) { return process.platform === "win32" ? "\\\\.\\pipe\\" + name : pathReal.join(osReal.tmpdir(), name + ".sock"); }
   async function makePair(opts = {}) {
     pairSeq++;
-    const pipe = pathReal.join(osReal.tmpdir(), "nahook-ectrl-" + process.pid + "-" + pairSeq + ".sock");
+    const pipe = testPipe("nahook-ectrl-" + process.pid + "-" + pairSeq);
     const token = "secret-" + pairSeq;
     const ctl = new FakeCtrl();
     const helper = new helperMod.ElevatedHelper({ controller: ctl, net: netReal, token, version: 1, pipe,
@@ -491,7 +492,7 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
     await P.helper.stop();
   }
   {
-    const pipe = pathReal.join(osReal.tmpdir(), "nahook-ectrl-dead-" + process.pid + ".sock");
+    const pipe = testPipe("nahook-ectrl-dead-" + process.pid);
     const ctrl = new elevatedMod.ElevatedFridaCtrl({ pipe, token: "x", workDir: tmpDir("nahook-ectrl-timeout-"), startupTimeoutMs: 200, launcher: async () => {} });
     let e2 = null; try { await ctrl.attach("Some Game.exe"); } catch (e) { e2 = e; }
     ok(e2 && e2.code === "ELEVATED_STARTUP_TIMEOUT", "remote start: connect failure becomes a startup timeout");
@@ -630,7 +631,7 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
   {
     // Elevated start failures carry user-safe next steps.
     const app = new App(tmpDir("nahook-app-"));
-    app._newElevatedCtrl = () => new elevatedMod.ElevatedFridaCtrl({ pipe: pathReal.join(osReal.tmpdir(), "nahook-none-" + process.pid + ".sock"), token: "x", workDir: tmpDir("nahook-app-w-"), gameRoot: app.gameDir, launcher: async () => { throw helperMod.createUacDenialError({}); } });
+    app._newElevatedCtrl = () => new elevatedMod.ElevatedFridaCtrl({ pipe: testPipe("nahook-none-" + process.pid), token: "x", workDir: tmpDir("nahook-app-w-"), gameRoot: app.gameDir, launcher: async () => { throw helperMod.createUacDenialError({}); } });
     const err = await (async () => { try { await app.attachTarget("Some Game.exe", { elevated: true }); return null; } catch (e) { return e; } })();
     ok(err && err.code === 1223 && /declined/i.test(err.message), "app: UAC denial explains the denial instead of a generic failure");
   }
