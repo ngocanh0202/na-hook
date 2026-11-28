@@ -137,7 +137,7 @@ function synthManifest(files) {
     } else ok(true, "scan: symlink skipped (platform denied creation)");
   }
 
-  // ================= symlink entries contribute to summaries + byte totals =================
+  // ================= symlink entries contribute to summaries, not regular-file byte totals =================
   {
     const symDir = fs.mkdtempSync(path.join(os.tmpdir(), "nahook sym2 "));
     try {
@@ -150,7 +150,7 @@ function synthManifest(files) {
         const linkSize = fs.lstatSync(alias).size;
         ok(mSym2.summary.symlinks === 1, "scan: file symlink counted in summary.symlinks");
         ok(mSym2.summary.files === 1, "scan: summary.files keeps regular-file semantics (symlink excluded from regular count)");
-        ok(mSym2.summary.total_bytes === 77 + linkSize, "scan: symlink contributes to byte totals");
+        ok(linkSize > 0 && mSym2.summary.total_bytes === 77, "scan: summary.total_bytes counts regular files only");
         ok(mSym2.summary.kinds && mSym2.summary.kinds.symlink && mSym2.summary.kinds.symlink.count === 1, "scan: symlink contributes to kind summary");
         ok(mSym2.summary.kinds && mSym2.summary.kinds.data && mSym2.summary.kinds.data.count === 1, "scan: regular file kind summary intact");
         ok(mSym2.summary.extensions && mSym2.summary.extensions[".dat"] && mSym2.summary.extensions[".dat"].count === 2, "scan: symlink contributes to extension summary");
@@ -316,6 +316,23 @@ function synthManifest(files) {
       ok(Buffer.byteLength(qtext, "utf8") <= 2000, "query: response JSON within byte budget (" + Buffer.byteLength(qtext, "utf8") + " <= 2000)");
       ok(qb.files.length >= 1, "query: at least one file returned when one fits");
       ok(qb.next_offset === qb.offset + qb.count, "query: next_offset = offset + returned count");
+    }
+
+    // byte budget: oversized previews must also shrink so paging can continue
+    {
+      const long = "x".repeat(600);
+      const kinds = ["executable", "archive", "localization", "font"];
+      const heavyFiles = [];
+      for (let i = 0; i < 40; i++) heavyFiles.push(synthFile(long + i + ".dat", long + i + ".dat", 100 + i, { kind: kinds[i % kinds.length] }));
+      const heavyManifest = synthManifest(heavyFiles);
+      heavyManifest.root = "/tmp/" + long;
+      heavyManifest.summary.extensions = Object.fromEntries(Array.from({ length: 20 }, (_, i) => ["." + i + long, { count: 1, bytes: 1 }]));
+      heavyManifest.errors = Array.from({ length: 10 }, (_, i) => ({ path: long + i, error: long }));
+      const qHeavy = inventory.queryInventory(heavyManifest, { limit: 500, maxBytes: 4000 });
+      const heavyText = JSON.stringify(qHeavy);
+      ok(Buffer.byteLength(heavyText, "utf8") <= 4000, "query: large previews are trimmed to the byte budget (" + Buffer.byteLength(heavyText, "utf8") + " <= 4000)");
+      ok(qHeavy.files.length >= 1 && qHeavy.next_offset === qHeavy.offset + qHeavy.count, "query: preview trimming preserves forward pagination");
+      ok(qHeavy.highlights.largest.total === 40 && qHeavy.errors.total === 10, "query: preview trimming preserves full-match totals");
     }
   }
 

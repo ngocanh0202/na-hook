@@ -145,8 +145,7 @@ async function scanInventory(root, options) {
   const extensions = {};
   for (const f of files) {
     const size = typeof f.size_bytes === "number" ? f.size_bytes : 0;
-    if (f.kind === "symlink") { symlinkCount++; } else { regularCount++; }
-    totalBytes += size;
+    if (f.kind === "symlink") { symlinkCount++; } else { regularCount++; totalBytes += size; }
     const k = kinds[f.kind] || (kinds[f.kind] = { count: 0, bytes: 0 });
     k.count++; k.bytes += size;
     const e = f.extension || "";
@@ -192,25 +191,25 @@ async function writeInventory(manifest, outFile) {
   return payload;
 }
 
-function boundExtensions(exts) {
+function boundExtensions(exts, max = MAX_EXTENSION_PREVIEW) {
   const out = {};
   const keys = Object.keys(exts || {}).sort();
   const sorted = keys.map((k) => [k, exts[k]]).sort((a, b) => (b[1].count || 0) - (a[1].count || 0));
-  for (const [k, v] of sorted) { if (Object.keys(out).length >= MAX_EXTENSION_PREVIEW) break; out[k] = v; }
+  for (const [k, v] of sorted) { if (Object.keys(out).length >= max) break; out[k] = v; }
   return out;
 }
 
-function boundErrors(errors) {
+function boundErrors(errors, max = MAX_ERROR_PREVIEW) {
   const list = Array.isArray(errors) ? errors : [];
-  return { total: list.length, preview: list.slice(0, MAX_ERROR_PREVIEW) };
+  return { total: list.length, preview: list.slice(0, max) };
 }
 
-function buildHighlights(files) {
+function buildHighlights(files, maxFiles = MAX_HIGHLIGHT_FILES, maxLargest = MAX_HIGHLIGHT_LARGEST) {
   const byKind = (kind) => {
     const list = files.filter((f) => String(f.kind || "").toLowerCase() === kind);
-    return { kind, total: list.length, files: list.slice(0, MAX_HIGHLIGHT_FILES).map((f) => ({ name: f.name, path: f.path, extension: f.extension, kind: f.kind, size_bytes: f.size_bytes })) };
+    return { kind, total: list.length, files: list.slice(0, maxFiles).map((f) => ({ name: f.name, path: f.path, extension: f.extension, kind: f.kind, size_bytes: f.size_bytes })) };
   };
-  const ranked = files.slice().sort((a, b) => ((b.size_bytes || 0) - (a.size_bytes || 0)) || ((a.path || "") < (b.path || "") ? -1 : (a.path || "") > (b.path || "") ? 1 : 0)).slice(0, MAX_HIGHLIGHT_LARGEST);
+  const ranked = files.slice().sort((a, b) => ((b.size_bytes || 0) - (a.size_bytes || 0)) || ((a.path || "") < (b.path || "") ? -1 : (a.path || "") > (b.path || "") ? 1 : 0)).slice(0, maxLargest);
   return {
     executables: byKind("executable"),
     archives: byKind("archive"),
@@ -249,7 +248,7 @@ function queryInventory(manifest, options) {
   const sorted = sortEntries(matches, sort);
   const page = sorted.slice(offset, offset + limit);
 
-  const build = (pageFiles) => ({
+  const build = (pageFiles, extensionLimit = MAX_EXTENSION_PREVIEW, errorLimit = MAX_ERROR_PREVIEW, highlightLimit = MAX_HIGHLIGHT_FILES, largestLimit = MAX_HIGHLIGHT_LARGEST) => ({
     schema_version: 1,
     scan_id: (manifest && manifest.scan_id) || null,
     root: (manifest && manifest.root) || null,
@@ -257,8 +256,8 @@ function queryInventory(manifest, options) {
     completed_at: (manifest && manifest.completed_at) || null,
     duration_ms: (manifest && typeof manifest.duration_ms === "number") ? manifest.duration_ms : null,
     cached: false,
-    summary: Object.assign({}, (manifest && manifest.summary) || {}, { extensions: boundExtensions((manifest && manifest.summary) ? manifest.summary.extensions : {}) }),
-    highlights: buildHighlights(matches),
+    summary: Object.assign({}, (manifest && manifest.summary) || {}, { extensions: boundExtensions((manifest && manifest.summary) ? manifest.summary.extensions : {}, extensionLimit) }),
+    highlights: buildHighlights(matches, highlightLimit, largestLimit),
     filters: { kind, extension, name_contains: nameContains, min_size: minSize, sort, offset, limit },
     total: matches.length,
     offset,
@@ -266,7 +265,7 @@ function queryInventory(manifest, options) {
     next_offset: offset + pageFiles.length,
     truncated: false,
     files: pageFiles,
-    errors: boundErrors(manifest ? manifest.errors : null),
+    errors: boundErrors(manifest ? manifest.errors : null, errorLimit),
     manifest_file: (manifest && manifest.manifest_file) || null,
   });
 
@@ -274,13 +273,22 @@ function queryInventory(manifest, options) {
   let trimmed = false;
   if (Buffer.byteLength(JSON.stringify(response), "utf8") > maxBytes) {
     trimmed = true;
-    let chosen = null;
-    for (let n = page.length; n > 0; n--) {
-      const cand = page.slice(0, n);
-      const r = build(cand);
-      if (Buffer.byteLength(JSON.stringify(r), "utf8") <= maxBytes) { chosen = cand; break; }
+    let chosen = null, emptyFallback = null;
+    const previewLevels = [
+      [MAX_EXTENSION_PREVIEW, MAX_ERROR_PREVIEW, MAX_HIGHLIGHT_FILES, MAX_HIGHLIGHT_LARGEST],
+      [0, 0, 0, 0],
+    ];
+    for (const bounds of previewLevels) {
+      for (let n = page.length; n >= 0; n--) {
+        const cand = build(page.slice(0, n), ...bounds);
+        if (Buffer.byteLength(JSON.stringify(cand), "utf8") > maxBytes) continue;
+        if (n > 0 || page.length === 0) { chosen = cand; break; }
+        if (!emptyFallback) emptyFallback = cand;
+      }
+      if (chosen) break;
     }
-    response = build(chosen || []);
+    response = chosen || emptyFallback;
+    if (!response) throw new Error("inventory response metadata exceeds maxBytes: " + maxBytes);
   }
   const count = response.files.length;
   response.count = count;
