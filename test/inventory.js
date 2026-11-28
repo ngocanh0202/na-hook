@@ -1,0 +1,281 @@
+"use strict";
+// Inventory scanner / manifest / query engine tests. Run: node test/inventory.js
+const fs = require("fs"), os = require("os"), path = require("path");
+const fsp = fs.promises;
+let pass = 0, fail = 0;
+function ok(cond, msg) { if (cond) { pass++; console.log("  ok   " + msg); } else { fail++; console.log("  FAIL " + msg); } }
+async function throwsAsync(fn) { try { await fn(); return null; } catch (e) { return e; } }
+
+const inventory = require("../src/inventory");
+
+// ---------------- temp corpus: root + nested dir with spaces and Vietnamese chars ----------------
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "nahook inv "));
+const game = path.join(root, "Phòng Thí Nghiệm");
+fs.mkdirSync(game);
+const nested = path.join(game, "Thư Mục");
+fs.mkdirSync(nested);
+const W = (n) => Buffer.alloc(n, 65);
+fs.writeFileSync(path.join(game, "Game.EXE"), W(1234));
+fs.writeFileSync(path.join(game, "engine.dll"), W(5678));
+fs.writeFileSync(path.join(game, "a.pak"), W(99));
+fs.writeFileSync(path.join(game, "Game.locres"), W(42));
+fs.writeFileSync(path.join(game, "font.TTF"), W(2048));
+fs.writeFileSync(path.join(game, "settings.json"), W(12));
+fs.writeFileSync(path.join(game, "image.png"), W(4096));
+fs.writeFileSync(path.join(game, "noextension"), W(7));
+fs.writeFileSync(path.join(game, "readme.txt"), W(33));
+fs.writeFileSync(path.join(nested, "readme.txt"), W(44));
+fs.writeFileSync(path.join(game, "zero"), Buffer.alloc(0));
+
+const EXPECTED_PATHS = ["Game.EXE","Game.locres","Thư Mục/readme.txt","a.pak","engine.dll","font.TTF","image.png","noextension","readme.txt","settings.json","zero"];
+const EXPECTED_FILES = 11;
+const EXPECTED_BYTES = 13293; // 1234+5678+99+42+2048+12+4096+7+33+44+0
+
+function synthFile(name, rel, size_bytes, extra) {
+  const e = (() => { const i = String(rel).lastIndexOf("."); return i > 0 ? String(rel).slice(i).toLowerCase() : ""; })();
+  return Object.assign({ name, path: rel, extension: e, kind: "other", size_bytes: size_bytes || 0, mtime: (extra && extra.mtime) || new Date(2026, 0, 1, 0, 0, 0).toISOString(), depth: (extra && extra.depth) || 0 }, extra || {});
+}
+function synthManifest(files) {
+  return { schema_version: 1, scan_id: "scan_synth", root: "/tmp/synth", started_at: new Date().toISOString(), completed_at: new Date().toISOString(), duration_ms: 1, summary: { files: files.length, symlinks: 0, directories: 0, total_bytes: 0, kinds: {}, extensions: {} }, directories: [], files, errors: [] };
+}
+
+(async () => {
+  // ================= Step 1: scanner + classification =================
+  const m = await inventory.scanInventory(game);
+  ok(m.schema_version === 1, "scan: schema_version is 1");
+  ok(typeof m.scan_id === "string" && m.scan_id.length > 0, "scan: random scan_id");
+  ok(m.root === game, "scan: root is the resolved absolute path");
+  ok(!isNaN(Date.parse(m.started_at)) && !isNaN(Date.parse(m.completed_at)), "scan: ISO timestamps");
+  ok(typeof m.duration_ms === "number" && m.duration_ms >= 0, "scan: duration_ms");
+  ok(JSON.stringify(m.files.map((f) => f.path)) === JSON.stringify(EXPECTED_PATHS), "scan: exact relative paths + deterministic ordering");
+  ok(m.files.length === EXPECTED_FILES, "scan: total regular-file count is " + EXPECTED_FILES);
+  ok(m.summary.files === EXPECTED_FILES, "scan: summary file count");
+  ok(m.summary.total_bytes === EXPECTED_BYTES, "scan: exact total regular-file bytes");
+  ok(m.summary.directories === 1, "scan: directory count");
+  ok(JSON.stringify(m.directories) === JSON.stringify(["Thư Mục"]), "scan: directory recorded");
+  ok(m.files.find((f) => f.path === "Game.EXE").extension === ".exe", "scan: uppercase extension lowercased to dot+lowercase");
+  ok(m.files.find((f) => f.path === "font.TTF").extension === ".ttf", "scan: font.TTF lowercased to .ttf");
+  ok(m.files.find((f) => f.path === "Game.locres").extension === ".locres", "scan: Game.locres keeps lowercase extension");
+  ok(m.files.find((f) => f.path === "noextension").extension === "", "scan: extensionless file -> empty extension");
+  ok(m.files.find((f) => f.path === "Game.EXE").kind === "executable", "scan: .exe -> executable");
+  ok(m.files.find((f) => f.path === "engine.dll").kind === "library", "scan: .dll -> library");
+  ok(m.files.find((f) => f.path === "a.pak").kind === "archive", "scan: .pak -> archive");
+  ok(m.files.find((f) => f.path === "Game.locres").kind === "localization", "scan: .locres -> localization");
+  ok(m.files.find((f) => f.path === "font.TTF").kind === "font", "scan: .ttf -> font");
+  ok(m.files.find((f) => f.path === "settings.json").kind === "config", "scan: .json -> config");
+  ok(m.files.find((f) => f.path === "image.png").kind === "media", "scan: .png -> media");
+  ok(m.files.find((f) => f.path === "noextension").kind === "other", "scan: extensionless -> other");
+  ok(m.files.find((f) => f.path === "zero").kind === "other", "scan: zero-byte file counted, kind other");
+  ok(m.files.find((f) => f.path === "readme.txt").kind === "other", "scan: .txt is unmapped -> other");
+  const reads = m.files.filter((f) => f.name === "readme.txt");
+  ok(reads.length === 2, "scan: duplicate readme.txt basenames preserved in different directories");
+  ok(reads.map((r) => r.path).sort().join("|") === "Thư Mục/readme.txt|readme.txt", "scan: duplicates keep distinct relative paths");
+  ok(m.files.find((f) => f.path === "Thư Mục/readme.txt").depth === 1, "scan: depth counts parents below the root");
+  ok(m.files.find((f) => f.path === "Game.EXE").depth === 0, "scan: root-level file depth is 0");
+  ok(fs.readdirSync(game).length === 11, "scan: no files created inside the game tree");
+
+  // ================= invalid root must reject clearly =================
+  {
+    const e = await throwsAsync(() => inventory.scanInventory(path.join(root, "missing root")));
+    ok(e instanceof Error && /not a directory/.test(e.message), "scan: invalid root rejects with a clear error");
+  }
+
+  // ================= deep directory chain (iterative, no recursion) =================
+  {
+    const deepRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nahook deep "));
+    const deepDir = path.join(deepRoot, "Deep");
+    fs.mkdirSync(deepDir);
+    let cur = deepDir;
+    for (let i = 0; i < 200; i++) { cur = path.join(cur, "d" + i); fs.mkdirSync(cur); }
+    fs.writeFileSync(path.join(cur, "deepfile"), Buffer.from("deep"));
+    const mDeep = await inventory.scanInventory(deepDir);
+    const deepEntry = mDeep.files.find((f) => f.name === "deepfile");
+    ok(!!deepEntry && deepEntry.depth === 200, "scan: deep chain (200 levels) completed iteratively, depth correct");
+    fs.rmSync(deepRoot, { recursive: true, force: true });
+  }
+
+  // ================= bounded concurrency: max simultaneous lstat never exceeds worker count =================
+  {
+    const origLstat = fsp.lstat;
+    let active = 0, maxActive = 0;
+    fsp.lstat = async function (...args) { active++; maxActive = Math.max(maxActive, active); try { return await origLstat.apply(fsp, args); } finally { active--; } };
+    try {
+      const mc = await inventory.scanInventory(game, { concurrency: 2 });
+      ok(maxActive <= 2, "scan: max simultaneous lstat (" + maxActive + ") never exceeds concurrency 2");
+      ok(mc.files.length > 0, "scan: bounded concurrency scan works");
+    } finally { fsp.lstat = origLstat; }
+    const md8 = await inventory.scanInventory(game, { concurrency: 8 });
+    ok(md8.files.length > 0, "scan: default/bounded concurrency scan works");
+  }
+
+  // ================= symlink handling =================
+  {
+    const extDir = fs.mkdtempSync(path.join(os.tmpdir(), "nahook ext "));
+    fs.writeFileSync(path.join(extDir, "marker.txt"), "hello");
+    const linkGame = path.join(root, "Link Game");
+    fs.mkdirSync(linkGame);
+    fs.writeFileSync(path.join(linkGame, "Game.exe"), W(10));
+    let linked = true;
+    try { fs.symlinkSync(extDir, path.join(linkGame, "Game")); } catch (e) { linked = false; }
+    if (linked) {
+      const mLink = await inventory.scanInventory(linkGame);
+      ok(!mLink.files.some((f) => f.path === "Game/marker.txt"), "scan: symlink target contents are not scanned");
+      const linkEntry = mLink.files.find((f) => f.path === "Game");
+      ok(!!linkEntry && linkEntry.kind === "symlink", "scan: symlink recorded as kind symlink");
+      ok(mLink.summary.symlinks === 1, "scan: symlink counted in summary");
+    } else ok(true, "scan: symlink skipped (platform denied creation)");
+  }
+
+  // ================= per-entry errors are recorded, scan continues =================
+  let mErr = null;
+  {
+    const badDir = path.join(game, "Thư Mục");
+    const origReaddir = fsp.readdir;
+    let stubbed = false;
+    try {
+      fsp.readdir = async function (p, opts) {
+        if (String(p) === badDir) { const e = new Error("ENOENT: no such file or directory"); e.code = "ENOENT"; throw e; }
+        return origReaddir.call(fsp, p, opts);
+      };
+      stubbed = true;
+      mErr = await inventory.scanInventory(game);
+      ok(mErr.errors && mErr.errors.length === 1, "scan: readdir error recorded as error, not thrown");
+      ok(mErr.errors && mErr.errors[0] && mErr.errors[0].path === "Thư Mục", "scan: error record keeps relative path");
+      ok(mErr.files.length === 10, "scan: scan continues after per-entry error");
+    } finally { if (stubbed) fsp.readdir = origReaddir; }
+  }
+
+  // ================= writeInventory: atomic, complete, parseable =================
+  {
+    const work = path.join(root, "work dir");
+    fs.mkdirSync(work);
+    const outFile = path.join(work, "inventory.json");
+    const written = await inventory.writeInventory(m, outFile);
+    ok(written.manifest_file === outFile, "write: manifest written with manifest_file set");
+    const parsed = JSON.parse(fs.readFileSync(outFile, "utf8"));
+    ok(parsed.scan_id === m.scan_id && parsed.files.length === EXPECTED_FILES, "write: complete manifest written, parseable JSON");
+    ok(fs.readdirSync(work).filter((f) => f.indexOf("inventory.json.tmp") === 0).length === 0, "write: no temporary file left behind");
+  }
+
+  // ================= query engine =================
+  {
+    // kind filter, case-insensitive
+    let q = await inventory.queryInventory(m, { kind: "EXECUTABLE" });
+    ok(q.total === 1 && q.count === 1 && q.files[0].path === "Game.EXE", "query: kind filter is case-insensitive");
+    q = await inventory.queryInventory(m, { kind: "Executable" });
+    ok(q.total === 1, "query: kind filter matches kind name");
+
+    // extension with/without dot, case-insensitive
+    q = await inventory.queryInventory(m, { extension: "pak" });
+    ok(q.total === 1 && q.files[0].path === "a.pak", "query: extension without dot matches");
+    q = await inventory.queryInventory(m, { extension: ".PAK" });
+    ok(q.total === 1 && q.files[0].path === "a.pak", "query: extension with dot + uppercase matches");
+    q = await inventory.queryInventory(m, { extension: ".PNG" });
+    ok(q.total === 1 && q.files[0].path === "image.png", "query: extension case-insensitive");
+
+    // name_contains: case-insensitive substring
+    q = await inventory.queryInventory(m, { name_contains: "readme" });
+    ok(q.total === 2, "query: name_contains substring finds duplicates");
+    q = await inventory.queryInventory(m, { name_contains: "README" });
+    ok(q.total === 2, "query: name_contains is case-insensitive");
+
+    // min_size inclusive
+    q = await inventory.queryInventory(m, { min_size: 4096 });
+    ok(q.total === 2, "query: min_size inclusive (4096 + 5678)");
+    ok(q.files.some((f) => f.path === "image.png"), "query: min_size includes exactly-sized file");
+
+    // default sort + totals
+    q = await inventory.queryInventory(m);
+    ok(q.total === EXPECTED_FILES && q.count === EXPECTED_FILES, "query: default query over full manifest");
+    ok(q.files[0].path === "engine.dll", "query: default sort is size_desc (largest first)");
+
+    // sort by path
+    q = await inventory.queryInventory(m, { sort: "path" });
+    ok(JSON.stringify(q.files.map((f) => f.path)) === JSON.stringify(EXPECTED_PATHS), "query: sort path is deterministic");
+
+    // sort by name with relative-path tie-break
+    q = await inventory.queryInventory(m, { sort: "name" });
+    const readmes = q.files.filter((f) => f.name === "readme.txt");
+    ok(readmes[0].path === "Thư Mục/readme.txt", "query: sort name breaks ties by relative path");
+
+    // sort by mtime_desc with relative-path tie-break
+    {
+      const fm = synthFile("b.txt", "b.txt", 5, { mtime: "2026-01-02T00:00:00.000Z" });
+      const fa = synthFile("a.txt", "a.txt", 5, { mtime: "2026-01-02T00:00:00.000Z" });
+      const newer = synthFile("c.txt", "c.txt", 5, { mtime: "2026-06-01T00:00:00.000Z" });
+      const mq = synthManifest([fm, fa, newer]);
+      const qr = await inventory.queryInventory(mq, { sort: "mtime_desc" });
+      ok(qr.files[0].path === "c.txt" && qr.files[1].path === "a.txt" && qr.files[2].path === "b.txt", "query: mtime_desc sorts by mtime, ties by path");
+    }
+
+    // paging: three pages, no skipping / overlap
+    {
+      const files7 = [
+        synthFile("f1.txt", "f1.txt", 7, { kind: "config" }),
+        synthFile("f2.txt", "d1/f2.txt", 8, { kind: "data" }),
+        synthFile("f3.txt", "d2/f3.txt", 9, { kind: "config" }),
+        synthFile("f4.txt", "f4.txt", 10, { kind: "data" }),
+        synthFile("f5.txt", "d3/f5.txt", 11, { kind: "config" }),
+        synthFile("f6.txt", "f6.txt", 12, { kind: "data" }),
+        synthFile("f7.txt", "d4/f7.txt", 13, { kind: "config" }),
+      ];
+      const man7 = synthManifest(files7);
+      const p1 = await inventory.queryInventory(man7, { limit: 3 });
+      ok(p1.total === 7 && p1.count === 3 && p1.next_offset === 3, "query: page 1 -> total/count/next_offset");
+      const p2 = await inventory.queryInventory(man7, { offset: 3, limit: 3 });
+      ok(p2.count === 3 && p2.next_offset === 6, "query: page 2 continues without skipping");
+      const p3 = await inventory.queryInventory(man7, { offset: 6, limit: 3 });
+      ok(p3.count === 1 && p3.next_offset === 7, "query: page 3 returns the remainder");
+      ok(p3.files[0].path === "f1.txt", "query: pages do not overlap or skip entries");
+    }
+
+    // option validation
+    ok((await throwsAsync(() => inventory.queryInventory(synthManifest([]), { offset: -1 }))) instanceof Error, "query: negative offset rejected");
+    ok((await throwsAsync(() => inventory.queryInventory(synthManifest([]), { offset: 1.5 }))) instanceof Error, "query: fractional offset rejected");
+    ok((await throwsAsync(() => inventory.queryInventory(synthManifest([]), { limit: 0 }))) instanceof Error, "query: limit 0 rejected");
+    ok((await throwsAsync(() => inventory.queryInventory(synthManifest([]), { limit: 501 }))) instanceof Error, "query: limit 501 rejected");
+    ok(!(await throwsAsync(() => inventory.queryInventory(synthManifest([]), { limit: 500 }))), "query: limit 500 accepted");
+    ok(!(await throwsAsync(() => inventory.queryInventory(synthManifest([]), { limit: 1 }))), "query: limit 1 accepted");
+    ok(!(await throwsAsync(() => inventory.queryInventory(synthManifest([]), { offset: 0 }))), "query: offset 0 accepted");
+    ok((await throwsAsync(() => inventory.queryInventory(synthManifest([]), { sort: "bogus" }))) instanceof Error, "query: unknown sort rejected");
+
+    // highlights
+    {
+      const qh = await inventory.queryInventory(m);
+      ok(qh.highlights && qh.highlights.executables && qh.highlights.executables.total === 1, "query: highlights executables total");
+      ok(qh.highlights && qh.highlights.archives && qh.highlights.archives.total === 1, "query: highlights archives total");
+      ok(qh.highlights && qh.highlights.localization && qh.highlights.localization.total === 1, "query: highlights localization total");
+      ok(qh.highlights && qh.highlights.fonts && qh.highlights.fonts.total === 1, "query: highlights fonts total");
+      ok(qh.highlights && Array.isArray(qh.highlights.largest.files) && qh.highlights.largest.files.length > 0, "query: highlights largest files");
+      ok(qh.highlights.largest.files[0].path === "engine.dll", "query: largest highlight is the biggest file");
+      ok(qh.highlights.largest.files.length <= 10, "query: largest highlight bounded to 10");
+    }
+
+    // error + extension previews do not change the full manifest
+    {
+      const qe = await inventory.queryInventory(mErr, { limit: 10 });
+      ok(qe.errors && qe.errors.total === 1 && qe.errors.preview && qe.errors.preview.length === 1, "query: errors preview bounded with total");
+      ok(mErr.errors && mErr.errors.length === 1, "query: full manifest errors stay intact");
+      ok(qe.summary && qe.summary.extensions && typeof qe.summary.extensions === "object", "query: summary extensions preview present");
+    }
+
+    // byte budget: long names, small budget, valid JSON within budget, at least one file when one fits
+    {
+      const longEntries = [];
+      for (let i = 0; i < 5; i++) {
+        const nm = "VeryLongFileNameForTestingPurposes_2026_" + i + ".dat";
+        longEntries.push(synthFile(nm, "L1/L2/L3/L4/L5/" + nm, 1000 + i, { kind: "data", depth: 5 }));
+      }
+      const longManifest = synthManifest(longEntries);
+      const qb = await inventory.queryInventory(longManifest, { limit: 500, maxBytes: 2000 });
+      const qtext = JSON.stringify(qb);
+      ok(Buffer.byteLength(qtext, "utf8") <= 2000, "query: response JSON within byte budget (" + Buffer.byteLength(qtext, "utf8") + " <= 2000)");
+      ok(qb.files.length >= 1, "query: at least one file returned when one fits");
+      ok(qb.next_offset === qb.offset + qb.count, "query: next_offset = offset + returned count");
+    }
+  }
+
+  fs.rmSync(root, { recursive: true, force: true });
+  console.log("\n" + pass + " passed, " + fail + " failed");
+  process.exit(fail ? 1 : 0);
+})().catch((e) => { console.log("  FAIL " + (e.stack || e)); process.exit(1); });
