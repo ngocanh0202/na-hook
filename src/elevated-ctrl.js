@@ -273,7 +273,8 @@ class ElevatedFridaCtrl extends FridaCtrl {
 
   /** The initial spawn/attach is part of startup: if it fails, tear down broker AND helper. */
   async _initialOperation(frame) {
-    try { return await this._request(frame); } catch (e) { this._teardown(); throw e; }
+    // Startup must settle even when the authenticated helper never answers Frida spawn/attach.
+    try { return await this._request(frame, { timeoutMs: this.startupTimeoutMs }); } catch (e) { this._teardown(); throw e; }
   }
 
   async attach(target) {
@@ -360,12 +361,15 @@ class ElevatedFridaCtrl extends FridaCtrl {
 
   async injectData(mapData, encMode = "utf8", filePath = null) {
     if (!this.session) throw new Error("not attached. use /attach or /spawn first.");
-    flattenMap(mapData); // validate the schema on the normal side before sending any data
     if (encMode !== "utf8" && encMode !== "utf16") throw new Error("encoding must be utf8 or utf16");
-    const lim = proto.validateMapLimits(mapData); // size limits BEFORE flattening/stringifying
+    const lim = proto.validateMapLimits(mapData); // reject oversized entry lists before flattening
     if (!lim.ok) { const err = new Error(lim.error.message); err.code = lim.error.code; throw err; }
+    flattenMap(mapData); // retain the local controller's schema validation and usable-entry semantics
+    // Only injection data crosses IPC. Metadata and per-entry extras can be arbitrarily large and
+    // are irrelevant to buildInjectScript, so never allocate an encoded frame containing them.
+    const wireMap = { strings: mapData.strings.map((s) => ({ key: s.key, value: s.value })) };
     this.misses = []; this._missSeen = new Set(); // reset ordering mirrors the real controller
-    const count = await this._request({ op: "injectData", map: mapData, enc: encMode });
+    const count = await this._request({ op: "injectData", map: wireMap, enc: encMode });
     this.injected = { file: filePath || null, count, enc: encMode };
     return count;
   }

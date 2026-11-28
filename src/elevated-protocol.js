@@ -153,7 +153,9 @@ function validateOperation(request, { allowed } = {}) {
     if (!lim.ok) return lim;
     let enc = "utf8";
     if ("enc" in req) { if (req.enc !== "utf8" && req.enc !== "utf16") return badParams("injectData enc must be utf8 or utf16"); enc = req.enc; }
-    params.map = req.map; params.enc = enc;
+    // Strip local-file metadata and per-entry extras before the controller or script builder.
+    params.map = { strings: req.map.strings.map((s) => ({ key: s.key, value: s.value })) };
+    params.enc = enc;
   } else if (op === "mountUnreal") {
     if (typeof req.paksDir !== "string" || !req.paksDir.trim()) return badParams("mountUnreal requires paksDir");
     if (!Array.isArray(req.vfiles) || req.vfiles.some((v) => !isPlainObject(v) || typeof v.name !== "string" || typeof v.real !== "string")) {

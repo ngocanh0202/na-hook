@@ -240,5 +240,11 @@ covering the handshake and a helper first-connection watchdog; PowerShell-side U
 multibyte frames; remote reset ordering parity and `injected` cleared on disconnect; `/stop`,
 `/detach`, `frida_stop`, `frida_detach` exposed; inventory previews shrink before the page empties
 so paging always advances. `node test/elevated.js` now also runs as its own CI step.
-Deferred minor: the handshake `pkg` field is type-checked but not enforced against an expected
-package version. Live Windows/UAC validation remains on the manual checklist.
+Follow-up review confirmed all four Critical findings fixed and found two remaining Important gaps.
+A second RED→GREEN pass bounds the initial Frida operation with `startupTimeoutMs` (including guard
+and broker cleanup), validates entry-count limits before flattening, and sanitizes IPC/controller
+payloads to `{strings:[{key,value}]}` so metadata and per-entry extras cannot bypass map limits or
+create oversized frames. `node test/elevated.js` covers these regressions.
+Deferred minors: the handshake `pkg` field is type-checked but not enforced against an expected
+package version; malformed `hookExports` input can clear broker capture state before helper-side
+parameter rejection. Live Windows/UAC validation remains on the manual checklist.

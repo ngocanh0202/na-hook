@@ -678,6 +678,43 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
     await hMap.dispatch({ op: "handshake", version: 1, token: "secret" });
     const dMap = await hMap.dispatch({ op: "injectData", map: tooBig });
     ok(!dMap.ok && dMap.error.code === "MAP_TOO_LARGE", "helper: an oversized translation map is rejected before the controller");
+
+    // A length rejection must happen before flattenMap iterates the entries or any frame is encoded.
+    const cLimits = new elevatedMod.ElevatedFridaCtrl({ workDir: tmpDir("nahook-map-limit-") });
+    cLimits.session = { remote: true };
+    const rejectedFrames = [];
+    cLimits._client = { write: (s) => rejectedFrames.push(s), end: () => {}, destroy: () => {} };
+    const manyStrings = Array.from({ length: proto.ELEVATED_MAP_MAX_ENTRIES + 1 }, () => ({ key: "a", value: "b" }));
+    let flattenIterations = 0;
+    const originalIterator = manyStrings[Symbol.iterator];
+    manyStrings[Symbol.iterator] = function () { flattenIterations++; return originalIterator.call(this); };
+    const mapErr = await throwsAsync2(() => cLimits.injectData({ strings: manyStrings }));
+    ok(mapErr && mapErr.code === "MAP_TOO_LARGE" && flattenIterations === 0 && rejectedFrames.length === 0, "normal map: oversized entries are rejected before flattening or encoding");
+
+    // Metadata and per-entry extras are local-file concerns; only key/value pairs cross IPC.
+    const cPayload = new elevatedMod.ElevatedFridaCtrl({ workDir: tmpDir("nahook-map-payload-") });
+    cPayload.session = { remote: true };
+    const sentFrames = [];
+    cPayload._client = {
+      write: (s) => { sentFrames.push(s); setImmediate(() => cPayload._onData(Buffer.from(JSON.stringify({ ok: true, result: 1 }) + "\n", "utf8"))); },
+      end: () => {}, destroy: () => {},
+    };
+    const withMetadata = {
+      metadata: "m".repeat(proto.ELEVATED_MAP_MAX_BYTES + 1),
+      extra: "not part of injection",
+      strings: [{ key: "A", value: "B", extra: "x".repeat(1024) }],
+    };
+    const injectedCount = await cPayload.injectData(withMetadata);
+    const sent = sentFrames.length ? JSON.parse(sentFrames[0]) : null;
+    ok(injectedCount === 1 && sent && JSON.stringify(sent.map) === JSON.stringify({ strings: [{ key: "A", value: "B" }] }), "normal map: IPC strips metadata and per-entry extra fields");
+    ok(sentFrames.length === 1 && Buffer.byteLength(sentFrames[0], "utf8") < 1024, "normal map: oversized metadata cannot create an oversized IPC frame");
+
+    // A direct/malicious client gets the same sanitized controller payload helper-side.
+    let helperReceived = null;
+    const hSanitize = new helperMod.ElevatedHelper({ controller: { injectData: async (map) => { helperReceived = map; return 1; } }, net: { createServer: () => null }, token: "secret", version: 1 });
+    await hSanitize.dispatch({ op: "handshake", version: 1, token: "secret" });
+    await hSanitize.dispatch({ op: "injectData", map: { metadata: { huge: "ignored" }, strings: [{ key: "A", value: "B", extra: "ignored" }] } });
+    ok(JSON.stringify(helperReceived) === JSON.stringify({ strings: [{ key: "A", value: "B" }] }), "helper map: metadata and per-entry extras never reach the controller");
   }
 
   // I5: UTF-8 multibyte frames split at every byte, both directions
@@ -714,6 +751,20 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
     await hW.start();
     await sleep(140);
     ok(netW.server.closed === true, "helper: no broker within the connection watchdog -> the server closes (helper can exit)");
+  }
+
+  // I2: the initial Frida operation inherits the bounded startup policy.
+  {
+    const cStart = new elevatedMod.ElevatedFridaCtrl({ workDir: tmpDir("nahook-start-timeout-"), startupTimeoutMs: 25 });
+    cStart._startSession = async () => {}; // handshake already succeeded; isolate the initial attach response
+    cStart._client = { write: () => {}, end: () => {}, destroy: () => {} };
+    const outcome = await Promise.race([
+      throwsAsync2(() => cStart.attach("Some Game.exe")),
+      sleep(250).then(() => new Error("test watchdog: initial attach remained unsettled")),
+    ]);
+    ok(outcome && outcome.code === "ELEVATED_STARTUP_TIMEOUT", "initial op timeout: an unanswered attach rejects instead of hanging");
+    ok(cStart._client === null && cStart.session === null && cStart._starting === false, "initial op timeout: broker state and the start guard are cleaned up");
+    cStart._teardown();
   }
 
   // C4: initial Frida operation failure cleans up broker AND helper
