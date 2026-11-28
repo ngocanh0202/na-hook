@@ -418,6 +418,41 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
     await P.helper.stop();
   }
 
+  // -- helper-side start failure: no stale broker or controller execution --
+  {
+    const P = await makePair();
+    let startErr = null;
+    try { await P.ctrl.attach("Other Game.exe"); } catch (e) { startErr = e; }
+    ok(startErr && startErr.code === "TARGET_NOT_ALLOWED", "remote start failure: helper target policy is surfaced");
+    ok(P.ctl.calls.length === 0, "remote start failure: rejected target never reaches the controller");
+    ok(P.ctrl.session === null && P.ctrl._client === null, "remote start failure: broker closes instead of leaving stale session state");
+    await P.ctrl.stop(); await P.helper.stop();
+
+    const P2 = await makePair();
+    startErr = null;
+    try { await P2.ctrl.spawn("Other Game.exe", ["-different"]); } catch (e) { startErr = e; }
+    ok(startErr && startErr.code === "TARGET_NOT_ALLOWED", "remote spawn failure: helper target policy is surfaced");
+    ok(P2.ctrl.session === null && P2.ctrl._client === null, "remote spawn failure: broker closes instead of leaving stale session state");
+    await P2.ctrl.stop(); await P2.helper.stop();
+  }
+
+  // -- concurrent starts: the startup window is already an active-session state --
+  {
+    let launches = 0;
+    const P = await makePair({ launcher: async () => { launches++; await sleep(40); } });
+    const first = P.ctrl.attach("Some Game.exe").then((pid) => ({ pid }), (error) => ({ error }));
+    await sleep(5);
+    let busy = null;
+    try { await P.ctrl.attach("Some Game.exe"); } catch (e) { busy = e; }
+    const firstResult = await first;
+    ok(busy && /already active/i.test(busy.message), "remote concurrent start: second request rejected while the first is starting");
+    ok(launches === 1, "remote concurrent start: rejected request does not launch another helper");
+    ok(firstResult.pid === 4242 && !!P.ctrl.session, "remote concurrent start: rejection does not tear down the original start");
+    await P.ctrl.stop();
+    if (P.helper._client) P.helper._client.destroy();
+    await P.helper.stop();
+  }
+
   // -- unexpected target detach: final event + helper closes, broker retains state --
   {
     const P = await makePair();

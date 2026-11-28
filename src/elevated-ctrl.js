@@ -52,6 +52,7 @@ class ElevatedFridaCtrl extends FridaCtrl {
     this._chain = Promise.resolve();
     this._detachWaiters = [];
     this._closing = false;
+    this._starting = false;
   }
 
   // ---------------- session startup (config + UAC launch + connect) ----------------
@@ -239,26 +240,46 @@ class ElevatedFridaCtrl extends FridaCtrl {
   // ---------------- FridaCtrl-compatible operations ----------------
 
   async attach(target) {
-    if (this.session) throw new Error("an elevated session is already active; stop/detach it before starting another target");
+    if (this.session || this._starting) throw new Error("an elevated session is already active; stop/detach it before starting another target");
     const name = String(target);
-    await this._startSession({ kind: "attach", target: name });
-    const pid = await this._request({ op: "attach", target: name });
-    this.session = { remote: true };
-    this.pid = typeof pid === "number" ? pid : null;
-    this.target_name = name;
-    this._spawned = false;
-    return this.pid;
+    this._starting = true;
+    try {
+      await this._startSession({ kind: "attach", target: name });
+      const pid = await this._request({ op: "attach", target: name });
+      this.session = { remote: true };
+      this.pid = typeof pid === "number" ? pid : null;
+      this.target_name = name;
+      this._spawned = false;
+      return this.pid;
+    } catch (e) {
+      // A helper-side Frida/target failure happens after authentication, so it needs
+      // the same broker cleanup as launch, connect, and handshake failures.
+      this._removeConfig();
+      this._teardown();
+      throw e;
+    } finally {
+      this._starting = false;
+    }
   }
 
   async spawn(exe, args = []) {
-    if (this.session) throw new Error("an elevated session is already active; stop/detach it before starting another target");
-    await this._startSession({ kind: "spawn", target: exe, args });
-    const pid = await this._request({ op: "spawn", exe, args });
-    this.session = { remote: true };
-    this.pid = typeof pid === "number" ? pid : null;
-    this.target_name = path.basename(exe);
-    this._spawned = true;
-    return this.pid;
+    if (this.session || this._starting) throw new Error("an elevated session is already active; stop/detach it before starting another target");
+    this._starting = true;
+    try {
+      await this._startSession({ kind: "spawn", target: exe, args });
+      const pid = await this._request({ op: "spawn", exe, args });
+      this.session = { remote: true };
+      this.pid = typeof pid === "number" ? pid : null;
+      this.target_name = path.basename(exe);
+      this._spawned = true;
+      return this.pid;
+    } catch (e) {
+      this._removeConfig();
+      this._teardown();
+      throw e;
+    } finally {
+      this._starting = false;
+    }
   }
 
   async resume() { await this._request({ op: "resume" }); }
