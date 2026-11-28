@@ -76,10 +76,12 @@ const TOOLS = [
       sort: { type: "string", enum: ["size_desc", "path", "name", "mtime_desc"], description: "Sort order (default size_desc); relative path is the deterministic tie-breaker" } }),
 
   // ---- Frida session ----
-  T("frida_attach", "Attach Frida to a running process by name or PID.",
-    { target: { type: "string", description: "Process name or PID" } }, ["target"]),
-  T("frida_spawn", "Launch a game with Frida injected. The process starts PAUSED: call load_hook next, then frida_resume.",
-    { exe: { type: "string", description: "Path to the game exe" }, args: { type: "array", items: { type: "string" }, description: "Extra launch args" } }, ["exe"]),
+  T("frida_attach", "Attach Frida to a running process by name or PID. Default is the ordinary local session; elevated:true (only when the USER explicitly asks, offline games without anti-cheat) starts the UAC-elevated helper locked to this target.",
+    { target: { type: "string", description: "Process name or PID" },
+      elevated: { type: "boolean", description: "Explicit UAC elevation for this target (Windows; a UAC prompt is shown; default false)" } }, ["target"]),
+  T("frida_spawn", "Launch a game with Frida injected. The process starts PAUSED: call load_hook next, then frida_resume. elevated:true (explicit user request only) uses the UAC-elevated helper locked to this exe.",
+    { exe: { type: "string", description: "Path to the game exe" }, args: { type: "array", items: { type: "string" }, description: "Extra launch args" },
+      elevated: { type: "boolean", description: "Explicit UAC elevation for this target (Windows; a UAC prompt is shown; default false)" } }, ["exe"]),
   T("frida_resume", "Resume a spawned (paused) process. Call AFTER load_hook / hook_exports.", {}),
   T("list_modules", "List loaded modules of the attached process.", {}),
   T("load_hook",
@@ -185,12 +187,11 @@ async function handleTool(app, name, args){
       });
       console.log(JSON.stringify(resp)); // compact: queryInventory already trimmed to the byte budget; pretty-print could push delivery over the final budget and get truncated mid-JSON
     });
-    case "frida_attach": return captureText(() => app.cmd_attach(q(need("target"))));
+    case "frida_attach": return captureText(() => app.attachTarget(q(need("target")), { elevated: args.elevated === true }));
     case "frida_spawn":  return captureText(async () => {
       const exe = app._resolve(need("exe"));
       if (!fs.existsSync(exe)) throw new Error("no file: " + exe);
-      const pid = await app.fc.spawn(exe, args.args || []);
-      console.log("spawned (paused) " + path.basename(exe) + " (pid " + pid + ")");
+      await app.spawnGame(exe, args.args || [], { elevated: args.elevated === true });
       console.log("next: load_hook (or hook_exports), then frida_resume");
     });
     case "frida_resume": return captureText(() => app.cmd_resume());
@@ -252,7 +253,7 @@ function runMcpServer(){
           protocolVersion: pv,
           capabilities: { tools: { listChanged: false } },
           serverInfo: SERVER_INFO,
-          instructions: "na-hook: translate offline Windows games. Workflow: 1) game_profile (or game_inventory {dir?} when you need the full file map: bounded JSON + cached snapshot, page with offset/limit and filter with kind/extension/name_contains/min_size/sort; refresh=true only when files changed). 2) frida_spawn (or frida_attach) -> load_hook -> frida_resume; ask the HUMAN to play through menus/dialogue, then get_captures. 3) export_translations out_file=translations.json (merges, never loses values). 4) Loop: translation_batch -> translate (keep every tag/placeholder of `key`, follow the glossary, add new names/terms via translation_apply glossary) -> translation_apply (resend rejected entries). Then validate_translations. Run font_check: missing Vietnamese glyphs = boxes in game. 5) translate_inject; ask the human to check in-game; get_captures source=untranslated -> export_translations source=untranslated -> translate -> translate_inject again. 6) Play without Frida: native_build (human runs build.bat once, then play.bat). Unreal: unreal_extract -> unreal_import -> translate -> unreal_build -> unreal_mount (Frida, before frida_resume) or native_build. Nothing is ever written into the game folder; all files live in the work dir. Fonts without Vietnamese glyphs show boxes: report it, na-hook cannot fix fonts. Never use on games with anti-cheat. Frida status: " + (isFridaOk() ? "ok" : "NOT INSTALLED (static + translation-file + DLL proxy tools still work)") + ".",
+          instructions: "na-hook: translate offline Windows games. Workflow: 1) game_profile (or game_inventory {dir?} when you need the full file map: bounded JSON + cached snapshot, page with offset/limit and filter with kind/extension/name_contains/min_size/sort; refresh=true only when files changed). 2) frida_spawn (or frida_attach) -> load_hook -> frida_resume; ask the HUMAN to play through menus/dialogue, then get_captures. 3) export_translations out_file=translations.json (merges, never loses values). 4) Loop: translation_batch -> translate (keep every tag/placeholder of `key`, follow the glossary, add new names/terms via translation_apply glossary) -> translation_apply (resend rejected entries). Then validate_translations. Run font_check: missing Vietnamese glyphs = boxes in game. 5) translate_inject; ask the human to check in-game; get_captures source=untranslated -> export_translations source=untranslated -> translate -> translate_inject again. 6) Play without Frida: native_build (human runs build.bat once, then play.bat). Unreal: unreal_extract -> unreal_import -> translate -> unreal_build -> unreal_mount (Frida, before frida_resume) or native_build. Nothing is ever written into the game folder; all files live in the work dir. Fonts without Vietnamese glyphs show boxes: report it, na-hook cannot fix fonts. Never use on games with anti-cheat. Elevation: only when the USER explicitly asks, frida_spawn/frida_attach accept elevated:true — a Windows UAC prompt appears, the elevated helper is locked to that one target and exits with the session, and OpenCode/the MCP server stay unelevated; error 740 on an ordinary start means retry with elevated:true after user approval, 1223 means the user declined UAC. Frida status: " + (isFridaOk() ? "ok" : "NOT INSTALLED (static + translation-file + DLL proxy tools still work)") + ".",
         });
         return;
       }

@@ -210,4 +210,20 @@ git commit -m "feat: wire elevated frida helper into workflow"
 
 ## Execution status
 
-The design has been committed at `84751e0`. User approval was given by requesting the design commit and branch push before implementation. The plans above are pending implementation execution.
+The design has been committed at `84751e0`. User approval was given by requesting the design commit and branch push before implementation.
+
+- Task 1 (Frida diagnostics + injectData): complete (`907f2c4`).
+- Task 2 (protocol + helper + UAC launcher): complete (`8f49e5b`), hardened in `a15ed58`
+  (spawn/attach target allowlist fail-closed, client disconnect cleanup, distinct UAC/timeout errors).
+- Task 3 (remote controller `ElevatedFridaCtrl` + broker lifecycle): complete (`7b83081`) —
+  real-socket integration tests with an in-process helper, incremental capture/miss/event forwarding,
+  detach notifications, retained state after session end, UAC denial/timeout/bad-token handling,
+  mount path policy enforced on BOTH sides.
+- Task 4 (MCP/CLI orchestration + docs): complete — `App.attachTarget`/`spawnGame` with explicit
+  `{elevated}`, one-target-session policy, `/attach` and `/spawn --elevated` (quote-aware),
+  MCP `elevated` boolean + instructions, README (UAC section + manual Windows checklist) and
+  workflow skill approval step.
+- Test status: `node test/elevated.js` 171/171, `npm test` 370/370.
+  `test/elevated.js` stays a standalone runner (per Task 4 step 4: the root test command is not
+  modified for a file that is not part of the standard suite).
+- Remaining: the manual Windows/UAC release checklist in the design (cannot run on Linux).

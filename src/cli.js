@@ -4,6 +4,7 @@ const readline=require("readline");
 const detect=require("./detect");
 const pe=require("./pe");
 const {FridaCtrl,loadFrida,isFridaOk}=require("./frida-ctrl");
+const {ElevatedFridaCtrl}=require("./elevated-ctrl");
 const auto=require("./autocomplete");
 const {spawnSync}=require("child_process");
 const mcp=require("./mcp-server");
@@ -34,8 +35,10 @@ Available commands:
   /pe <file>                   PE info + import table of an exe/dll
   /strings <file> [minlen]     Extract ASCII/UTF16 strings from any file
 
-  /attach <name|pid>           Attach Frida to a running process
-  /spawn <exe> [args...]       Launch a game with Frida injected (paused)
+  /attach <name|pid> [--elevated]
+                               Attach Frida to a running process (--elevated: UAC helper, offline games only)
+  /spawn <exe> [args...] [--elevated]
+                               Launch a game with Frida injected (paused; --elevated: UAC helper)
   /resume                      Resume a spawned (paused) process
   /modules                     List loaded modules of the attached process
 
@@ -406,16 +409,51 @@ class App{
   }
 
   // ---- dynamic commands -------------------------------------------
+  /** Factory for the elevated remote controller (tests override this to inject the helper transport). */
+  _newElevatedCtrl(){
+    return new ElevatedFridaCtrl({ workDir:this.workDir, gameRoot:this.gameDir, pkg:require("../package.json").version });
+  }
+  /**
+   * One target session per App, elevation is explicit only:
+   * elevated:true  -> a fresh elevated helper + remote controller;
+   * default        -> the local FridaCtrl (a retained remote controller is replaced by a fresh local one).
+   * Never kills/swaps an ACTIVE target: the caller must stop/detach it first.
+   */
+  _selectController(elevated){
+    if(this.fc.session) throw new Error("a target session is already active; stop/detach it before starting another target");
+    const remote=this.fc instanceof ElevatedFridaCtrl;
+    if(elevated) this.fc=this._newElevatedCtrl();
+    else if(remote) this.fc=new FridaCtrl();
+    return this.fc;
+  }
+  async attachTarget(target,{elevated=false}={}){
+    const fc=this._selectController(elevated);
+    const pid=await fc.attach(target);
+    console.log(green("attached to ")+target+" (pid "+pid+")"+(elevated?dim("  [elevated helper]"):""));
+    return pid;
+  }
+  async spawnGame(exe,args=[],{elevated=false}={}){
+    const fc=this._selectController(elevated);
+    const pid=await fc.spawn(exe,args);
+    console.log(green("spawned (paused) ")+path.basename(exe)+" (pid "+pid+")"+(elevated?dim("  [elevated helper]"):""));
+    console.log(dim("load a hook with /hook <target>, then /resume"));
+    return pid;
+  }
   async cmd_attach(arg){
-    if(!arg){ throw new Error("usage: /attach <process_name|pid>"); }
-    const pid=await this.fc.attach(arg); console.log(green("attached to ")+arg+" (pid "+pid+")");
+    const tokens=splitArgs(arg||"");
+    const elevated=tokens.indexOf("--elevated")>=0;
+    const target=tokens.filter(t=>t!=="--elevated").join(" ").trim();
+    if(!target){ throw new Error("usage: /attach <process_name|pid> [--elevated]"); }
+    await this.attachTarget(target,{elevated});
   }
   async cmd_spawn(arg){
-    const parts=arg.split(/\s+/).filter(Boolean);
-    if(!parts.length){ throw new Error("usage: /spawn <exe> [args...]"); }
-    const exe=this._resolve(parts[0]);
+    const parts=splitArgs(arg||"");
+    const elevated=parts.indexOf("--elevated")>=0;
+    const rest=parts.filter(t=>t!=="--elevated");
+    if(!rest.length){ throw new Error("usage: /spawn <exe> [args...] [--elevated]"); }
+    const exe=this._resolve(rest[0]);
     if(!fs.existsSync(exe)) throw new Error("no file: "+exe);
-    const pid=await this.fc.spawn(exe,parts.slice(1)); console.log(green("spawned (paused) ")+path.basename(exe)+" (pid "+pid+")"); console.log(dim("load a hook with /hook <target>, then /resume"));
+    await this.spawnGame(exe,rest.slice(1),{elevated});
   }
   async cmd_resume(){
     if(!this.fc.session) throw new Error("not attached. use /spawn first.");

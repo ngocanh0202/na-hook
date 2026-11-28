@@ -12,6 +12,8 @@ const COMMANDS = [
 
 // Fixed sub-argument hints for a few commands (others take free-form args).
 const ARG_HINTS = {
+  attach: ["--elevated"],
+  spawn: ["--elevated"],
   hook: ["unity","lua","unity_mono","unreal","godot","generic","tag_detect","auto"],
   profile: ["--json"],
   inject: ["utf8","utf16"],

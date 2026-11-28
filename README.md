@@ -62,8 +62,8 @@ fg> /help
 
 | Lệnh | Ý nghĩa |
 |---|---|
-| `/attach <name\|pid>` | Attach vào tiến trình đang chạy |
-| `/spawn <exe> [args]` | Khởi động game với Frida inject (tạm dừng) |
+| `/attach <name\|pid> [--elevated]` | Attach vào tiến trình đang chạy (`--elevated`: helper UAC, chỉ game offline) |
+| `/spawn <exe> [args] [--elevated]` | Khởi động game với Frida inject (tạm dừng; `--elevated`: helper UAC) |
 | `/resume` | Chạy tiếp sau spawn + hook |
 | `/modules` | Liệt kê module của tiến trình |
 | `/hook <unity\|lua\|unity_mono\|unreal\|godot\|generic\|tag_detect\|auto>` | Nạp hook capture (thay hook capture cũ, không ảnh hưởng bản dịch đang inject) |
@@ -326,8 +326,8 @@ Thủ công:
 | `list_files` {subdir?} | File theo size (tìm file data) |
 | `pe_info` {file} | PE header + import table (highlight `lua_*`, `mono*`) |
 | `extract_strings` {file, minlen?} | Trích chuỗi ASCII/UTF16 từ file bất kỳ |
-| `frida_attach` {target} | Attach vào process đang chạy |
-| `frida_spawn` {exe, args?} | Chạy game với Frida (tạm dừng) |
+| `frida_attach` {target, elevated?} | Attach vào process đang chạy (`elevated:true`: helper UAC, chỉ khi người dùng yêu cầu) |
+| `frida_spawn` {exe, args?, elevated?} | Chạy game với Frida (tạm dừng; `elevated:true`: helper UAC) |
 | `frida_resume` {} | Chạy tiếp sau spawn + hook |
 | `list_modules` {} | Module đã load |
 | `load_hook` {target} | Hook capture: `unity` / `lua` / `unity_mono` / `unreal` / `godot` / `generic` / `tag_detect` / `auto` |
@@ -372,11 +372,16 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 
 ```
 bin/na-hook.js, bin/na-hook-mcp.js   # entry CLI / MCP server
+bin/na-hook-helper.js     # entry helper UAC nội bộ (chỉ đọc JSON config, không tương tác)
 src/cli.js                # REPL + lệnh /..., play, work dir (không bao giờ ghi vào thư mục game)
 src/mcp-server.js         # MCP server (stdio, 29 tools)
 src/detect.js, routes.js  # nhận diện engine + hướng dịch theo engine
 src/pe.js, fonts.js       # PE import/export table; cmap TTF/OTF/TTC (font tiếng Việt)
 src/frida-ctrl.js         # Frida: 3 script slot (capture, inject, mount)
+src/inventory.js          # game_inventory: quét 1 lần + cache, manifest ngoài game folder, JSON giới hạn
+src/elevated-ctrl.js      # broker + remote controller (ElevatedFridaCtrl) cho helper UAC
+src/elevated-helper.js    # helper UAC: net server 1 client, dispatch allowlist, launcher PowerShell RunAs
+src/elevated-protocol.js  # frame JSON newline, handshake token timing-safe, allowlist op + mount policy
 src/translate.js          # translations.json: export/merge, CSV/PO/TSV, validate, batch/apply, glossary
 src/template-match.js     # template cho chuỗi động (Frida + Node)
 src/unreal.js, locres.js  # Unreal: repak, .locres đọc/ghi (Legacy → Optimized_CityHash64_UTF16), patch pak
@@ -389,9 +394,48 @@ src/hooks/
   unreal_mount.js         # Unreal mount ảo (kernel32/kernelbase file API)
   inject_text.js          # inject: Lua, mono_string_new*, GDI *W (+ unity_text)
   lua.js, unity_mono.js, tag_detect.js, generic.js, unreal.js, godot.js
-test/                     # smoke, translate, inject (Frida/IL2CPP/Mono/kernel32 giả lập), workflow (+MCP),
-                          # unreal (repak giả hoặc thật), unity-extract (Python), native-cpp (C++ vs JS + build MinGW)
+test/                     # smoke, translate, inject (Frida/IL2CPP/Mono/kernel32 giả lập), inventory, workflow (+MCP),
+                          # unreal (repak giả hoặc thật), unity-extract (Python), native-cpp (C++ vs JS + build MinGW),
+                          # elevated (chạy riêng: node test/elevated.js — protocol/helper/broker/App + UAC launcher giả lập)
 ```
+
+---
+
+## Elevated helper (UAC) — khi game yêu cầu quyền admin
+
+Mặc định na-hook chạy **không cần quyền admin**. Chỉ khi **người dùng chủ động yêu cầu** (`--elevated` hoặc `elevated: true`) cho một game offline được phép, na-hook mới mở một **helper riêng có quyền admin** qua UAC:
+
+```
+OpenCode / MCP (không admin)
+  → App + ElevatedFridaCtrl (broker, không admin)
+     → helper Node qua UAC (admin) → FridaCtrl thật → game
+```
+
+- **Chỉ helper được nâng quyền**; OpenCode/MCP/CLI vẫn chạy quyền thường. UAC prompt hiển thị bình thường — không có bypass, không nâng quyền ngầm.
+- Helper bị **khoá vào đúng 1 target** (exe/args hoặc process name/PID ghi trong config lúc khởi động): mọi `spawn`/`attach` khác target bị từ chối (`TARGET_NOT_ALLOWED`), không có `eval`/script tuỳ ý/đọc-ghi file tuỳ ý. Bản dịch được tiến trình thường đọc rồi gửi **dữ liệu**, helper không nhận đường dẫn file dịch.
+- Kênh IPC local (named pipe) có **token phiên 256-bit** + so sánh timing-safe, chỉ **1 client**, giới hạn frame 128 MiB; config chứa token nằm trong work dir (mode `0600`) và bị **xoá ngay sau handshake** (hoặc khi khởi động thất bại).
+- Unreal mount kiểm tra **cả hai phía**: thư mục `Paks` phải thuộc game root đã duyệt, file pak thật phải thuộc work dir, tên ảo là basename trơn.
+- Helper **tự thoát** khi phiên kết thúc (stop/detach/game thoát/broker đóng). Sau đó `get_captures`, search, export vẫn đọc được dữ liệu đã giữ lại; lệnh `spawn`/`attach` tiếp theo mở phiên mới.
+- Một App chỉ có **1 phiên target**: đang có phiên (thường hay elevated) thì start mới bị từ chối — phải stop/detach trước.
+
+**Lỗi thường gặp:**
+
+| Lỗi | Ý nghĩa & cách xử lý |
+|---|---|
+| `740` / `0x2E4` (start thường) | Game yêu cầu admin → thử lại với `elevated: true` / `--elevated` **sau khi người dùng đồng ý** |
+| `1223` | Người dùng **từ chối UAC** → không có helper nào chạy, không còn config/pipe sót lại; hỏi lại người dùng |
+| `ELEVATED_STARTUP_TIMEOUT` | Helper không kết nối kịp (UAC treo, AV chặn...) → thử lại, kiểm tra prompt UAC |
+| `5` (access denied) | Thiếu privilege hoặc process được bảo vệ — **không** đồng nghĩa cần admin, không gợi ý bypass anti-cheat |
+
+**Không dùng cho**: game online/anti-cheat, bypass UAC, Windows service/scheduled task, Frida server mở, chạy OpenCode/MCP as Administrator. Cần **cùng tài khoản Windows** qua UAC (nhập credential admin khác chưa được hỗ trợ).
+
+**Checklist kiểm chứng thủ công trên Windows** (test Linux chỉ kiểm chứng logic + transport, chưa kiểm chứng UAC thật):
+1. Spawn/attach thường vẫn chạy, không có UAC prompt.
+2. `elevated: true` với exe `requireAdministrator`: approve UAC → load hook → inject → resume → captures → detach.
+3. Từ chối UAC: báo lỗi `1223`, không còn helper/config/pipe, MCP vẫn phản hồi bình thường.
+4. Đường dẫn game có dấu cách + cùng tài khoản UAC; credential khác báo lỗi rõ ràng.
+5. Đóng OpenCode/MCP giữa phiên → helper tự dọn dẹp.
+6. Thư mục game không thay đổi, không có tiến trình OpenCode nào chạy admin.
 
 ---
 

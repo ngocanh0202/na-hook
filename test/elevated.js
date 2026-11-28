@@ -499,6 +499,81 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
     await P.ctrl.stop(); await P.helper.stop();
   }
 
+  // ---------------- Task 4: App orchestration (explicit elevation only) + CLI flags ----------------
+  const { App } = require("../src/cli");
+  {
+    // Default: the ordinary local controller, no helper.
+    const app = new App(tmpDir("nahook-app-"));
+    ok(app.fc instanceof FridaCtrl && !(app.fc instanceof elevatedMod.ElevatedFridaCtrl), "app: default controller is the local FridaCtrl (no elevation)");
+    const localFc = app.fc;
+    app.fc.attach = async (t) => { app.fc.session = {}; app.fc.pid = 1; app.fc.target_name = t; return 1; };
+    await app.attachTarget("Game.exe");
+    ok(app.fc === localFc, "app: ordinary attach keeps the local controller");
+    const busyErr = await (async () => { try { await app.attachTarget("Game.exe", { elevated: true }); return null; } catch (e) { return e; } })();
+    ok(busyErr && /already active/i.test(busyErr.message), "app: an active local session rejects an elevated start (one target session)");
+  }
+  {
+    // Explicit elevated start -> remote controller; after it ends, ordinary start -> fresh local.
+    const P = await makePair();
+    const app = new App(tmpDir("nahook-app-"));
+    let factoryCalls = 0;
+    app._newElevatedCtrl = () => { factoryCalls++; return new elevatedMod.ElevatedFridaCtrl({ pipe: P.pipe, token: P.token, workDir: tmpDir("nahook-app-w-"), gameRoot: app.gameDir, launcher: async () => {} }); };
+    const pid = await app.attachTarget("Some Game.exe", { elevated: true });
+    ok(pid === 4242 && app.fc instanceof elevatedMod.ElevatedFridaCtrl, "app: elevated:true swaps in the remote controller");
+    ok(factoryCalls === 1, "app: the helper is created only for the explicit elevated request");
+    await app.fc.loadHook("lua");
+    P.ctl.scripts.capture.emit({ type: "string", fn: "lua_tolstring", text: "retained text" });
+    await sleep(50);
+    const retained = app.fc;
+    const busyErr = await (async () => { try { await app.spawnGame("Some Game.exe", [], { elevated: true }); return null; } catch (e) { return e; } })();
+    ok(busyErr && /already active/i.test(busyErr.message), "app: an active remote session rejects a new start");
+    await app.fc.stop();
+    ok(app.fc === retained, "app: after stop the disconnected remote controller is retained (captures stay queryable)");
+    ok(app.fc.captures.some((c) => c[2] === "retained text"), "app: retained captures readable through App.fc after the session ends");
+    const localAgain = await (async () => { try { await app.attachTarget("Game.exe"); return null; } catch (e) { return e; } })();
+    ok(!!localAgain, "app: ordinary start after an elevated session uses the local Frida path (frida missing here)");
+    ok(app.fc instanceof FridaCtrl && !(app.fc instanceof elevatedMod.ElevatedFridaCtrl), "app: ordinary start switches back to a fresh local controller (no silent elevation)");
+    await P.helper.stop();
+  }
+  {
+    // A second elevated session creates a NEW helper; quoted CLI targets keep working.
+    const P1 = await makePair();
+    const P2 = await makePair();
+    const pairs = [P1, P2];
+    const app = new App(tmpDir("nahook-app-"));
+    app._newElevatedCtrl = () => { const P = pairs.shift(); return new elevatedMod.ElevatedFridaCtrl({ pipe: P.pipe, token: P.token, workDir: tmpDir("nahook-app-w-"), gameRoot: app.gameDir, launcher: async () => {} }); };
+    await app.cmd_attach('"Some Game.exe" --elevated');
+    ok(app.fc.pid === 4242, "app: /attach <name> --elevated reaches the helper");
+    ok(JSON.stringify(P1.ctl.calls[0]) === JSON.stringify(["attach", "Some Game.exe"]), "app: quoted process name survives splitArgs with --elevated");
+    await app.fc.stop();
+    await app.cmd_attach("Some Game.exe --elevated");
+    ok(P2.ctl.calls.length > 0 && app.fc.pid === 4242, "app: the next elevated start creates a fresh helper session");
+    await app.fc.stop();
+    await P1.helper.stop(); await P2.helper.stop();
+  }
+  {
+    // /spawn <exe> [args] --elevated with a quoted exe path.
+    const dir = tmpDir("nahook-app-spawn-");
+    const exePath = pathReal.join(dir, "My Game.exe");
+    fsReal.writeFileSync(exePath, "MZ");
+    // In production the broker writes allowed=[exe] into the launch config; mirror that here.
+    const P = await makePair({ allowed: [exePath] });
+    const app = new App(dir);
+    app._newElevatedCtrl = () => new elevatedMod.ElevatedFridaCtrl({ pipe: P.pipe, token: P.token, workDir: tmpDir("nahook-app-w-"), gameRoot: app.gameDir, launcher: async () => {} });
+    await app.cmd_spawn('"My Game.exe" --elevated -windowed');
+    const sp = P.ctl.calls.find((c) => c[0] === "spawn");
+    ok(sp && /My Game\.exe$/.test(sp[1]) && JSON.stringify(sp[2]) === JSON.stringify(["-windowed"]), "app: /spawn quoted exe + args + --elevated forwarded correctly");
+    ok(app.fc._spawned === true, "app: elevated spawn marks the session spawned (frida_resume works)");
+    await app.fc.stop(); await P.helper.stop();
+  }
+  {
+    // Elevated start failures carry user-safe next steps.
+    const app = new App(tmpDir("nahook-app-"));
+    app._newElevatedCtrl = () => new elevatedMod.ElevatedFridaCtrl({ pipe: pathReal.join(osReal.tmpdir(), "nahook-none-" + process.pid + ".sock"), token: "x", workDir: tmpDir("nahook-app-w-"), gameRoot: app.gameDir, launcher: async () => { throw helperMod.createUacDenialError({}); } });
+    const err = await (async () => { try { await app.attachTarget("Some Game.exe", { elevated: true }); return null; } catch (e) { return e; } })();
+    ok(err && err.code === 1223 && /declined/i.test(err.message), "app: UAC denial explains the denial instead of a generic failure");
+  }
+
   console.log("\n" + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log("  FAIL " + (e.stack || e)); process.exit(1); });

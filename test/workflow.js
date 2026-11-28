@@ -232,6 +232,10 @@ function mcp() {
       ok(tl.find((t) => t.name === "load_hook").inputSchema.properties.target.enum.includes("tag_detect"), "mcp: load_hook enum includes tag_detect/unreal/godot");
       let r = await tool("load_hook", { target: "lua" });
       ok(r.err === true && /not attached/.test(r.text), "mcp: load_hook without a session reports isError");
+      const spawnTool = tl.find((t) => t.name === "frida_spawn"), attachTool = tl.find((t) => t.name === "frida_attach");
+      ok(spawnTool.inputSchema.properties.elevated && spawnTool.inputSchema.properties.elevated.type === "boolean" && attachTool.inputSchema.properties.elevated && attachTool.inputSchema.properties.elevated.type === "boolean", "mcp: frida_spawn/frida_attach expose an optional elevated boolean");
+      r = await tool("frida_attach", { target: "no-such-process", elevated: true });
+      ok(r.err === true && /windows|UAC|elevated/i.test(r.text), "mcp: elevated start failure is actionable (explicit elevation only, no silent fallback)");
       r = await tool("validate_translations", { translation_file: "translations.json" });
       ok(r.err === false && /translated/.test(r.text), "mcp: validate_translations (relative path inside dir with spaces)");
       r = await tool("export_translations", { out_file: "team sheet.csv", source: "translations.json" });
