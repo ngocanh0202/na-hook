@@ -24,6 +24,52 @@ function connectMessage(script, handler){
   else throw new Error("unsupported frida Script API: no message signal");
 }
 
+// Windows error codes we can explain to the user (decimal + the hex Frida reports).
+const WIN_ERROR_ACCESS_DENIED = 5;          // ERROR_ACCESS_DENIED
+const WIN_ERROR_ELEVATION_REQUIRED = 740;  // ERROR_ELEVATION_REQUIRED (0x2E4)
+
+/** Best-effort Windows error code from a thrown value (numeric code, else 0x.. / decimal inside the message). */
+function winErrorCodeOf(error){
+  if(!error) return null;
+  if(typeof error.code==="number") return error.code;
+  if(typeof error.error==="number") return error.error;
+  const hex=String(error.message||"").match(/0x[0-9a-f]+/i);
+  if(hex){ const v=parseInt(hex[0].slice(2),16); if(Number.isFinite(v)&&v>0) return v; }
+  const dec=String(error.message||"").match(/\b(\d{1,5})\b/);
+  if(dec){ const v=Number(dec[1]); if(Number.isFinite(v)&&v>0) return v; }
+  return null;
+}
+
+/**
+ * Map a Frida / Win32 failure to a concise, actionable error.
+ * Pure. context: { operation, target?, pid?, exe? } — operation name and target for the report.
+ * Error 740 -> elevation required (offer `elevated: true`); error 5 -> access denied (likely
+ * causes, never claim elevation as fact); anything else -> concise original message.
+ */
+function describeFridaError(error, context){
+  context=context||{};
+  const op=String(context.operation||context.op||context.command||"").trim();
+  const target=String(context.target||context.name||context.exe||context.pid||"").trim();
+  const code=winErrorCodeOf(error);
+  let message="";
+  let elevated=false;
+  if(code===WIN_ERROR_ELEVATION_REQUIRED){
+    elevated=true;
+    message="elevation required (Windows error "+code+" / 0x"+code.toString(16).toUpperCase()+") — retry with elevated: true";
+  } else if(code===WIN_ERROR_ACCESS_DENIED){
+    message="access denied (Windows error "+code+") — likely causes: the target process token lacks the required privilege or the process is protected";
+  } else {
+    message=String((error&&error.message)||"frida operation failed");
+  }
+  const err=new Error(message);
+  if(code!=null) err.code=code;
+  err.fridaErrorCode=code;
+  err.elevated=elevated;
+  err.operation=op;
+  err.target=target||null;
+  return err;
+}
+
 // Flatten a translation file ({strings:[{key,value}]}) into {key: value},
 // dropping entries without a translation.
 function flattenMap(mapData){
@@ -97,16 +143,18 @@ class FridaCtrl{
   async attach(name){
     this._require();
     const target=/^\d+$/.test(String(name))?parseInt(name,10):name;
-    this.session=await frida.attach(target);
-    this.target_name=name; this._spawned=false;
-    this.pid=(this.session&&typeof this.session.pid==="number")?this.session.pid:null;
-    if(this.pid==null){ try{ this.pid=await this._sendOnce("send(Process.id)"); }catch(e){} }
-    return this.pid;
+    try{
+      this.session=await frida.attach(target);
+      this.target_name=name; this._spawned=false;
+      this.pid=(this.session&&typeof this.session.pid==="number")?this.session.pid:null;
+      if(this.pid==null){ try{ this.pid=await this._sendOnce("send(Process.id)"); }catch(e){} }
+      return this.pid;
+    }catch(e){ throw describeFridaError(e,{operation:"attach",target:name}); }
   }
   async spawn(exe,args=[]){
     this._require();
-    this.pid=await frida.spawn([exe].concat(args));
-    this.session=await frida.attach(this.pid);
+    try{ this.pid=await frida.spawn([exe].concat(args)); }catch(e){ throw describeFridaError(e,{operation:"spawn",exe}); }
+    try{ this.session=await frida.attach(this.pid); }catch(e){ throw describeFridaError(e,{operation:"spawn",exe}); }
     this.target_name=path.basename(exe); this._spawned=true;
     return this.pid;
   }
@@ -182,13 +230,18 @@ class FridaCtrl{
     await this._loadJs(js);
   }
 
-  /** Inject translations at runtime using inject_text.js hook. Returns number of usable entries. */
-  async injectFromMap(filePath, encMode="utf8"){
-    const mapData=JSON.parse(fs.readFileSync(filePath,"utf8"));
+  /** Inject translations from an in-memory map {strings:[{key,value}]} (or parsed file object). encoding: utf8|utf16. filePath optional (diagnostics only). Returns number of usable entries. */
+  async injectData(mapData, encMode="utf8", filePath=null){
     const { js, count }=buildInjectScript(mapData, encMode);
     await this._loadJs(js,"inject");
-    this.injected={ file:filePath, count, enc:encMode };
+    this.injected={ file:filePath||null, count, enc:encMode };
     return count;
+  }
+
+  /** Inject translations from a translations.json file. Delegates to injectData(). */
+  async injectFromMap(filePath, encMode="utf8"){
+    const mapData=JSON.parse(fs.readFileSync(filePath,"utf8"));
+    return this.injectData(mapData, encMode, filePath);
   }
 
   /** Show translation paks to an Unreal game (load before /resume). */
@@ -226,4 +279,4 @@ class FridaCtrl{
   lastEvents(n=20){ return this.events.slice(-n); }
 }
 
-module.exports={FridaCtrl,FRIDA_OK,loadFrida,isFridaOk,buildInjectScript,buildUnityCaptureScript,buildMountScript,flattenMap,connectMessage};
+module.exports={FridaCtrl,FRIDA_OK,loadFrida,isFridaOk,buildInjectScript,buildUnityCaptureScript,buildMountScript,flattenMap,connectMessage,describeFridaError,winErrorCodeOf,WIN_ERROR_ACCESS_DENIED,WIN_ERROR_ELEVATION_REQUIRED};
