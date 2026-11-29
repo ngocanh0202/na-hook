@@ -68,10 +68,29 @@ async function getImports(file){
   let PE;
   try { PE=require("pe-library"); } catch(e){ return [null,"pe-library not installed (npm i pe-library)"]; }
   try{
-    const {header}=await PE.parseFile(file,{imports:true});
+    // pe-library v2 API: NtExecutable.from(bin) -> getSectionByEntry(ImageDirectoryEntry.Import) -> IMAGE_IMPORT_DESCRIPTOR array
+    const b=fs.readFileSync(file);
+    const exe=PE.NtExecutable.from(b);
+    const sec=exe.getSectionByEntry(PE.Format.ImageDirectoryEntry.Import);
     const names=[];
-    for(const dll of header.imports||[]){
-      for(const imp of dll.entries||[]){ if(imp.name) names.push(imp.name); }
+    if(sec&&sec.data){
+      const view=new DataView(sec.data,0,sec.data.byteLength);
+      const sections=exe.getAllSections();
+      const rvaToName=(rva)=>{
+        const s=sections.find(s=>rva>=s.info.virtualAddress&&rva<s.info.virtualAddress+s.info.virtualSize);
+        if(!s) return null;
+        const off=s.info.pointerToRawData+(rva-s.info.virtualAddress);
+        let e=off; while(e<b.length&&b[e]!==0) e++;
+        return b.toString("utf8",off,e);
+      };
+      const count=Math.floor(sec.data.byteLength/16);
+      const seen=new Set();
+      for(let i=0;i<count;i++){
+        const o=i*16;
+        const nameRva=view.getUint32(o+12,true);
+        const n=rvaToName(nameRva);
+        if(n&&n&&!seen.has(n)){ seen.add(n); names.push(n); }
+      }
     }
     return [names,null];
   }catch(e){ return [null,String(e)]; }

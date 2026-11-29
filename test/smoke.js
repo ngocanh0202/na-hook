@@ -111,7 +111,10 @@ function mcpTest() {
   });
 }
 
-mcpTest().then(() => {
+mcpTest().then(async () => {
+  // issue #3: getImports must use the pe-library v2 API (NtExecutable + Import dir), not the removed PE.parseFile
+  const [names, err] = await pe.getImports(path.join(__dirname, "fixtures", "lua51.dll"));
+  ok(Array.isArray(names) && !err, "pe: getImports resolves import names via pe-library v2 (no 'PE.parseFile is not a function')");
   console.log("\n" + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);
 });
