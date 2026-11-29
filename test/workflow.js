@@ -250,6 +250,19 @@ function mcp() {
       ok(r.err === false && fs.existsSync(path.join(work, "team sheet.csv")), "mcp: export_translations csv to a path with spaces");
       r = await tool("game_profile", {});
       ok(r.err === false && /GAME PROFILE/.test(r.text) && /My Game/.test(r.text), "mcp: game_profile on a dir with spaces");
+      // issue #3: concurrent tool calls must not share / cross their output buffers
+      {
+        const [pe1, pe2, lf, es] = await Promise.all([
+          tool("pe_info", { file: "lua51.dll" }),
+          tool("pe_info", { file: "MyGame.exe" }),
+          tool("list_files", { subdir: "" }),
+          tool("extract_strings", { file: "MyGame.exe", minlen: 2 }),
+        ]);
+        ok(!/\(no output\)/.test(pe1.text) && pe1.text.includes("lua51.dll"), "mcp: concurrent tool calls keep per-call output (pe_info lua51.dll)");
+        ok(!/\(no output\)/.test(pe2.text) && pe2.text.includes("MyGame.exe"), "mcp: concurrent tool calls keep per-call output (pe_info MyGame.exe)");
+        ok(!/strings in/.test(lf.text), "mcp: concurrent tool calls keep per-call output (list_files does not get extract_strings text)");
+        ok(/strings in/.test(es.text) && !/top [0-9]+ files by size/.test(es.text), "mcp: concurrent tool calls keep per-call output (extract_strings does not get list_files text)");
+      }
       const invTool = tl.find((t) => t.name === "game_inventory");
       ok(!!invTool, "mcp: game_inventory is listed");
       ok(["dir", "refresh", "offset", "limit", "kind", "extension", "name_contains", "min_size", "sort"].every((k) => k in (invTool.inputSchema.properties || {})), "mcp: game_inventory schema exposes dir/refresh/offset/limit/kind/extension/name_contains/min_size/sort");

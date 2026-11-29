@@ -247,6 +247,16 @@ function runMcpServer(){
   const respond = (id, result) => send({ jsonrpc: "2.0", id, result });
   const rpcError = (id, code, message) => send({ jsonrpc: "2.0", id, error: { code, message } });
 
+  // Serialize tool execution: captureText swaps global console.log/error/warn per
+  // call, so overlapping async tool calls would mix/lost each other's output.
+  // MCP clients may batch several tools/call in one message stream; run them one at a time.
+  let toolChain = Promise.resolve();
+  const runTool = (name, args) => {
+    const p = toolChain.then(() => handleTool(app, name, args));
+    toolChain = p.then(() => {}, () => {}); // keep the chain alive even if a call rejects
+    return p;
+  };
+
   async function onMessage(msg){
     if(!msg || typeof msg.method !== "string") return;
     switch(msg.method){
@@ -267,7 +277,7 @@ function runMcpServer(){
       case "tools/call": {
         const name = msg.params && msg.params.name;
         try{
-          const r = await handleTool(app, name, msg.params && msg.params.arguments);
+          const r = await runTool(name, msg.params && msg.params.arguments);
           respond(msg.id, { content: [{ type: "text", text: boundedToolText(r.text) }], isError: !r.ok });
         }catch(e){
           respond(msg.id, { content: [{ type: "text", text: String((e && e.stack) || e) }], isError: true });
