@@ -141,6 +141,10 @@ function fakeSession() {
     mk(path.join(cef, "CEF Game.exe")); mk(path.join(cef, "UnityPlayer.dll")); mk(path.join(cef, "GameAssembly.dll")); mk(path.join(cef, "CEF Game_Data", "Managed", "Assembly-CSharp.dll")); mk(path.join(cef, "CEF Game_Data", "Plugins", "zf_cef.dll")); mk(path.join(cef, "CEF Game_Data", "Plugins", "ffmpeg.dll"));
     let er = det.detect(cef);
     ok(er.engines.join() === "Unity" && !er.engines.includes("Electron"), "detect: CEF plugin DLLs (zf_cef/ffmpeg) are not flagged as Electron");
+    const hl = path.join(root, "HybridCLR Game");
+    mk(path.join(hl, "HybridCLR Game.exe")); mk(path.join(hl, "UnityPlayer.dll")); mk(path.join(hl, "GameAssembly.dll")); fs.mkdirSync(path.join(hl, "HybridCLR Game_Data", "il2cpp_data"), { recursive: true }); mk(path.join(hl, "HybridCLR Game_Data", "Plugins", "ToLuaAttribute.dll")); mk(path.join(hl, "HybridCLR Game_Data", "Plugins", "HybridCLR.Runtime.dll"));
+    let hr = det.detect(hl);
+    ok(hr.engines.join() === "Unity" && hr.il2cpp === true && hr.runtimes.includes("Lua"), "detect: HybridCLR/tolua Lua runtime detected for IL2CPP+Lua game");
     const n = path.join(root, "Native"); mk(path.join(n, "native.exe")); fs.mkdirSync(path.join(n, "content")); fs.mkdirSync(path.join(n, "config"));
     ok(!det.detect(n).engines.includes("Unreal"), "detect: content/ + config/ alone is not Unreal");
     const ue = path.join(root, "UE"); mk(path.join(ue, "Hero.exe")); mk(path.join(ue, "Hero", "Binaries", "Win64", "Hero-Win64-Shipping.exe"), 50000); mk(path.join(ue, "Hero", "Content", "Paks", "Hero-WindowsNoEditor.pak"));

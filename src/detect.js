@@ -12,7 +12,7 @@ const ENGINE_FILES = {
   Electron: ["electron.exe","app.asar"],
 };
 const RUNTIME_FILES = {
-  Lua:            ["lua50.dll","lua51.dll","lua52.dll","lua53.dll","lua54.dll","luajit.dll","lua.dll","liblua.dll","lualib.dll","xlua.dll","tolua.dll","slua.dll"],
+  Lua:            ["lua50.dll","lua51.dll","lua52.dll","lua53.dll","lua54.dll","luajit.dll","lua.dll","liblua.dll","lualib.dll","xlua.dll","tolua.dll","slua.dll","toluaattribute.dll","toluacore.dll","hybridclr.runtime.dll"],
   ".NET/Mono":    ["mono.dll","mono-2.0-bdwgc.dll","mono-2.0-sgen.dll","mscorwks.dll","coreclr.dll","clrjit.dll"],
   "V8/Chakra(JS)":["v8.dll","chakracore.dll","jsrt.dll"],
 };
