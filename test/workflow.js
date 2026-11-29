@@ -137,6 +137,10 @@ function fakeSession() {
     ok(r.engines.join() === "Unity" && r.il2cpp === false, "detect: Unity Mono from layout");
     const i = path.join(root, "Il2"); mk(path.join(i, "Il2.exe")); mk(path.join(i, "GameAssembly.dll")); mk(path.join(i, "UnityPlayer.dll")); fs.mkdirSync(path.join(i, "Il2_Data", "il2cpp_data"), { recursive: true });
     ok(det.detect(i).il2cpp === true, "detect: IL2CPP from GameAssembly.dll / il2cpp_data");
+    const cef = path.join(root, "CEF Game");
+    mk(path.join(cef, "CEF Game.exe")); mk(path.join(cef, "UnityPlayer.dll")); mk(path.join(cef, "GameAssembly.dll")); mk(path.join(cef, "CEF Game_Data", "Managed", "Assembly-CSharp.dll")); mk(path.join(cef, "CEF Game_Data", "Plugins", "zf_cef.dll")); mk(path.join(cef, "CEF Game_Data", "Plugins", "ffmpeg.dll"));
+    let er = det.detect(cef);
+    ok(er.engines.join() === "Unity" && !er.engines.includes("Electron"), "detect: CEF plugin DLLs (zf_cef/ffmpeg) are not flagged as Electron");
     const n = path.join(root, "Native"); mk(path.join(n, "native.exe")); fs.mkdirSync(path.join(n, "content")); fs.mkdirSync(path.join(n, "config"));
     ok(!det.detect(n).engines.includes("Unreal"), "detect: content/ + config/ alone is not Unreal");
     const ue = path.join(root, "UE"); mk(path.join(ue, "Hero.exe")); mk(path.join(ue, "Hero", "Binaries", "Win64", "Hero-Win64-Shipping.exe"), 50000); mk(path.join(ue, "Hero", "Content", "Paks", "Hero-WindowsNoEditor.pak"));
