@@ -5,6 +5,8 @@ description: "Use when translating an offline Windows game with the na-hook MCP 
 
 # Game Translation Workflow (na-hook MCP)
 
+Host-agnostic: this workflow applies to ANY agent that drives the na-hook MCP tools (or runs the CLI) — OpenCode, Codex, Claude Code, Gemini CLI, Cursor, ... The workflow itself is defined in terms of na-hook MCP tool names, not host APIs.
+
 Only for offline / single-player games. Never on games with anti-cheat (EAC, BattlEye, Vanguard...).
 Every tool returns `isError: true` on failure: stop, read the message, fix the cause; do not continue as if it worked.
 
@@ -34,7 +36,7 @@ When you need the complete set of game files (orientation, data-file selection, 
 
 ## 1. Capture (needs the human)
 
-0. Elevation is OFF by default. Only if the user EXPLICITLY asks for it (and the game is offline, no anti-cheat): `frida_spawn`/`frida_attach` accept `elevated: true` (REPL: `--elevated`). Explain first: a Windows UAC prompt appears, only the helper is elevated, it is locked to that one target and exits with the session. An ordinary start failing with error `740`/`0x2E4` means "retry with elevated:true after user approval"; `1223` = the user declined UAC (stop and ask, do not retry silently). Never suggest running OpenCode/MCP as Administrator.
+0. Elevation is OFF by default. Only if the user EXPLICITLY asks for it (and the game is offline, no anti-cheat): `frida_spawn`/`frida_attach` accept `elevated: true` (REPL: `--elevated`). Explain first: a Windows UAC prompt appears, only the helper is elevated, it is locked to that one target and exits with the session. An ordinary start failing with error `740`/`0x2E4` means "retry with elevated:true after user approval"; `1223` = the user declined UAC (stop and ask, do not retry silently). Never suggest running the MCP host (the agent client / the na-hook MCP server) as Administrator — any host (OpenCode, Codex, Claude Code, ...) stays unelevated; elevation only happens through the explicit `elevated: true` path.
 1. `frida_spawn {exe}` (or `frida_attach` if already running)
 2. `load_hook {target}` (`auto` picks by profile; `tag_detect` = capture + tag classification)
 3. `frida_resume`
