@@ -37,6 +37,13 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
   ok(eg.code == null, "describeFridaError: generic errors carry no windows code");
   ok(eg.operation === "spawn" && eg.target === "My Game.exe", "describeFridaError: context (operation/target) recorded");
 
+  // issue #3: Frida agent injection refused / target terminated during injection -> actionable error
+  const er = describeFridaError(new Error("Process with pid 17836 either refused to load frida-agent, or terminated during injection"), { operation: "inject", target: "17836" });
+  ok(/refused/i.test(er.message) && /terminated/i.test(er.message), "describeFridaError: injection refused/terminated -> message names the failure");
+  ok(/next step/i.test(er.message) || /retry/i.test(er.message), "describeFridaError: injection refused -> actionable next-step hint");
+  ok(er.elevated !== true, "describeFridaError: injection-refused error is not flagged elevated");
+  ok(er.operation === "inject" && er.target === "17836", "describeFridaError: injection-refused error keeps context");
+
   // ---- FridaCtrl.injectData against a fake session ------------------------
   const MAP = { metadata: { language: "vi" }, strings: [
     { key: "Start Game", value: "Bắt đầu trò chơi" },

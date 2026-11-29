@@ -53,7 +53,10 @@ function describeFridaError(error, context){
   const code=winErrorCodeOf(error);
   let message="";
   let elevated=false;
-  if(code===WIN_ERROR_ELEVATION_REQUIRED){
+  const raw=String((error&&error.message)||"");
+  if(/refused to load frida-agent|terminated during injection|injection (was )?refused|frida-agent (could not|did not)/i.test(raw)){
+    message="frida agent injection refused or target terminated" + (target? " (pid "+target+")" : "") + " — the process refused to load the frida-agent or died during injection; next steps: make sure the game fully started before injecting, check the game/frida log (frida logcat) for the exact agent-load failure, and verify no anti-cheat blocked the agent dll (frida-agent.dll) from loading";
+  } else if(code===WIN_ERROR_ELEVATION_REQUIRED){
     elevated=true;
     message="elevation required (Windows error "+code+" / 0x"+code.toString(16).toUpperCase()+") — retry with elevated: true";
   } else if(code===WIN_ERROR_ACCESS_DENIED){
