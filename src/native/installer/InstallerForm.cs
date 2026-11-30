@@ -1,0 +1,168 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Reflection;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace NaHook.Installer
+{
+    internal sealed class InstallerForm : Form
+    {
+        private readonly Assembly package;
+        private readonly ReleaseManifest manifest;
+        private readonly TextBox gameFolder = new TextBox();
+        private readonly Button browse = new Button();
+        private readonly Button install = new Button();
+        private readonly Button uninstall = new Button();
+        private readonly Label status = new Label();
+        private bool busy;
+
+        [STAThread]
+        private static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            var assembly = Assembly.GetExecutingAssembly();
+            try
+            {
+                using (var stream = assembly.GetManifestResourceStream("manifest.json"))
+                {
+                    if (stream == null) throw new InvalidDataException("Gói cài thiếu danh sách tệp.");
+                    using (var reader = new StreamReader(stream))
+                        Application.Run(new InstallerForm(assembly, ReleaseManifest.Parse(reader.ReadToEnd())));
+                }
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show(error.Message, "Bộ cài Việt hóa", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private InstallerForm(Assembly assembly, ReleaseManifest release)
+        {
+            package = assembly;
+            manifest = release;
+            Text = "Bộ cài Việt hóa";
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            MinimumSize = new Size(530, 310);
+            ClientSize = new Size(600, 300);
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Color.FromArgb(247, 246, 240);
+            ForeColor = Color.FromArgb(23, 40, 32);
+            Font = new Font("Segoe UI", 10.5f);
+            AutoScaleMode = AutoScaleMode.Dpi;
+
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(24), ColumnCount = 2, RowCount = 5 };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            for (var row = 0; row < 4; row++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            var heading = new Label { Text = "Bộ cài Việt hóa", AutoSize = true, Font = new Font("Segoe UI", 20f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 16) };
+            layout.Controls.Add(heading, 0, 0);
+            layout.SetColumnSpan(heading, 2);
+            var folderLabel = new Label { Text = "Thư mục cài game", AutoSize = true, Margin = new Padding(0, 0, 0, 5) };
+            layout.Controls.Add(folderLabel, 0, 1);
+            gameFolder.AccessibleName = folderLabel.Text;
+            gameFolder.Dock = DockStyle.Fill;
+            gameFolder.Margin = new Padding(0, 3, 8, 0);
+            layout.Controls.Add(gameFolder, 0, 2);
+            Style(browse, "Chọn thư mục…", false);
+            layout.Controls.Add(browse, 1, 2);
+            var actions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 16, 0, 10) };
+            Style(install, "Cài đặt Việt hóa", true);
+            Style(uninstall, "Gỡ cài đặt", false);
+            actions.Controls.Add(install);
+            actions.Controls.Add(uninstall);
+            layout.Controls.Add(actions, 0, 3);
+            layout.SetColumnSpan(actions, 2);
+
+            status.Dock = DockStyle.Fill;
+            status.AccessibleName = "Trạng thái cài đặt";
+            status.Text = "Chọn thư mục cài game để bắt đầu.";
+            layout.Controls.Add(status, 0, 4);
+            layout.SetColumnSpan(status, 2);
+            Controls.Add(layout);
+            browse.Click += SelectFolder;
+            install.Click += async (sender, args) => await RunAction("install");
+            uninstall.Click += async (sender, args) => await RunAction("uninstall");
+            gameFolder.KeyDown += async (sender, args) => {
+                if (args.KeyCode != Keys.Enter) return;
+                args.SuppressKeyPress = true;
+                await RunAction("status");
+            };
+            FormClosing += (sender, args) => { if (busy) args.Cancel = true; };
+        }
+
+        private static void Style(Button button, string label, bool primary)
+        {
+            button.Text = label;
+            button.AutoSize = true;
+            button.Padding = new Padding(10, 4, 10, 4);
+            if (primary)
+            {
+                button.UseVisualStyleBackColor = false;
+                button.BackColor = Color.FromArgb(23, 102, 74);
+                button.ForeColor = Color.White;
+                button.FlatStyle = FlatStyle.Flat;
+                button.FlatAppearance.BorderSize = 0;
+            }
+        }
+
+        private async void SelectFolder(object sender, EventArgs args)
+        {
+            using (var dialog = new FolderBrowserDialog { Description = "Chọn thư mục cài game", ShowNewFolderButton = false })
+            {
+                if (Directory.Exists(gameFolder.Text)) dialog.SelectedPath = gameFolder.Text;
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                gameFolder.Text = dialog.SelectedPath;
+            }
+            await RunAction("status");
+        }
+
+        private async Task RunAction(string action)
+        {
+            if (busy) return;
+            var folder = gameFolder.Text.Trim();
+            if (folder.Length == 0)
+            {
+                status.Text = "Hãy chọn thư mục cài game.";
+                gameFolder.Focus();
+                return;
+            }
+            busy = true;
+            gameFolder.Enabled = browse.Enabled = install.Enabled = uninstall.Enabled = false;
+            status.ForeColor = ForeColor;
+            status.Text = "Đang kiểm tra…";
+            try
+            {
+                var result = await Task.Run(() => {
+                    var state = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "na-hook", "installs");
+                    var transaction = new InstallTransaction(folder, manifest, package.GetManifestResourceStream, state);
+                    if (action == "install") return transaction.Install();
+                    if (action == "uninstall") return transaction.Uninstall();
+                    return transaction.Status();
+                });
+                switch (result)
+                {
+                    case "installed": status.Text = "Đã cài đặt bản Việt hóa."; break;
+                    case "already_installed": status.Text = "Bản Việt hóa đã được cài."; break;
+                    case "removed": status.Text = "Đã gỡ bản Việt hóa."; break;
+                    case "interrupted": status.Text = "Lần cài trước bị gián đoạn. Bấm Gỡ cài đặt để hoàn tác."; break;
+                    default: status.Text = "Chưa có bản Việt hóa dành cho thư mục này."; break;
+                }
+            }
+            catch (Exception error)
+            {
+                status.ForeColor = Color.FromArgb(157, 45, 57);
+                status.Text = error.Message;
+            }
+            finally
+            {
+                busy = false;
+                gameFolder.Enabled = browse.Enabled = install.Enabled = uninstall.Enabled = true;
+            }
+        }
+    }
+}

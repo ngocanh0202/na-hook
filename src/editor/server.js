@@ -1,0 +1,90 @@
+"use strict";
+
+const http = require("node:http");
+const fs = require("node:fs");
+const path = require("node:path");
+const { randomBytes } = require("node:crypto");
+const { resolveWithin } = require("../project");
+const { batchProjectTranslations, applyProjectTranslations } = require("../project-translation");
+
+const ASSETS = { "/": ["index.html", "text/html; charset=utf-8"], "/editor.js": ["editor.js", "text/javascript; charset=utf-8"] };
+
+function materializeEditor(project) {
+  const folder = resolveWithin(project.root, project.outputs.editor);
+  fs.mkdirSync(folder, { recursive: true });
+  for (const [basename] of Object.values(ASSETS)) {
+    const target = resolveWithin(project.root, path.join(folder, basename));
+    try { fs.copyFileSync(path.join(__dirname, basename), target, fs.constants.COPYFILE_EXCL); }
+    catch (err) { if (err.code !== "EEXIST") throw err; }
+  }
+  return resolveWithin(project.root, path.join(folder, "index.html"));
+}
+
+async function jsonBody(req) {
+  const chunks = [];
+  let length = 0;
+  for await (const part of req) {
+    length += part.length;
+    if (length > 1024 * 1024) throw new Error("editor update exceeds 1 MiB");
+    chunks.push(part);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+async function startEditor(project) {
+  const token = randomBytes(24).toString("hex");
+  materializeEditor(project);
+  const folder = resolveWithin(project.root, project.outputs.editor);
+  let origin;
+  const server = http.createServer(async (req, res) => {
+    const send = (status, body) => {
+      res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify(body));
+    };
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'");
+    try {
+      if (!origin || req.headers.host !== new URL(origin).host) return send(403, { error: "invalid editor host" });
+      const route = new URL(req.url, origin);
+      if (route.origin !== origin) return send(403, { error: "invalid editor origin" });
+      const asset = Object.hasOwnProperty.call(ASSETS, route.pathname) && ASSETS[route.pathname];
+      if (req.method === "GET" && asset) {
+        const [name, type] = asset;
+        let body = fs.readFileSync(resolveWithin(project.root, path.join(folder, name)), "utf8");
+        if (name === "index.html") body = body.replace("{{NA_HOOK_SESSION_TOKEN}}", token);
+        res.writeHead(200, { "Content-Type": type });
+        return res.end(body);
+      }
+      if (route.pathname !== "/translations") return send(404, { error: "editor route not found" });
+      if (req.method === "GET") {
+        const query = { only: route.searchParams.get("only") || undefined };
+        for (const key of ["offset", "limit"]) {
+          if (route.searchParams.has(key)) query[key] = Number(route.searchParams.get(key));
+        }
+        return send(200, batchProjectTranslations(project, query));
+      }
+      if (req.method !== "PATCH") return send(405, { error: "method not allowed" });
+      if (req.headers.origin !== origin || req.headers["x-na-hook-token"] !== token ||
+          !String(req.headers["content-type"] || "").startsWith("application/json")) {
+        return send(403, { error: "editor session token or origin is invalid" });
+      }
+      const payload = await jsonBody(req);
+      return send(200, applyProjectTranslations(project, { entries: payload.entries, revision: payload.revision }));
+    } catch (error) {
+      if (!res.headersSent) return send(400, { error: error.message });
+      res.end();
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.removeListener("error", reject);
+      resolve();
+    });
+  });
+  origin = "http://127.0.0.1:" + server.address().port;
+  return { url: origin + "/", token, close: () => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())) };
+}
+
+module.exports = { materializeEditor, startEditor };

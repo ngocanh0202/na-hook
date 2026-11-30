@@ -1,7 +1,17 @@
 node_modules/
+dist/
+build/
+.env*
 *.log
 npm-debug.log*
 .DS_Store
 Thumbs.db
 __pycache__/
 *.pyc
+*.obj
+*.pdb
+*.tmp
+*.swp
+.idea/
+.vscode/
+.codegraph/

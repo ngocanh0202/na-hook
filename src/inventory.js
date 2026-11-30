@@ -4,6 +4,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const projectFiles = require("./project");
 
 const DEFAULT_CONCURRENCY = 8;
 const DEFAULT_LIMIT = 100;
@@ -140,19 +141,6 @@ async function scanInventory(root, options) {
   const directoryList = Array.from(dirSet).sort(cmpStr);
   errors.sort((a, b) => cmpStr(a.path || "", b.path || ""));
 
-  let regularCount = 0, symlinkCount = 0, totalBytes = 0;
-  const kinds = {};
-  const extensions = {};
-  for (const f of files) {
-    const size = typeof f.size_bytes === "number" ? f.size_bytes : 0;
-    if (f.kind === "symlink") { symlinkCount++; } else { regularCount++; totalBytes += size; }
-    const k = kinds[f.kind] || (kinds[f.kind] = { count: 0, bytes: 0 });
-    k.count++; k.bytes += size;
-    const e = f.extension || "";
-    const ext = extensions[e] || (extensions[e] = { count: 0, bytes: 0 });
-    ext.count++; ext.bytes += size;
-  }
-
   const completedAt = new Date().toISOString();
   return {
     schema_version: 1,
@@ -161,18 +149,31 @@ async function scanInventory(root, options) {
     started_at: startedAt,
     completed_at: completedAt,
     duration_ms: Date.now() - startedMs,
-    summary: {
-      files: regularCount,
-      symlinks: symlinkCount,
-      directories: directoryList.length,
-      total_bytes: totalBytes,
-      kinds,
-      extensions,
-    },
+    summary: summarize(files, directoryList),
     directories: directoryList,
     files,
     errors,
   };
+}
+
+function summarize(files, directories) {
+  const kinds = Object.create(null);
+  const extensions = Object.create(null);
+  let regularCount = 0, symlinkCount = 0, totalBytes = 0;
+  for (const file of files) {
+    const size = typeof file.size_bytes === "number" ? file.size_bytes : 0;
+    if (file.kind === "symlink") symlinkCount++;
+    else { regularCount++; totalBytes += size; }
+    const kind = kinds[file.kind] || (kinds[file.kind] = { count: 0, bytes: 0 });
+    kind.count++;
+    kind.bytes += size;
+    const extension = file.extension || "";
+    const ext = extensions[extension] || (extensions[extension] = { count: 0, bytes: 0 });
+    ext.count++;
+    ext.bytes += size;
+  }
+  return { files: regularCount, symlinks: symlinkCount, directories: directories.length, total_bytes: totalBytes,
+    kinds: { ...kinds }, extensions: { ...extensions } };
 }
 
 /** Atomic UTF-8 JSON write: temporary file + rename, no temp file left behind. Returns the manifest with manifest_file set. */
@@ -189,6 +190,139 @@ async function writeInventory(manifest, outFile) {
     throw e;
   }
   return payload;
+}
+
+function projectSnapshot(project, fingerprint) {
+  const filename = projectFiles.resolveWithin(project.root, project.outputs.inventory);
+  let manifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(filename, "utf8"));
+  } catch (err) {
+    if (err.code === "ENOENT") return { filename, reason: "missing_snapshot" };
+    if (err instanceof SyntaxError) return { filename, reason: "invalid_snapshot" };
+    throw err;
+  }
+  if (manifest?.schema_version !== 1 || typeof manifest.scan_id !== "string" || !Array.isArray(manifest.files) ||
+      !Array.isArray(manifest.directories) || !Array.isArray(manifest.errors) || !manifest.summary) {
+    return { filename, reason: "invalid_snapshot" };
+  }
+  if (manifest.project_id !== project.project_id || typeof manifest.root !== "string" || path.relative(project.game_root, manifest.root)) {
+    return { filename, reason: "project_mismatch" };
+  }
+  const reason = JSON.stringify(manifest.fingerprint) === JSON.stringify(fingerprint) ? null : "fingerprint_changed";
+  return { filename, manifest: { ...manifest, manifest_file: filename }, reason };
+}
+
+async function projectInventory(project, fingerprint, options = {}) {
+  const snapshot = projectSnapshot(project, fingerprint);
+  if (!options.refresh && snapshot.manifest && !snapshot.reason) {
+    return queryInventory(snapshot.manifest, { ...options, projectState: "reused" });
+  }
+  const reason = options.refreshReason || (options.refresh ? "requested_refresh" : snapshot.reason);
+  const data = await scanInventory(project.game_root);
+  if (data.errors.length && snapshot.manifest) {
+    return queryInventory(snapshot.manifest, { ...options, projectState: "stale", refreshReason: "scan_failed" });
+  }
+  return saveProjectInventory(project, fingerprint, data, { ...options, refreshReason: reason });
+}
+
+function scopedPaths(root, sources) {
+  const paths = new Map();
+  for (const source of sources) {
+    if (typeof source !== "string" || !source.trim() || path.isAbsolute(source)) throw new Error("source requires a relative path");
+    const lexical = path.resolve(root, source);
+    const real = projectFiles.resolveWithin(root, source);
+    if (path.relative(lexical, real)) throw new Error("source resolves through a link: " + source);
+    const relative = path.relative(root, real).split(path.sep).join("/");
+    if (!relative) throw new Error("source must be below the game root");
+    const key = process.platform === "win32" ? relative.toLowerCase() : relative;
+    paths.set(key, { real, relative });
+  }
+  const contains = (root, name) => root === name || name.startsWith(root + "/");
+  return [...paths].filter(([key]) => ![...paths.keys()].some(parent => parent !== key && contains(parent, key)))
+    .map(([, scope]) => scope);
+}
+
+async function readScope({ real, relative }) {
+  const depth = relative.split("/").length - 1;
+  let stat;
+  try { stat = await fs.promises.lstat(real); }
+  catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return { files: [], directories: [] };
+    throw error;
+  }
+  if (stat.isDirectory()) {
+    const subtree = await scanInventory(real);
+    if (subtree.errors.length) throw new Error("unable to scan source: " + relative);
+    return {
+      files: subtree.files.map(f => ({ ...f, path: relative + "/" + f.path, depth: depth + 1 + f.depth })),
+      directories: [relative, ...subtree.directories.map(d => relative + "/" + d)],
+    };
+  }
+  if (stat.isSymbolicLink()) throw new Error("source is a link: " + relative);
+  if (!stat.isFile()) return { files: [], directories: [] };
+  const name = path.basename(real);
+  return { files: [{ name, path: relative, extension: extOfName(name), kind: kindForName(name),
+    size_bytes: stat.size, mtime: new Date(stat.mtimeMs).toISOString(), depth }], directories: [] };
+}
+
+async function refreshProjectInventory(project, fingerprint, { sources = [], ...options } = {}) {
+  if (!Array.isArray(sources) || sources.length > 100) throw new Error("expected at most 100 relative sources");
+  const scopes = scopedPaths(project.game_root, sources);
+  const snapshot = projectSnapshot(project, fingerprint);
+  const previous = snapshot.manifest;
+  const fallback = reason => projectInventory(project, fingerprint, { ...options, refresh: true, refreshReason: reason });
+  if (!previous) return fallback(snapshot.reason);
+  if (!scopes.length) return fallback("requested_refresh");
+  if (JSON.stringify(previous.fingerprint?.executable) !== JSON.stringify(fingerprint?.executable)) {
+    return fallback("executable_changed");
+  }
+  if (previous.errors.length) return fallback("snapshot_incomplete");
+
+  const start = Date.now();
+  const fold = process.platform === "win32" ? value => value.toLowerCase() : value => value;
+  const selected = name => scopes.some(scope => {
+    const prefix = fold(scope.relative), key = fold(name);
+    return key === prefix || key.startsWith(prefix + "/");
+  });
+  const files = previous.files.filter(file => !selected(file.path));
+  const directoryMap = new Map(previous.directories.filter(dir => !selected(dir)).map(dir => [fold(dir), dir]));
+  try {
+    for (const scope of scopes) {
+      const patch = await readScope(scope);
+      files.push(...patch.files);
+      for (const dir of patch.directories) directoryMap.set(fold(dir), dir);
+      if (patch.files.length || patch.directories.length) {
+        for (let parent = path.posix.dirname(scope.relative); parent !== "."; parent = path.posix.dirname(parent)) {
+          directoryMap.set(fold(parent), parent);
+        }
+      }
+    }
+  } catch {
+    return queryInventory(previous, { ...options, scopeFilter: selected, projectState: "stale", refreshReason: "scoped_refresh_failed" });
+  }
+  const directories = [...directoryMap.values()].sort(cmpStr);
+  files.sort((a, b) => cmpStr(a.path, b.path));
+  const data = { ...previous, files, directories, summary: summarize(files, directories),
+    scan_id: crypto.randomUUID(), started_at: new Date(start).toISOString(), completed_at: new Date().toISOString(),
+    duration_ms: Date.now() - start };
+  return saveProjectInventory(project, fingerprint, data, { ...options, scopeFilter: selected, previousScanId: previous.scan_id,
+    projectState: "partial", refreshReason: "scoped_refresh" });
+}
+
+function saveProjectInventory(project, fingerprint, data, options = {}) {
+  const filename = projectFiles.resolveWithin(project.root, project.outputs.inventory);
+  const manifest = { ...data, project_id: project.project_id, fingerprint, manifest_file: filename };
+  const projectState = options.projectState || (data.errors.length ? "partial" : "fresh");
+  const result = queryInventory(manifest, { ...options, projectState });
+  projectFiles.withProjectLock(project.root, () => {
+    if (options.previousScanId && projectSnapshot(project, fingerprint).manifest?.scan_id !== options.previousScanId) {
+      throw new Error("inventory changed during refresh, retry using the latest snapshot");
+    }
+    fs.mkdirSync(path.dirname(filename), { recursive: true });
+    projectFiles.writeJsonAtomic(filename, manifest);
+  });
+  return result;
 }
 
 function boundExtensions(exts, cap) {
@@ -241,6 +375,7 @@ function queryInventory(manifest, options) {
 
   const files = Array.isArray(manifest && manifest.files) ? manifest.files : [];
   const matches = files.filter((f) => {
+    if (options.scopeFilter && !options.scopeFilter(f.path)) return false;
     if (kind && String(f.kind || "").toLowerCase() !== kind) return false;
     if (extension && String(f.extension || "") !== extension) return false;
     if (nameContains && !String(f.name || "").toLowerCase().includes(nameContains)) return false;
@@ -271,6 +406,11 @@ function queryInventory(manifest, options) {
       files: pageFiles,
       manifest_file: (manifest && manifest.manifest_file) || null,
     };
+    if (options.projectState) {
+      base.inventory_state = options.projectState;
+      base.refresh_reason = options.refreshReason || null;
+      base.cached = options.projectState === "reused" || options.projectState === "stale";
+    }
     if (lv >= 4) return base; // last resort: keep one file, drop every optional preview/metadata field
     base.started_at = (manifest && manifest.started_at) || null;
     base.completed_at = (manifest && manifest.completed_at) || null;
@@ -310,4 +450,4 @@ function queryInventory(manifest, options) {
   return response;
 }
 
-module.exports = { scanInventory, writeInventory, queryInventory, KIND_BY_EXTENSION, DEFAULT_CONCURRENCY, DEFAULT_LIMIT, MAX_LIMIT, DEFAULT_MAX_BYTES };
+module.exports = { scanInventory, writeInventory, queryInventory, projectInventory, projectSnapshot, saveProjectInventory, refreshProjectInventory, KIND_BY_EXTENSION, DEFAULT_CONCURRENCY, DEFAULT_LIMIT, MAX_LIMIT, DEFAULT_MAX_BYTES };

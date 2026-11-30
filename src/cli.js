@@ -16,6 +16,13 @@ const unreal=require("./unreal");
 const templateMatch=require("./template-match");
 const {flattenMap}=require("./frida-ctrl");
 const inventory=require("./inventory");
+const projectFiles=require("./project");
+const { buildProfile, readProfile }=require("./profile");
+const { mergeJsonSource, mergeSourceEntries, batchProjectTranslations, applyProjectTranslations }=require("./project-translation");
+const { materializeEditor, startEditor }=require("./editor/server");
+const { exportProjectSkill }=require("./project-skill");
+const { verifyProxy, getVerifiedProxy }=require("./release");
+const { packageRelease }=require("./package-release");
 
 // ---- minimal colour (plain when not a TTY) -------------------------
 const USE_COLOR=process.stdout.isTTY;
@@ -104,7 +111,7 @@ function buildAdvice(p){
   if((p.runtimes||[]).includes("Lua")){
     a.push("Lua runtime detected -> /spawn <main_exe> (or /attach <process name>), then /hook lua, then /resume. Play the game, then /log and /export translations.json. To play without Frida later: /native (launcher + runtime DLL, nothing added to the game folder).");
   }
-  if((p.engines||[]).includes("Unity")){
+  if((p.engines||[]).includes("Unity") && typeof p.il2cpp==="boolean"){
     a.push("Unity "+(p.il2cpp?"IL2CPP":"Mono")+" detected -> /spawn <main_exe>, /hook unity, /resume (hooks Text/TMP_Text/TextMesh/TextElement/GUIContent setters through the "+(p.il2cpp?"il2cpp":"mono")+" API; capture + in-memory translation, nothing written to the game folder).");
   }
   if((p.engines||[]).includes("Unreal")){
@@ -113,7 +120,7 @@ function buildAdvice(p){
   if((p.engines||[]).includes("Godot")){
     a.push("Godot engine detected. Godot exports no text API, so Frida capture is very limited. Prefer the game's .translation / CSV resources inside the .pck.");
   }
-  if((p.runtimes||[]).includes(".NET/Mono")) a.push(".NET/Mono runtime present — mono_* hooks (unity_mono) should work.");
+  if((p.engines||[]).includes("Unity") && p.il2cpp==null) a.push("Unity scripting backend is undetermined. Verify the game layout before selecting a runtime.");
   const imp=p.imports||{};
   if(imp.lua&&imp.lua.length){ a.push("Main exe imports the Lua C API: "+imp.lua.slice(0,12).join(", ")+" -> /hook lua is the right target (or /hook_exports with these names). "); }
   for(const e of ["RPG Maker MV","RPG Maker MZ","RPG Maker XP/VX/Ace","Ren'Py","Kirikiri"]){
@@ -128,16 +135,21 @@ function buildAdvice(p){
 
 class App{
   constructor(startDir){
-    this.gameDir=path.resolve(startDir||process.cwd());
+    this.project=projectFiles.resolveProject({workdir:process.env.NA_HOOK_WORKDIR,gameDir:startDir});
+    this.gameDir=this.project?.game_root || path.resolve(startDir||process.cwd());
     this.lastScan=null;
     this.inventoryCache=null;
     this.fc=new FridaCtrl();
   }
-  _resolve(p){ return path.isAbsolute(p)?p:path.join(this.gameDir,p); }
+  _resolve(p){
+    if(this.project) return p ? projectFiles.resolveWithin(this.gameDir,p) : this.gameDir;
+    return path.isAbsolute(p)?p:path.join(this.gameDir,p);
+  }
 
   // ---- work directory: everything na-hook writes lives OUTSIDE the game folder ----
   // Default ~/.na-hook/games/<game folder name>; override with NA_HOOK_WORKDIR.
   get workDir(){
+    if(this.project) return this.project.root;
     if(process.env.NA_HOOK_WORKDIR) return path.resolve(process.env.NA_HOOK_WORKDIR);
     const name=path.basename(this.gameDir).replace(/[^\w .-]/g,"_")||"game";
     return path.join(os.homedir(),".na-hook","games",name);
@@ -150,7 +162,10 @@ class App{
   // is still the user's home because no game was selected yet).
   _inGame(p){ return this._under(this.gameDir,p)&&!this._under(this.workDir,p); }
   /** Path of a file na-hook reads/writes (translations, dumps, builds): relative -> work dir. */
-  _work(p){ return path.isAbsolute(p)?p:path.join(this.workDir,p); }
+  _work(p){
+    if(this.project) return projectFiles.resolveWithin(this.workDir,p);
+    return path.isAbsolute(p)?p:path.join(this.workDir,p);
+  }
   /** Same as _work, and refuses locations inside the game folder (na-hook never adds files there). */
   _workOut(p){
     const out=this._work(p);
@@ -167,6 +182,81 @@ class App{
     return "generic";
   }
 
+  requireProject(){
+    if(!this.project) throw new Error('project required: run na-hook project init --game <directory>');
+    return this.project;
+  }
+
+  projectStatus(){
+    const project=this.requireProject();
+    const profile=readProfile(project);
+    const outputs=Object.fromEntries(Object.entries(project.outputs).map(([key,value])=>{
+      const file=this._work(value);
+      return [key,{path:file,exists:fs.existsSync(file)}];
+    }));
+    const skills=outputs.skills.exists?fs.readdirSync(outputs.skills.path,{withFileTypes:true})
+      .filter(entry=>entry.isDirectory())
+      .map(entry=>projectFiles.resolveWithin(project.root,path.join(outputs.skills.path,entry.name,"SKILL.md")))
+      .filter(filename=>fs.existsSync(filename)):[];
+    return { project_root:project.root, game_root:project.game_root, project_id:project.project_id,
+      selected_exe:profile?.selected_exe || project.selected_exe, outputs, game_skills:skills,
+      discovery_skill:path.join(__dirname,"skills","game-discovery","SKILL.md") };
+  }
+
+  async getProfile({dir,exe}={}){
+    let target=this.gameDir;
+    if(dir){
+      const candidate=path.isAbsolute(dir)?dir:path.resolve(this.gameDir,dir);
+      if(this.project) projectFiles.resolveProject({cwd:this.project.root,gameDir:candidate});
+      target=candidate;
+    }
+    const profile=buildProfile(target,{project:this.project,exe,advice:buildAdvice});
+    if(this.project && exe && profile.main_exe && this.project.selected_exe!==profile.main_exe) {
+      this.project=projectFiles.selectProjectExecutable(this.project,profile.main_exe);
+    }
+    this.gameDir=profile.dir;
+    this.lastScan={...profile,root:profile.dir,main_exe:profile.main_exe?path.resolve(profile.dir,profile.main_exe):null};
+    return profile;
+  }
+
+  peDetails(file){
+    if(!file) throw new Error("usage: /pe <file>");
+    const filename=this._resolve(file);
+    if(!fs.existsSync(filename)||!fs.statSync(filename).isFile()) throw new Error("no file: "+filename);
+    return {file:path.relative(this.gameDir,filename),...pe.inspectPe(filename)};
+  }
+
+  async projectExtract({source}={}){
+    const project=this.requireProject();
+    const filename=this._workOut(project.outputs.translations);
+    const profile=await this.getProfile();
+    const defaultSource="Content/Localization/base.json";
+    if(!source && fs.existsSync(this._resolve(defaultSource))) source=defaultSource;
+    let result;
+    if(source && path.extname(source).toLowerCase()===".json"){
+      result=mergeJsonSource(project,this._resolve(source),filename);
+    }else if(profile.engines.includes("Unity")){
+      const raw=projectFiles.withProjectLock(project.root,()=>this.unityExtract({source:source?this._resolve(source):null,raw:true}));
+      const sourcePath=source?path.relative(this.gameDir,this._resolve(source)).split(path.sep).join("/") : ".";
+      const rows=[...new Map(raw.strings.map(row=>[JSON.stringify([row.source,row.text]),row])).entries()];
+      result=mergeSourceEntries(project,sourcePath,rows.map(([locator,row])=>({locator,value:row.text})),filename,
+        {complete:!raw.errors.length && !raw.monobehaviours_without_typetree,adapter:"unity"});
+    }else if(!source && profile.engines.includes("Unreal")){
+      const raw=projectFiles.withProjectLock(project.root,()=>{
+        this.unrealExtract();
+        return this.unrealImport({raw:true});
+      });
+      result=mergeSourceEntries(project,"Content/Paks",raw.map(row=>({locator:row.source_fn,value:row.key})),filename,{adapter:"unreal"});
+    }else throw new Error("unsupported extraction source: choose a JSON file inside the game or a supported Unity or Unreal source");
+    return {...result,editor_path:materializeEditor(project)};
+  }
+
+  async projectRefresh({sources=[]}={}){
+    const project=this.requireProject();
+    const profile=await this.getProfile();
+    return inventory.refreshProjectInventory(project,profile.fingerprint,{sources});
+  }
+
   // ---- game inventory (one cached snapshot + bounded queries) ------
   /** Cache key for a game root; Windows path comparison is case-insensitive. */
   inventoryRootKey(p){
@@ -180,6 +270,10 @@ class App{
    */
   async gameInventory(options){
     options=options||{};
+    if(this.project){
+      const profile=await this.getProfile({dir:options.dir});
+      return inventory.projectInventory(this.project,profile.fingerprint,options);
+    }
     const target=options.dir?this._resolve(String(options.dir)):this.gameDir;
     const prevGameDir=this.gameDir;
     const prevCache=this.inventoryCache;
@@ -289,64 +383,22 @@ class App{
 
   // ---- game profile (for humans and for AI) ------------------------
   async cmd_profile(arg){
-    const asJson=/(^|\s)--json(?=\s|$)/.test(arg||"");
-    const pArg=pathArg(String(arg||"").replace(/(^|\s)--json(?=\s|$)/g," "));
-    const p=this._resolve(pArg)||this.gameDir;
-    if(!fs.existsSync(p)||!fs.statSync(p).isDirectory()){ throw new Error("not a directory: "+p); }
-    const scan=detect.detect(p);
-    this.lastScan=scan; this.gameDir=p;
-
-    let exeBits=null, imports=null;
-    if(scan.main_exe){
-      try{ const info=pe.readPeInfo(scan.main_exe); exeBits=info.bits||null; }catch(e){}
-      try{
-        const [names,err]=await pe.getImports(scan.main_exe);
-        if(names) imports={ total:names.length,
-          lua:names.filter(n=>/^lua/i.test(n)).slice(0,40),
-          mono:names.filter(n=>/mono/i.test(n)).slice(0,20) };
-      }catch(e){}
+    const options=typeof arg==="string"?profileOptions(splitArgs(arg)):arg;
+    const profile=await this.getProfile(options);
+    if(options?.json) console.log(JSON.stringify(profile,null,2));
+    else{
+      console.log(bold("GAME PROFILE — ")+profile.dir);
+      if(this.project) console.log("  project  : "+this.project.root);
+      console.log(detect.formatReport(this.lastScan));
+      if(profile.imports) console.log("  imports  : "+profile.imports.total+" symbols ("+profile.imports.status+")");
+      if(profile.data_files.length) console.log("  data     : "+profile.data_files.slice(0,10).map(data=>data.file).join(", "));
+      for(const line of profile.advice) console.log(green("  • ")+line);
+      for(const route of profile.routes){
+        console.log("  "+cyan(route.engine)+"  route="+route.route+dim("  (frida: "+route.frida+")"));
+        for(const step of route.steps) console.log(dim("    - "+step));
+      }
     }
-
-    // big non-code files = likely text/data containers
-    const dataFiles=[];
-    (function walk(dp,depth){ if(depth>4) return; let es; try{es=fs.readdirSync(dp,{withFileTypes:true});}catch(e){return;} for(const ent of es){ const full=path.join(dp,ent.name); if(ent.isDirectory()) walk(full,depth+1); else { try{ const st=fs.statSync(full); const ext=path.extname(ent.name).toLowerCase(); if(st.size>=50*1024&&![".exe",".dll",".so",".bin",".pak",".w3d",".md5"].includes(ext)) dataFiles.push({file:path.relative(p,full),size_kb:Math.round(st.size/1024)}); }catch(e){} } } })(p,0);
-    dataFiles.sort((a,b)=>b.size_kb-a.size_kb);
-
-    const profile={ tool:"na-hook",
-      dir:p,
-      engines:scan.engines,
-      il2cpp:scan.il2cpp===null?null:!!scan.il2cpp,
-      runtimes:scan.runtimes,
-      arch:scan.arch||null,
-      main_exe:scan.main_exe?path.relative(p,scan.main_exe):null,
-      exe_candidates:scan.exe_candidates||[],
-      exe_bits:exeBits,
-      imports:imports,
-      data_files:dataFiles.slice(0,15),
-      notes:scan.notes||[] };
-    profile.routes=recommendRoutes(profile);
-    try{ profile.fonts=fonts.checkFonts(p).slice(0,20); }catch(e){ profile.fonts=[]; }
-    profile.advice=buildAdvice(profile).map(x=>profile.main_exe?x.split("<main_exe>").join('"'+profile.main_exe+'"'):x);
-
-    if(asJson){ console.log(JSON.stringify(profile,null,2)); return; }
-
-    console.log(bold("GAME PROFILE — ")+p);
-    console.log(detect.formatReport(scan));
-    if(imports) console.log("  imports  : "+imports.total+" total"+(imports.lua.length?" | lua: "+imports.lua.join(", "):"")+(imports.mono.length?" | mono: "+imports.mono.slice(0,8).join(", "):""));
-    if(dataFiles.length){ console.log(bold("  big data files (top "+Math.min(10,dataFiles.length)+"):")); for(const d of dataFiles.slice(0,10)) console.log("    "+String(d.size_kb+" KB").padStart(10)+"  "+d.file); }
-    console.log(bold("\nSuggested next steps (tự động) — hoặc paste /profile --json vào AI để được tư vấn cho đúng game:"));
-    for(const s of profile.advice) console.log(green("  • ")+s);
-    if(profile.fonts.length){
-      const bad=profile.fonts.filter(f=>!f.ok);
-      console.log(bold("  fonts     : ")+profile.fonts.length+" file(s), "+(bad.length?yellow(bad.length+" without full Vietnamese coverage"):green("all cover Vietnamese"))+dim("  (/fonts for details)"));
-    } else console.log(bold("  fonts     : ")+dim("no loose .ttf/.otf (fonts are inside engine assets) — check Vietnamese rendering in game"));
-    console.log(bold("\nRecommended route per engine:"));
-    for(const r of profile.routes){
-      console.log("  "+cyan(r.engine)+"  route="+r.route+dim("  (frida: "+r.frida+")"));
-      console.log(dim("    tools: ")+r.tools.join("; "));
-      for(const st of r.steps) console.log(dim("    - ")+st);
-    }
-    console.log(dim('  JSON: /profile'+(pArg?" "+pArg:"")+" --json"));
+    return profile;
   }
 
   cmd_files(arg){
@@ -379,23 +431,17 @@ class App{
   }
 
   async cmd_pe(arg){
-    if(!arg){ throw new Error("usage: /pe <file>"); }
-    const p=this._resolve(arg);
-    if(!fs.existsSync(p)||!fs.statSync(p).isFile()){ throw new Error("no file: "+p); }
-    const info=pe.readPeInfo(p);
-    console.log(bold(path.basename(p)));
-    console.log("  bits      : "+({32:"x86 (32-bit)",64:"x64 (64-bit)"}[info.bits]||"?"));
-    console.log("  subsystem : "+(info.subsystem||"?"));
-    console.log("  size      : "+human(info.size||0));
-    const [names,err]=await pe.getImports(p);
-    if(names===null){ console.log(dim("imports   : unavailable ("+err+")")); }
-    else{
-      console.log("  imports   : "+names.length+" total");
-      const lua=names.filter(n=>/^lua/i.test(n));
-      const mono=names.filter(n=>/mono/i.test(n));
-      if(lua.length) console.log(green("  lua fns   : ")+lua.slice(0,40).join(", "));
-      if(mono.length) console.log(green("  mono fns  : ")+mono.slice(0,20).join(", "));
+    const details=this.peDetails(pathArg(arg));
+    console.log(bold(path.basename(details.file)));
+    console.log("  bits      : "+({32:"x86 (32-bit)",64:"x64 (64-bit)"}[details.header.bits]||"?"));
+    console.log("  subsystem : "+(details.header.subsystem||"?"));
+    console.log("  size      : "+human(details.header.size||0));
+    console.log("  imports   : "+details.imports.status+(details.imports.error?" ("+details.imports.error+")":""));
+    for(const module of details.imports.modules.slice(0,40)){
+      console.log("    "+module.name+": "+module.symbols.slice(0,40).map(symbol=>symbol.name||"#"+symbol.ordinal).join(", "));
     }
+    console.log("  exports   : "+details.exports.status+(details.exports.error?" ("+details.exports.error+")":""));
+    return details;
   }
 
   cmd_strings(arg){
@@ -628,6 +674,11 @@ class App{
 
   /** Next batch of entries to translate (JSON, for AI agents). opts: {file, offset, limit, only} */
   translationBatch({ file, offset=0, limit=50, only="untranslated" }){
+    if(this.project){
+      const result=batchProjectTranslations(this.project,{file,offset,limit,only});
+      console.log(JSON.stringify(result));
+      return result;
+    }
     const p=this._work(file);
     if(!fs.existsSync(p)) throw new Error("no file: "+p);
     const t=new TranslateModule();
@@ -638,7 +689,12 @@ class App{
   }
 
   /** Write translations / glossary into the file. opts: {file, entries:[{key|index,value}], glossary:[{term,translation,note}]} */
-  translationApply({ file, entries=[], glossary=null }){
+  translationApply({ file, entries=[], glossary=null, revision }){
+    if(this.project){
+      const result=applyProjectTranslations(this.project,{file,entries,glossary,revision});
+      console.log(JSON.stringify(result));
+      return result;
+    }
     const p=this._work(file);
     if(this._inGame(p)) throw new Error("refusing to write inside the game folder: "+p);
     if(!fs.existsSync(p)) throw new Error("no file: "+p);
@@ -671,7 +727,7 @@ class App{
     return null;
   }
   /** Extract TextAsset / MonoBehaviour text with UnityPy and merge it into translations.json. */
-  unityExtract({ source=null, file="translations.json" }={}){
+  unityExtract({ source=null, file="translations.json", raw=false }={}){
     const { spawnSync }=require("child_process");
     const py=this._python();
     if(!py) throw new Error("Python 3 not found (set NA_HOOK_PYTHON). Then: pip install UnityPy");
@@ -681,6 +737,7 @@ class App{
     if(r.status===3) throw new Error("UnityPy is not installed for "+py.join(" ")+": run  "+py.join(" ")+" -m pip install UnityPy");
     if(r.status!==0) throw new Error("unity_extract failed: "+(r.stderr||r.stdout||"").trim().slice(0,800));
     const res=JSON.parse(fs.readFileSync(outJson,"utf8"));
+    if(raw) return res;
     const tr=this._workOut(file);
     const st=new TranslateModule().exportJSON(res.strings.map(x=>[0,x.source,x.text]),tr,{ mergeFrom:tr });
     console.log("unity assets: "+res.files+" files, "+res.strings.length+" strings"+(res.monobehaviours_without_typetree?", "+res.monobehaviours_without_typetree+" MonoBehaviours skipped (no type tree: IL2CPP build)":"")+(res.errors.length?", "+res.errors.length+" unreadable":""));
@@ -753,13 +810,14 @@ class App{
     if(!r.locres.length) throw new Error("no .locres found"+(r.paks.some(p=>/aes|encrypt|key/i.test(p.error||""))?" — the paks look encrypted: pass the game's AES key (aes_key)":" — text may be hard-coded or in IoStore-only containers"));
     return { cultures:c, version };
   }
-  unrealImport({ culture="en", file="translations.json" }={}){
+  unrealImport({ culture="en", file="translations.json", raw=false }={}){
     const root=path.join(this.workDir,"unreal","extract");
     const out=this._workOut(file);
     const t=new TranslateModule();
-    const data=fs.existsSync(out)?t.readFile(out):{ metadata:{ tool:"na-hook", created:new Date().toISOString(), language:"", format_version:"1.0", source:"unreal:"+culture }, strings:[] };
-    const r=unreal.importToMap(root,culture,data);
+    const data=!raw&&fs.existsSync(out)?t.readFile(out):{ metadata:{ tool:"na-hook", created:new Date().toISOString(), language:"", format_version:"1.0", source:"unreal:"+culture }, strings:[] };
+    const r=unreal.importToMap(root,culture,data,{retainIdentity:raw});
     if(!r.files) throw new Error("no '"+culture+"' .locres in "+root+" (cultures: "+Object.keys(unreal.cultures(root)).join(", ")+")");
+    if(raw) return data.strings;
     t.writeFile(out,data);
     console.log("imported "+r.added+" new strings from "+r.files+" .locres ("+culture+") -> "+out+"  (total "+r.total+")");
   }
@@ -843,6 +901,28 @@ class App{
   }
 }
 
+function commandOptions(argv,{switches=[],values=[]}={}){
+  const options={ positional:[] };
+  for(let index=0;index<argv.length;index++){
+    const arg=argv[index];
+    if(arg==="--"){ options.positional.push(...argv.slice(index+1)); break; }
+    const key=arg.slice(2);
+    if(arg.startsWith("--")&&switches.includes(key)) options[key]=true;
+    else if(arg.startsWith("--")&&values.includes(key)){
+      if(index+1>=argv.length || argv[index+1].startsWith("--")) throw new Error("missing value for "+arg);
+      const value=argv[++index];
+      options[key]=key==="source"?[...(options[key]||[]),value]:value;
+    } else options.positional.push(arg);
+  }
+  return options;
+}
+
+function profileOptions(argv){
+  const { positional, json=false, exe=null }=commandOptions(argv,{switches:["json"],values:["exe"]});
+  if(positional.length>1) throw new Error("usage: na-hook profile [dir] [--exe <file>] [--json]");
+  return {dir:positional[0]||null,profile:true,json,exe};
+}
+
 function parseArgs(argv){
   if(!argv.length) return {dir:null};
   const first=argv[0];
@@ -853,8 +933,7 @@ function parseArgs(argv){
     return {play:true,dir,exe:opt("--exe"),tr:opt("--tr")};
   }
   if(first==="profile"){
-    const rest=argv.slice(1);
-    return {profile:true,dir:rest.find(t=>!t.startsWith("--"))||null,json:rest.includes("--json")};
+    return profileOptions(argv.slice(1));
   }
   if(first.startsWith("-")) return {help:true};
   const looksPath=path.isAbsolute(first)||/^[A-Za-z]:[\\/]/.test(first)||first.includes("/")||first.includes("\\");
@@ -971,9 +1050,74 @@ async function cmdMcpConfig(argv){
   return 0;
 }
 
+async function projectCommand(argv){
+  const sub=argv[1];
+  const options=commandOptions(argv.slice(2),{switches:["json"],values:["game","exe","source"]});
+  if(sub==="init"){
+    const saved=projectFiles.initProject(process.cwd(),options.game,{exe:options.exe});
+    console.log("Project: "+saved.root);
+    console.log("Game: "+saved.game_root);
+    return 0;
+  }
+  const app=new App();
+  if(sub==="status"){
+    const status=app.projectStatus();
+    if(options.json) console.log(JSON.stringify(status,null,2));
+    else console.log("Project: "+status.project_root+"\nGame: "+status.game_root+"\nDiscovery skill: "+status.discovery_skill);
+    return 0;
+  }
+  if(sub==="refresh"){
+    console.log(JSON.stringify(await app.projectRefresh({sources:options.source}),null,2));
+    return 0;
+  }
+  throw new Error("usage: na-hook project <init|status|refresh>");
+}
+
+async function inventoryCommand(argv){
+  const opts=commandOptions(argv,{switches:["refresh","json"],values:["offset","limit","ext","kind","sort","name-contains"]});
+  const app=new App(opts.positional[0]);
+  const result=await app.gameInventory({ offset:opts.offset,limit:opts.limit,extension:opts.ext,
+    refresh:opts.refresh,kind:opts.kind,sort:opts.sort,name_contains:opts["name-contains"] });
+  console.log(JSON.stringify(result,null,2));
+  return 0;
+}
+
+async function extractCommand(argv){
+  const opts=commandOptions(argv,{values:["source"]});
+  if(opts.source?.length>1 || opts.positional.length) throw new Error("usage: na-hook extract [--source <relative-path>]");
+  console.log(JSON.stringify(await new App().projectExtract({source:opts.source?.[0]}),null,2));
+  return 0;
+}
+
+async function releaseCommand(argv){
+  const project=new App().requireProject();
+  const action=argv[0];
+  const sub=argv[1];
+  const opts=commandOptions(argv.slice(action==="package"?1:2),{values:["recipe","file","proxy","icon"]});
+  let result;
+  if(opts.positional.length) throw new Error("unexpected argument: "+opts.positional[0]);
+  if(action==="proxy" && sub==="build" && opts.recipe) result=await nativeGen.buildProxy(project,opts.recipe);
+  else if(action==="proxy" && sub==="verify" && opts.file) result=verifyProxy(project,opts.file);
+  else if(action==="skill" && sub==="export"){
+    const profile=await new App().getProfile();
+    result=exportProjectSkill(project,profile,getVerifiedProxy(project,opts.proxy));
+  }else if(action==="package" && opts.proxy) result=packageRelease(project,opts.proxy,{icon:opts.icon});
+  else throw new Error("use proxy build --recipe, proxy verify --file, skill export, or package --proxy");
+  console.log(JSON.stringify(result,null,2));
+  return 0;
+}
+
 function main(argv){
   if(argv[0]==="mcp"){ mcp.runMcpServer(); return 0; }
   if(argv[0]==="mcp-config"){ return cmdMcpConfig(argv.slice(1)); }
+  if(argv[0]==="project") return projectCommand(argv);
+  if(argv[0]==="inventory") return inventoryCommand(argv.slice(1));
+  if(argv[0]==="extract") return extractCommand(argv.slice(1));
+  if(["proxy","skill","package"].includes(argv[0])) return releaseCommand(argv);
+  if(argv[0]==="translate" && argv[1]==="edit"){
+    const project=new App().requireProject();
+    return startEditor(project).then(editor=>{ console.log(editor.url); return 0; });
+  }
   const {dir,help,bad,profile,json,play,exe,tr}=parseArgs(argv);
   if(play){
     const app=new App(dir);
@@ -988,14 +1132,16 @@ function main(argv){
     console.log('  na-hook play "C:\\Games\\X" [--exe Game.exe] [--tr translations.json]  # play translated (Frida, RAM only)');
     console.log("  na-hook mcp                     # run MCP server (stdio) for AI agents");
     console.log("  na-hook mcp-config [--agent <id>] [--print] [--cmd <cmd...>]  # add na-hook to an AI agent's MCP config");
-    console.log('  na-hook profile [dir] [--json] # one-shot game profile (no frida needed, for AI)');
+    console.log('  na-hook profile [dir] [--exe <file>] [--json] # one-shot game profile');
+    console.log('  na-hook project init --game <dir>  # initialize from a separate project directory');
+    console.log('  na-hook project status [--json] | na-hook inventory | na-hook extract');
+    console.log('  na-hook translate edit | na-hook skill export | na-hook package --proxy <dll>');
     if(bad) console.log(yellow("note: '"+bad+"' is not a directory; use: na-hook run <dir>"));
     return 0;
   }
   if(profile){
     const app=new App(dir);
-    app.cmd_profile((dir||"")+(json?" --json":"")).catch(e=>{ console.error(red(e.stack||e.message)); process.exitCode=1; });
-    return 0;
+    return app.cmd_profile({json,exe}).then(()=>0);
   }
   const app=new App(dir);
   app.run().catch(e=>{ console.error(red(e.stack||e.message)); process.exitCode=1; });

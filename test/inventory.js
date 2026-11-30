@@ -426,6 +426,37 @@ function synthManifest(files) {
     }
   }
 
+  // A persisted project snapshot is usable after the caller's process exits.
+  {
+    const projectDir = path.join(root, "persisted project");
+    fs.mkdirSync(projectDir);
+    const project = require("../src/project").initProject(projectDir, game);
+    const fingerprint = { executable: { path: "Game.EXE", size: 1234 }, revision: 1 };
+    ok(typeof inventory.projectInventory === "function", "project inventory exposes a persistent query");
+    if (inventory.projectInventory) {
+      const first = await inventory.projectInventory(project, fingerprint, { limit: 1 });
+      const child = require("node:child_process").spawnSync(process.execPath, ["-e", `
+        const inv = require(${JSON.stringify(require.resolve("../src/inventory"))});
+        inv.projectInventory(${JSON.stringify(project)}, ${JSON.stringify(fingerprint)},
+          { offset: 1, name_contains: "readme", maxBytes: 2000 })
+          .then(page => process.stdout.write(JSON.stringify(page))).catch(err => { throw err; });
+      `], { encoding: "utf8" });
+      ok(child.status === 0, "snapshot is readable in a new process");
+      const second = JSON.parse(child.stdout);
+      ok(first.scan_id === second.scan_id && second.inventory_state === "reused", "new process reuses the original inventory");
+      ok(second.files.length === 1 && Buffer.byteLength(child.stdout) <= 2000, "persisted Unicode page fits the byte budget");
+      const changed = await inventory.projectInventory(project, { ...fingerprint, revision: 2 });
+      ok(changed.scan_id !== first.scan_id && changed.refresh_reason === "fingerprint_changed", "changed fingerprint refreshes the snapshot");
+      const data = JSON.parse(fs.readFileSync(first.manifest_file, "utf8"));
+      fs.writeFileSync(first.manifest_file, JSON.stringify({ ...data, project_id: "different" }));
+      const rebound = await inventory.projectInventory(project, { ...fingerprint, revision: 2 });
+      ok(rebound.scan_id !== changed.scan_id && rebound.refresh_reason === "project_mismatch", "snapshot for another project is replaced");
+      fs.writeFileSync(first.manifest_file, "{");
+      const rebuilt = await inventory.projectInventory(project, { ...fingerprint, revision: 2 });
+      ok(rebuilt.scan_id !== rebound.scan_id && rebuilt.refresh_reason === "invalid_snapshot", "corrupt snapshot is safely rebuilt");
+    }
+  }
+
   // Review fix: previews shrink before the page empties; paging must always advance.
   {
     const longPath = (i) => "segment/".repeat(700) + "file-" + i + ".dat"; // ~6.3 KB per path

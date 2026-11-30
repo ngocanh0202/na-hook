@@ -6,6 +6,10 @@
 const fs = require("fs");
 const path = require("path");
 const { TranslateModule } = require("./translate");
+const { spawnSync } = require("node:child_process");
+const { resolveWithin, withProjectLock, writeJsonAtomic } = require("./project");
+const { readPeInfo } = require("./pe");
+const { hashFile } = require("./release");
 
 const NATIVE_DIR = path.join(__dirname, "native");
 const MINHOOK_DIR = path.join(__dirname, "vendor", "minhook");
@@ -109,4 +113,49 @@ Do not use on games with anti-cheat.
   return { outDir: out, files, translations, needsBuild };
 }
 
-module.exports = { generate, TSV_NAME, NATIVE_DIR, MINHOOK_DIR };
+function buildProxy(project, recipeFile) {
+  if (process.platform !== "win32") throw new Error("adapter compilation requires Windows");
+  const recipePath = resolveWithin(project.root, recipeFile);
+  const recipe = JSON.parse(fs.readFileSync(recipePath, "utf8"));
+  const { source, output, runtime, bits } = recipe;
+  if (![32, 64].includes(bits) || !["managed", "native"].includes(runtime)) throw new Error("recipe requires runtime (managed or native) and bits (32 or 64)");
+  if ([source, output].some(value => typeof value !== "string" || path.isAbsolute(value))) throw new Error("recipe source and output must be project-relative paths");
+  const input = resolveWithin(project.root, source);
+  const file = resolveWithin(project.root, output);
+  if (path.extname(file).toLowerCase() !== ".dll" || !fs.statSync(input).isFile()) throw new Error("recipe requires an adapter source file and DLL output");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const stage = fs.mkdtempSync(path.join(path.dirname(file), ".adapter-build-"));
+  const compiled = path.join(stage, path.basename(file));
+  try {
+    let compiler, args;
+    if (runtime === "managed") {
+      if (path.extname(input).toLowerCase() !== ".cs") throw new Error("managed adapter source must be a .cs file");
+      const directory = process.arch === "x64" || process.arch === "arm64" ? "Framework64" : "Framework";
+      compiler = path.join(process.env.SystemRoot || "C:\\Windows", "Microsoft.NET", directory, "v4.0.30319", "csc.exe");
+      if (!fs.existsSync(compiler)) throw new Error("Windows .NET Framework compiler csc.exe was not found");
+      args = ["/nologo", "/target:library", `/platform:${bits === 32 ? "x86" : "x64"}`, `/out:${compiled}`, input];
+    } else {
+      if (path.extname(input).toLowerCase() !== ".cpp") throw new Error("native adapter source must be a .cpp file");
+      compiler = "cl.exe";
+      args = ["/nologo", "/LD", "/O2", "/EHsc", "/utf-8", "/MT", `/Fe:${compiled}`, input];
+    }
+    const result = spawnSync(compiler, args, { cwd: stage, encoding: "utf8", windowsHide: true, timeout: 120000 });
+    if (result.error?.code === "ENOENT" && runtime === "native") throw new Error("open the matching x86 or x64 MSVC Developer Command Prompt before building the native adapter");
+    if (result.status !== 0) throw new Error(`adapter build failed: ${result.error?.message || (result.stdout + result.stderr).trim()}`);
+    if (readPeInfo(compiled).bits !== bits) throw new Error(`compiler produced the wrong PE architecture for the ${bits}-bit recipe`);
+    const report = resolveWithin(project.root, file + ".build.json");
+    const sha256 = hashFile(compiled);
+    withProjectLock(project.root, () => {
+      fs.renameSync(compiled, file);
+      writeJsonAtomic(report, { schema_version: 1, sha256, bits, runtime, recipe: path.relative(project.root, recipePath) });
+    });
+    return { file, bits, runtime, sha256, report };
+  } finally {
+    const parent = fs.realpathSync(path.dirname(file));
+    if (path.dirname(fs.realpathSync(stage)) === parent && path.basename(stage).startsWith(".adapter-build-")) {
+      fs.rmSync(stage, { recursive: true, force: true });
+    }
+  }
+}
+
+module.exports = { generate, buildProxy, TSV_NAME, NATIVE_DIR, MINHOOK_DIR };

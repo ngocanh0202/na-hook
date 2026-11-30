@@ -16,6 +16,12 @@ const ROUTES = {
     tools: ["na-hook load_hook unity + translate_inject (RAM only, game folder untouched)", "Alternative that ADDS files to the game folder: XUnity.AutoTranslator (BepInEx 5)"],
     steps: ["frida_spawn -> load_hook unity -> frida_resume; play through menus/dialogue", "export_translations -> translation_batch / translation_apply -> translate_inject", "Fonts live in assets: if Vietnamese shows boxes, a font override is needed (XUnity OverrideFont / TMP font asset)"],
   },
+  "Unity": {
+    route: "files",
+    frida: "scripting backend unknown",
+    tools: ["na-hook game_profile", "na-hook game_inventory"],
+    steps: ["Confirm IL2CPP or Mono from the game layout before selecting runtime tools", "Check for supported localization data sources"],
+  },
   "Unreal": {
     route: "files",
     frida: "experimental (shipping builds export no FString/FText)",
@@ -76,7 +82,7 @@ const ROUTES = {
 function recommendRoutes(p){
   const eng=p.engines||[], rt=p.runtimes||[];
   const keys=[];
-  if(eng.includes("Unity")) keys.push(p.il2cpp?"Unity-IL2CPP":"Unity-Mono");
+  if(eng.includes("Unity")) keys.push(p.il2cpp===true?"Unity-IL2CPP":p.il2cpp===false?"Unity-Mono":"Unity");
   for(const e of ["Unreal","Godot","RPG Maker MV","RPG Maker MZ","RPG Maker XP/VX/Ace","Ren'Py","Kirikiri"]) if(eng.includes(e)) keys.push(e);
   if(rt.includes("Lua")||(p.imports&&p.imports.lua&&p.imports.lua.length)) keys.push("Lua");
   if(!keys.length) keys.push("Native");

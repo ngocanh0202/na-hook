@@ -2,7 +2,7 @@
 // Translation workflow tests: export/validate/inject via App, native runtime generator,
 // and the MCP tools end-to-end (no real game / frida needed). Run: node test/workflow.js
 const fs = require("fs"), os = require("os"), path = require("path");
-const { spawn } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 let pass = 0, fail = 0;
 function ok(cond, msg) { if (cond) { pass++; console.log("  ok   " + msg); } else { fail++; console.log("  FAIL " + msg); } }
 async function throwsAsync(fn) { try { await fn(); return null; } catch (e) { return e; } }
@@ -10,6 +10,8 @@ async function throwsAsync(fn) { try { await fn(); return null; } catch (e) { re
 const { App, splitArgs } = require("../src/cli");
 const nativeGen = require("../src/native-gen");
 const pe = require("../src/pe");
+const { makePeImage } = require("./fixtures/pe-images");
+const { createUnrealLayout, createUnityLayout, writeDlcSources } = require("./fixtures/game-layouts");
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "nahook wf "));     // note the space
 const game = path.join(root, "My Game");
@@ -22,6 +24,19 @@ fs.copyFileSync(FIXTURE, path.join(game, "lua51.dll"));
 function quiet(fn) { const o = console.log; console.log = () => {}; try { return fn(); } finally { console.log = o; } }
 async function quietAsync(fn) { const o = console.log; console.log = () => {}; try { return await fn(); } finally { console.log = o; } }
 
+function runCli(args, cwd, env = process.env) {
+  return spawnSync(process.execPath, [path.join(__dirname, "..", "bin", "na-hook.js"), ...args], {
+    cwd, env, encoding: "utf8", timeout: 10000, windowsHide: true,
+  });
+}
+
+function treeContents(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).map((entry) => {
+    const p = path.join(dir, entry.name);
+    return [entry.name, entry.isDirectory() ? treeContents(p) : fs.readFileSync(p).toString("base64")];
+  });
+}
+
 function fakeSession() {
   const scripts = [];
   return { scripts, pid: 1,
@@ -32,6 +47,10 @@ function fakeSession() {
 }
 
 (async () => {
+  const images = { gameImage: makePeImage(64), decoyImage: makePeImage(32) };
+  const unrealLayout = createUnrealLayout(path.join(root, "Unreal Windows Game"), images);
+  const unityLayout = createUnityLayout(path.join(root, "Unity --json Game"), images);
+
   // ---- splitArgs ----
   ok(JSON.stringify(splitArgs('"C:\\Games\\Reverse 1999\\tr.json" utf16')) === JSON.stringify(["C:\\Games\\Reverse 1999\\tr.json", "utf16"]), "splitArgs: quoted path with spaces");
 
@@ -153,6 +172,63 @@ function fakeSession() {
     ok(Array.isArray(r.exe_candidates) && r.exe_candidates.length === 2, "detect: exe_candidates exposed for the agent");
   }
 
+  // Controlled layout fixtures carry different PE architectures and distinct runtime evidence.
+  {
+    const det = require("../src/detect");
+    const { recommendRoutes } = require("../src/routes");
+    const unreal = det.detect(unrealLayout.root);
+    ok(unreal.engines.includes("Unreal") && unreal.main_exe === unrealLayout.executable && unreal.arch === 64,
+      "detect: Unreal PE32+ shipping client beats x86 uninstaller and launcher");
+    const selected = det.detect(unrealLayout.root, { exe: path.relative(unrealLayout.root, unrealLayout.launcher) });
+    ok(selected.main_exe === unrealLayout.launcher && selected.arch === 32 && selected.selected_exe?.reasons.length > 0,
+      "detect: explicit candidate controls PE architecture and selection evidence");
+    const outside = await throwsAsync(() => det.detect(unrealLayout.root, { exe: path.relative(unrealLayout.root, unityLayout.executable) }));
+    ok(outside && /outside|within/i.test(outside.message), "detect: explicit executable must remain inside the game root");
+
+    const unity = det.detect(unityLayout.root);
+    const runtimeKinds = (unity.runtime_signals || []).map((signal) => signal.kind);
+    ok(unity.engines.join() === "Unity" && unity.main_exe === unityLayout.executable && unity.arch === 64 && unity.il2cpp === true,
+      "detect: Unity IL2CPP selects the real game executable without treating CEF as Electron");
+    ok(["IL2CPP", "HybridCLR", "Lua"].every((kind) => runtimeKinds.includes(kind))
+      && unity.runtime_signals.every((signal) => signal.source && signal.detail && signal.confidence)
+      && unity.runtimes.includes("Lua"), "detect: manifest tolua and HybridCLR produce distinct runtime evidence");
+    const hybridOnly = createUnityLayout(path.join(root, "HybridCLR only"), { ...images, tolua: false });
+    const hybrid = det.detect(hybridOnly.root);
+    ok(hybrid.runtimes.includes("HybridCLR") && !hybrid.runtimes.includes("Lua"), "detect: HybridCLR alone is not Lua evidence");
+    const unknownLayout = createUnityLayout(path.join(root, "Unity backend unknown"), {
+      ...images, backend: "unknown", tolua: false, hybridCLR: false,
+    });
+    const unknown = det.detect(unknownLayout.root);
+    ok(unknown.engines.includes("Unity") && unknown.il2cpp === null && !recommendRoutes(unknown).some((route) => route.engine === "Unity-Mono"),
+      "routes: Unity with unknown scripting backend does not select Mono hooks");
+
+    const cli = runCli(["profile", unityLayout.root, "--json"], root);
+    let profile;
+    try { profile = JSON.parse(cli.stdout); } catch (e) { /* CLI failure is asserted below. */ }
+    ok(cli.status === 0 && profile?.dir === unityLayout.root && profile.arch === 64 && profile.il2cpp === true,
+      "profile CLI: a literal --json component is kept as part of the directory");
+    const cliSelected = runCli(["profile", unrealLayout.root, "--exe", path.relative(unrealLayout.root, unrealLayout.launcher), "--json"], root);
+    let chosen;
+    try { chosen = JSON.parse(cliSelected.stdout); } catch (e) { /* CLI failure is asserted below. */ }
+    ok(cliSelected.status === 0 && chosen?.selected_exe?.path === path.relative(unrealLayout.root, unrealLayout.launcher)
+      && chosen.selected_exe.architecture === 32, "profile CLI: --exe is analyzed instead of the inferred executable");
+
+    const project = path.join(root, "Unreal localization project");
+    fs.mkdirSync(project);
+    const env = { ...process.env };
+    delete env.NA_HOOK_DIR;
+    delete env.NA_HOOK_WORKDIR;
+    const { existing: source } = writeDlcSources(unrealLayout.root, 1);
+    const before = JSON.stringify(treeContents(unrealLayout.root));
+    const init = runCli(["project", "init", "--game", unrealLayout.root], project, env);
+    const extracted = runCli(["extract", "--source", source], project, env);
+    const translations = path.join(project, "translations.json");
+    const strings = fs.existsSync(translations) ? JSON.parse(fs.readFileSync(translations, "utf8")).strings : [];
+    ok(init.status === 0 && extracted.status === 0 && strings.some((entry) => entry.key === "Start game"),
+      "project extract: stores source strings in the localization project");
+    ok(before === JSON.stringify(treeContents(unrealLayout.root)), "project extract: game files and tree stay unchanged");
+  }
+
   // ---- fonts: Vietnamese coverage from the cmap table ----
   {
     const fonts = require("../src/fonts");
@@ -218,19 +294,26 @@ function fakeSession() {
   }
 
   // ---- MCP end-to-end ----
-  await mcp();
+  await mcp(unityLayout);
   fs.rmSync(root, { recursive: true, force: true });
   console.log("\n" + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log("  FAIL " + (e.stack || e)); process.exit(1); });
 
-function mcp() {
+function mcp(unityLayout) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [path.join(__dirname, "..", "bin", "na-hook-mcp.js")], { env: Object.assign({}, process.env, { NA_HOOK_DIR: game }), stdio: ["pipe", "pipe", "pipe"] });
+    const setup = `
+      const { App } = require(${JSON.stringify(require.resolve("../src/cli"))});
+      App.prototype._newElevatedCtrl = function () {
+        return { attach: async () => { throw new Error("Windows elevated helper declined"); }, stop: async () => {} };
+      };
+      require(${JSON.stringify(require.resolve("../src/mcp-server"))}).runMcpServer();
+    `;
+    const child = spawn(process.execPath, ["-e", setup], { env: Object.assign({}, process.env, { NA_HOOK_DIR: game }), stdio: ["pipe", "pipe", "pipe"] });
     let buf = ""; const waiters = {}; let id = 0;
     child.stdout.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); try { const m = JSON.parse(l); if (waiters[m.id]) waiters[m.id](m); } catch (e) {} } });
     const call = (method, params) => new Promise((r) => { const k = ++id; waiters[k] = r; child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: k, method, params }) + "\n"); });
-    const tool = async (name, args) => { const r = await call("tools/call", { name, arguments: args || {} }); return { err: r.result.isError, text: r.result.content.map((c) => c.text).join("") }; };
+    const tool = async (name, args) => { const r = await call("tools/call", { name, arguments: args || {} }); return { err: r.result.isError, text: r.result.content.map((c) => c.text).join(""), structured: r.result.structuredContent }; };
     const timer = setTimeout(() => { fail++; console.log("  FAIL mcp: timeout"); child.kill(); resolve(); }, 30000);
     (async () => {
       await call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } });
@@ -254,6 +337,10 @@ function mcp() {
       ok(r.err === false && fs.existsSync(path.join(work, "team sheet.csv")), "mcp: export_translations csv to a path with spaces");
       r = await tool("game_profile", {});
       ok(r.err === false && /GAME PROFILE/.test(r.text) && /My Game/.test(r.text), "mcp: game_profile on a dir with spaces");
+      r = await tool("game_profile", { dir: unityLayout.root, exe: path.basename(unityLayout.executable) });
+      ok(r.err === false && r.structured?.dir === unityLayout.root && r.structured?.selected_exe?.architecture === 64
+        && r.structured?.il2cpp === true, "mcp: game_profile keeps the literal --json in a directory with explicit EXE");
+      await tool("game_profile", { dir: game });
       // issue #3: concurrent tool calls must not share / cross their output buffers
       {
         const [pe1, pe2, lf, es] = await Promise.all([

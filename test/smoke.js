@@ -2,6 +2,8 @@
 // Unit + smoke tests for na-hook. Run with:  npm test
 const fs = require("fs"), os = require("os"), path = require("path");
 const { execFileSync } = require("child_process");
+const { isDeepStrictEqual } = require("util");
+const { makePeImage, makeTruncatedPeImage } = require("./fixtures/pe-images");
 
 let pass = 0, fail = 0;
 function ok(cond, msg) { if (cond) { pass++; console.log("  ok   " + msg); } else { fail++; console.log("  FAIL " + msg); } }
@@ -112,9 +114,30 @@ function mcpTest() {
 }
 
 mcpTest().then(async () => {
-  // issue #3: getImports must use the pe-library v2 API (NtExecutable + Import dir), not the removed PE.parseFile
-  const [names, err] = await pe.getImports(path.join(__dirname, "fixtures", "lua51.dll"));
-  ok(Array.isArray(names) && !err, "pe: getImports resolves import names via pe-library v2 (no 'PE.parseFile is not a function')");
+  const file = path.join(tmppe, "metadata.dll");
+  try {
+    for (const bits of [32, 64]) {
+      fs.writeFileSync(file, makePeImage(bits));
+      const tables = pe.inspectPe?.(file);
+      ok(tables?.header?.bits === bits && tables.header.subsystem === "Windows CUI", `pe: reads PE${bits} architecture and subsystem`);
+      ok(tables?.imports?.status === "parsed" && isDeepStrictEqual(tables.imports.modules, [
+        { name: "fixture_first.dll", symbols: [{ name: "fixture_open" }, { ordinal: 17 }] },
+        { name: "fixture_second.dll", symbols: [{ name: "fixture_second" }] },
+      ]), `pe: reads PE${bits} imports at the directory RVA, including ordinal and fallback lookup`);
+      ok(tables?.exports?.status === "parsed" && tables.exports.dll === "fixture.dll"
+        && isDeepStrictEqual(tables.exports.entries, [{ name: "fixture_export", ordinal: 7, forwarder: null }])
+        && isDeepStrictEqual(tables.exports.noname, [8]), `pe: reads PE${bits} named and ordinal-only exports`);
+      const [names, err] = await pe.getImports(file);
+      ok(isDeepStrictEqual(names, ["fixture_first.dll", "fixture_second.dll"]) && err === null, `pe: getImports returns PE${bits} module names without an optional parser`);
+    }
+
+    fs.writeFileSync(file, makeTruncatedPeImage());
+    const truncated = pe.inspectPe?.(file);
+    ok(truncated?.imports?.status === "unavailable" && typeof truncated.imports.error === "string"
+      && truncated?.exports?.status === "parsed", "pe: a truncated import directory preserves available exports");
+  } finally {
+    fs.unlinkSync(file);
+  }
   console.log("\n" + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);
 });
