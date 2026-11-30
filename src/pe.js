@@ -2,34 +2,64 @@
 const fs=require("fs");
 const SUBSYSTEMS={1:"Native",2:"Windows GUI",3:"Windows CUI",7:"POSIX CUI"};
 
-function readPeInfo(file){
-  const info={is_pe:false,bits:null,subsystem:null,size:null,machine:null};
-  try{
-    info.size=fs.statSync(file).size;
-    const fd=fs.openSync(file,"r");
-    const head=Buffer.alloc(1024);
-    fs.readSync(fd,head,0,1024,0);
-    if(head.length<0x40||head.toString("latin1",0,2)!=="MZ"){ try{fs.closeSync(fd);}catch(e){} return info; }
-    const e_lfanew=head.readUInt32LE(0x3C);
-    let data;
-    if(e_lfanew+256<=head.length){ data=head; }
-    else{
-      const tail=Buffer.alloc(e_lfanew+256);
-      fs.readSync(fd,tail,0,e_lfanew+256,e_lfanew);
-      data=Buffer.concat([head.slice(0,e_lfanew),tail]);
-    }
-    try{fs.closeSync(fd);}catch(e){}
-    if(data.toString("latin1",e_lfanew,e_lfanew+4)!=="PE\0\0") return info;
-    const off=e_lfanew+4;
-    const machine=data.readUInt16LE(off);
-    info.is_pe=true; info.machine="0x"+machine.toString(16);
-    if(machine===0x8664) info.bits=64; else if(machine===0x14c) info.bits=32;
-    const opt=off+20, magic=data.readUInt16LE(opt); let sub=null;
-    if(magic===0x20b) sub=data.readUInt16LE(opt+0x5c);
-    else if(magic===0x10b) sub=data.readUInt16LE(opt+0x2c);
-    info.subsystem=sub!=null?(SUBSYSTEMS[sub]||String(sub)):null;
-  }catch(e){ info.error=String(e); }
-  return info;
+const MAX_TABLE_ENTRIES = 65536;
+const MAX_IMPORT_MODULES = 4096;
+const MAX_PE_STRING_BYTES = 4096;
+
+function emptyHeader(size = null) {
+  return { is_pe: false, bits: null, subsystem: null, size, machine: null };
+}
+
+function withPeFile(file, fn) {
+  const fd = fs.openSync(file, "r");
+  try {
+    const size = fs.fstatSync(fd).size;
+    const read = (offset, length) => {
+      if (offset < 0 || length < 0 || offset > size || length > size - offset) {
+        throw new Error("truncated PE file");
+      }
+      const buf = Buffer.allocUnsafe(length);
+      if (fs.readSync(fd, buf, 0, length, offset) !== length) throw new Error("truncated PE file");
+      return buf;
+    };
+    return fn(read, size);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function readHeader(read, size) {
+  const header = emptyHeader(size);
+  if (size < 64) return { header };
+  const dos = read(0, 64);
+  if (dos.toString("ascii", 0, 2) !== "MZ") return { header };
+  const peOffset = dos.readUInt32LE(0x3c);
+  if (peOffset < 64 || peOffset > size - 24) return { header };
+  const coff = read(peOffset, 24);
+  if (coff.toString("latin1", 0, 4) !== "PE\0\0") return { header };
+
+  const machine = coff.readUInt16LE(4);
+  const optionalSize = coff.readUInt16LE(20);
+  const optionalOffset = peOffset + 24;
+  const optional = read(optionalOffset, Math.min(optionalSize, size - optionalOffset));
+  const magic = optional.length < 2 ? null : optional.readUInt16LE();
+  header.is_pe = true;
+  header.machine = "0x" + machine.toString(16);
+  if (machine === 0x8664) header.bits = 64;
+  else if (machine === 0x14c) header.bits = 32;
+  if ((magic === 0x10b || magic === 0x20b) && optional.length >= 70) {
+    const subsystem = optional.readUInt16LE(68);
+    header.subsystem = SUBSYSTEMS[subsystem] || String(subsystem);
+  }
+  return { header, optional, magic, sectionTable: optionalOffset + optionalSize, sectionCount: coff.readUInt16LE(6) };
+}
+
+function readPeInfo(file) {
+  try {
+    return withPeFile(file, (read, size) => readHeader(read, size).header);
+  } catch (error) {
+    return { ...emptyHeader(), error: error.message };
+  }
 }
 
 function extractStrings(buf,minlen=4,encodings=["ascii","utf16"]){
@@ -64,80 +94,186 @@ function fileStrings(file,minlen=4,maxbytes=64*1024*1024){
   return extractStrings(buf,minlen);
 }
 
-async function getImports(file){
-  let PE;
-  try { PE=require("pe-library"); } catch(e){ return [null,"pe-library not installed (npm i pe-library)"]; }
-  try{
-    // pe-library v2 API: NtExecutable.from(bin) -> getSectionByEntry(ImageDirectoryEntry.Import) -> IMAGE_IMPORT_DESCRIPTOR array
-    const b=fs.readFileSync(file);
-    const exe=PE.NtExecutable.from(b);
-    const sec=exe.getSectionByEntry(PE.Format.ImageDirectoryEntry.Import);
-    const names=[];
-    if(sec&&sec.data){
-      const view=new DataView(sec.data,0,sec.data.byteLength);
-      const sections=exe.getAllSections();
-      const rvaToName=(rva)=>{
-        const s=sections.find(s=>rva>=s.info.virtualAddress&&rva<s.info.virtualAddress+s.info.virtualSize);
-        if(!s) return null;
-        const off=s.info.pointerToRawData+(rva-s.info.virtualAddress);
-        let e=off; while(e<b.length&&b[e]!==0) e++;
-        return b.toString("utf8",off,e);
-      };
-      const count=Math.floor(sec.data.byteLength/16);
-      const seen=new Set();
-      for(let i=0;i<count;i++){
-        const o=i*16;
-        const nameRva=view.getUint32(o+12,true);
-        const n=rvaToName(nameRva);
-        if(n&&n&&!seen.has(n)){ seen.add(n); names.push(n); }
-      }
+function peLayout(read, size, image) {
+  if (!image.header.is_pe) throw new Error("not a PE file");
+  if (image.magic !== 0x10b && image.magic !== 0x20b) throw new Error("invalid PE optional header");
+  const is64 = image.magic === 0x20b;
+  const directoryOffset = is64 ? 112 : 96;
+  const { optional } = image;
+  if (optional.length < directoryOffset) throw new Error("truncated PE optional header");
+  const directoryCount = optional.readUInt32LE(directoryOffset - 4);
+  const headerSize = optional.readUInt32LE(60);
+  const sections = read(image.sectionTable, image.sectionCount * 40);
+
+  function region(rva) {
+    if (!rva || rva > 0xffffffff) throw new Error("invalid PE RVA");
+    if (rva < headerSize) return { offset: rva, available: Math.min(size, headerSize) - rva };
+    for (let entry = 0; entry < sections.length; entry += 40) {
+      const delta = rva - sections.readUInt32LE(entry + 12);
+      const rawSize = sections.readUInt32LE(entry + 16);
+      if (delta < 0 || delta >= rawSize) continue;
+      const offset = sections.readUInt32LE(entry + 20) + delta;
+      return { offset, available: Math.min(rawSize - delta, size - offset) };
     }
-    return [names,null];
-  }catch(e){ return [null,String(e)]; }
+    throw new Error("PE RVA is not backed by file data");
+  }
+
+  function readRva(rva, length) {
+    if (!length) return Buffer.alloc(0);
+    const { offset, available } = region(rva);
+    if (length > available) throw new Error("truncated PE table");
+    return read(offset, length);
+  }
+
+  function readPrefix(rva, maximum) {
+    const { offset, available } = region(rva);
+    return read(offset, Math.min(available, maximum));
+  }
+
+  function cString(rva, maximum = MAX_PE_STRING_BYTES) {
+    const bytes = readPrefix(rva, Math.min(maximum, MAX_PE_STRING_BYTES));
+    const end = bytes.indexOf(0);
+    if (end < 0) throw new Error("unterminated PE name");
+    return bytes.toString("latin1", 0, end);
+  }
+
+  function directory(index) {
+    if (index >= directoryCount) return null;
+    const offset = directoryOffset + index * 8;
+    if (offset + 8 > optional.length) throw new Error("truncated PE data directory");
+    const rva = optional.readUInt32LE(offset);
+    const length = optional.readUInt32LE(offset + 4);
+    if (!rva && !length) return null;
+    if (!rva || !length || rva + length > 2 ** 32) throw new Error("invalid PE data directory");
+    return { rva, length };
+  }
+
+  return { is64, readRva, readPrefix, cString, directory };
 }
 
-
-/**
- * Parse the export table of a PE file without external dependencies.
- * Returns { dll, bits, exports:[{name, ordinal, forwarder}], noname:[ordinal] }.
- */
-function getExports(file){
-  const b=fs.readFileSync(file);
-  if(b.length<0x40||b.toString("latin1",0,2)!=="MZ") throw new Error("not a PE file: "+file);
-  const lf=b.readUInt32LE(0x3C);
-  if(lf+24>b.length||b.toString("latin1",lf,lf+4)!=="PE\0\0") throw new Error("bad PE signature: "+file);
-  const coff=lf+4, nsec=b.readUInt16LE(coff+2), optSize=b.readUInt16LE(coff+16), opt=coff+20;
-  const magic=b.readUInt16LE(opt), pe32p=magic===0x20b;
-  if(magic!==0x10b&&!pe32p) throw new Error("unknown optional header magic 0x"+magic.toString(16));
-  const machine=b.readUInt16LE(coff);
-  const bits=machine===0x8664||machine===0xAA64?64:(machine===0x14c?32:null);
-  const nDirs=b.readUInt32LE(opt+(pe32p?108:92));
-  const dd=opt+(pe32p?112:96);
-  const res={ dll:null, bits, exports:[], noname:[] };
-  if(nDirs<1) return res;
-  const expRva=b.readUInt32LE(dd), expSize=b.readUInt32LE(dd+4);
-  if(!expRva) return res;
-  const secs=[];
-  for(let i=0,o=opt+optSize;i<nsec;i++,o+=40){
-    secs.push({ va:b.readUInt32LE(o+12), vsize:Math.max(b.readUInt32LE(o+8),b.readUInt32LE(o+16)), raw:b.readUInt32LE(o+20) });
+function importSymbols(layout, rva, symbols, limit) {
+  const width = layout.is64 ? 8 : 4;
+  const ordinalFlag = layout.is64 ? 1n << 63n : 1n << 31n;
+  const thunks = layout.readPrefix(rva, (limit + 1) * width);
+  for (let offset = 0; offset + width <= thunks.length; offset += width) {
+    const value = layout.is64 ? thunks.readBigUInt64LE(offset) : BigInt(thunks.readUInt32LE(offset));
+    if (!value) return;
+    if (symbols.length >= limit) throw new Error("PE import symbol limit reached");
+    if (value & ordinalFlag) symbols.push({ ordinal: Number(value & 0xffffn) });
+    else {
+      // Import-by-name entries point to a two-byte hint followed by the symbol name.
+      if (value > 0xfffffffdn) throw new Error("invalid PE import name RVA");
+      const nameRva = Number(value);
+      layout.readRva(nameRva, 2);
+      symbols.push({ name: layout.cString(nameRva + 2) });
+    }
   }
-  const off=rva=>{ for(const s of secs){ if(rva>=s.va&&rva<s.va+s.vsize) return rva-s.va+s.raw; } throw new Error("RVA 0x"+rva.toString(16)+" not in any section"); };
-  const cstr=rva=>{ const o=off(rva); let e=o; while(e<b.length&&b[e]!==0) e++; return b.toString("latin1",o,e); };
-  const ed=off(expRva);
-  res.dll=cstr(b.readUInt32LE(ed+12));
-  const base=b.readUInt32LE(ed+16), nFn=b.readUInt32LE(ed+20), nNames=b.readUInt32LE(ed+24);
-  const aFn=off(b.readUInt32LE(ed+28)), aNames=nNames?off(b.readUInt32LE(ed+32)):0, aOrd=nNames?off(b.readUInt32LE(ed+36)):0;
-  const named=new Set();
-  for(let i=0;i<nNames;i++){
-    const name=cstr(b.readUInt32LE(aNames+i*4));
-    const idx=b.readUInt16LE(aOrd+i*2);
-    const fr=b.readUInt32LE(aFn+idx*4);
-    named.add(idx);
-    const fwd=(fr>=expRva&&fr<expRva+expSize)?cstr(fr):null;
-    res.exports.push({ name, ordinal:base+idx, forwarder:fwd });
-  }
-  for(let i=0;i<nFn;i++){ if(!named.has(i)&&b.readUInt32LE(aFn+i*4)) res.noname.push(base+i); }
-  return res;
+  throw new Error("unterminated PE import lookup table");
 }
 
-module.exports={readPeInfo,extractStrings,fileStrings,getImports,getExports,SUBSYSTEMS};
+function inspectImports(layout) {
+  const result = { status: "empty", modules: [] };
+  try {
+    const dir = layout.directory(1);
+    if (!dir) return result;
+    const width = 20;
+    const descriptors = layout.readPrefix(dir.rva, Math.min(dir.length, (MAX_IMPORT_MODULES + 1) * width));
+    let symbolBudget = MAX_TABLE_ENTRIES;
+    for (let offset = 0; offset + width <= descriptors.length; offset += width) {
+      const lookup = descriptors.readUInt32LE(offset);
+      const nameRva = descriptors.readUInt32LE(offset + 12);
+      const firstThunk = descriptors.readUInt32LE(offset + 16);
+      if (!(lookup || nameRva || firstThunk || descriptors.readUInt32LE(offset + 4) || descriptors.readUInt32LE(offset + 8))) {
+        result.status = result.modules.length ? "parsed" : "empty";
+        return result;
+      }
+      if (result.modules.length >= MAX_IMPORT_MODULES) throw new Error("PE import module limit reached");
+      const entry = { name: layout.cString(nameRva), symbols: [] };
+      result.modules.push(entry);
+      importSymbols(layout, lookup || firstThunk, entry.symbols, symbolBudget);
+      symbolBudget -= entry.symbols.length;
+    }
+    throw new Error("truncated or unterminated PE import directory");
+  } catch (error) {
+    return { ...result, status: result.modules.length ? "partial" : "unavailable", error: error.message };
+  }
+}
+
+function inspectExports(layout) {
+  const result = { status: "empty", dll: null, entries: [], noname: [] };
+  try {
+    const dir = layout.directory(0);
+    if (!dir) return result;
+    if (dir.length < 40) throw new Error("truncated PE export directory");
+    const table = layout.readRva(dir.rva, 40);
+    result.dll = layout.cString(table.readUInt32LE(12));
+    const base = table.readUInt32LE(16);
+    const functionCount = table.readUInt32LE(20);
+    const nameCount = table.readUInt32LE(24);
+    if (functionCount > MAX_TABLE_ENTRIES || nameCount > MAX_TABLE_ENTRIES) throw new Error("PE export entry limit reached");
+    const functions = layout.readRva(table.readUInt32LE(28), functionCount * 4);
+    const names = layout.readRva(table.readUInt32LE(32), nameCount * 4);
+    const ordinals = layout.readRva(table.readUInt32LE(36), nameCount * 2);
+    const named = new Set();
+    for (let i = 0; i < nameCount; i++) {
+      const index = ordinals.readUInt16LE(i * 2);
+      if (index >= functionCount) throw new Error("invalid PE export ordinal index");
+      const name = layout.cString(names.readUInt32LE(i * 4));
+      const functionRva = functions.readUInt32LE(index * 4);
+      const end = dir.rva + dir.length;
+      const forwarder = functionRva >= dir.rva && functionRva < end ? layout.cString(functionRva, end - functionRva) : null;
+      result.entries.push({ name, ordinal: base + index, forwarder });
+      named.add(index);
+    }
+    for (let i = 0; i < functionCount; i++) {
+      if (!named.has(i) && functions.readUInt32LE(i * 4)) result.noname.push(base + i);
+    }
+    result.status = result.entries.length || result.noname.length ? "parsed" : "empty";
+    return result;
+  } catch (error) {
+    return { ...result, status: result.dll ? "partial" : "unavailable", error: error.message };
+  }
+}
+
+function inspectPe(file) {
+  let header = emptyHeader();
+  try {
+    return withPeFile(file, (read, size) => {
+      const image = readHeader(read, size);
+      header = image.header;
+      const layout = peLayout(read, size, image);
+      return { header, imports: inspectImports(layout), exports: inspectExports(layout) };
+    });
+  } catch (error) {
+    const unavailable = { status: "unavailable", error: error.message };
+    return {
+      header,
+      imports: { ...unavailable, modules: [] },
+      exports: { ...unavailable, dll: null, entries: [], noname: [] },
+    };
+  }
+}
+
+async function getImports(file) {
+  try {
+    return withPeFile(file, (read, size) => {
+      const result = inspectImports(peLayout(read, size, readHeader(read, size)));
+      const names = [...new Set(result.modules.map(module => module.name))];
+      return [result.status === "unavailable" ? null : names, result.error || null];
+    });
+  } catch (error) {
+    return [null, error.message];
+  }
+}
+
+function getExports(file) {
+  return withPeFile(file, (read, size) => {
+    const image = readHeader(read, size);
+    const result = inspectExports(peLayout(read, size, image));
+    if (result.error) throw new Error(result.error);
+    const bits = image.header.machine === "0xaa64" ? 64 : image.header.bits;
+    return { dll: result.dll, bits, exports: result.entries, noname: result.noname };
+  });
+}
+
+module.exports={readPeInfo,inspectPe,extractStrings,fileStrings,getImports,getExports,SUBSYSTEMS};

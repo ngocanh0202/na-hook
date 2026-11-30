@@ -148,11 +148,16 @@ class TranslateModule {
    *   key<TAB>value   (UTF-8, `\\` `\t` `\n` `\r` escaped). Returns number of lines.
    */
   exportProxyTSV(entries, outputPath) {
+    const result = this.proxyTSV(entries);
+    fs.writeFileSync(outputPath, result.text, "utf8");
+    return result.count;
+  }
+
+  proxyTSV(entries) {
     const esc = s => String(s).replace(/\\/g, "\\\\").replace(/\t/g, "\\t").replace(/\n/g, "\\n").replace(/\r/g, "\\r");
     const lines = [];
     for (const e of this._entries(entries)) if (e.value) lines.push(esc(e.key) + "\t" + esc(e.value));
-    fs.writeFileSync(outputPath, lines.join("\n") + (lines.length ? "\n" : ""), "utf8");
-    return lines.length;
+    return { text: lines.join("\n") + (lines.length ? "\n" : ""), count: lines.length };
   }
 
   /**
@@ -161,7 +166,7 @@ class TranslateModule {
    * Warnings : markup tag ([color], <b>, \n) missing/extra; likely UI overflow.
    * Untranslated entries (empty value) are counted, not treated as errors.
    */
-  validate(map) {
+  validate(map, { strictTags = false } = {}) {
     const list = Array.isArray(map) ? map : (map && map.strings) || [];
     const glossary = (!Array.isArray(map) && map && Array.isArray(map.glossary)) ? map.glossary : [];
     const errors = [], warnings = [];
@@ -172,8 +177,9 @@ class TranslateModule {
       const key = entry.key || "", value = entry.value || "";
       const label = `Entry ${i} "${key.slice(0, 40)}"`;
       if (!key) { errors.push(`Entry ${i}: empty key`); return; }
-      if (seen.has(key)) errors.push(`${label}: duplicate key`);
-      seen.add(key);
+      const identity = entry.id ? `id\0${entry.id}` : `key\0${key}`;
+      if (seen.has(identity)) errors.push(`${label}: duplicate ${entry.id ? "id" : "key"}`);
+      seen.add(identity);
       if (!value) return;
       translated++;
       const k = count(this.extractTags(key)), v = count(this.extractTags(value));
@@ -181,7 +187,7 @@ class TranslateModule {
         const a = k[t] || 0, b = v[t] || 0;
         if (a === b) continue;
         const msg = `${label}: tag ${t} appears ${a}x in key but ${b}x in value`;
-        if (FORMAT_RE.test(t) && t !== "%%") errors.push(msg); else warnings.push(msg);
+        if (strictTags || (FORMAT_RE.test(t) && t !== "%%")) errors.push(msg); else warnings.push(msg);
       }
       for (const g of this._glossaryHits(key, glossary)) {
         if (g.translation && value.toLowerCase().indexOf(g.translation.toLowerCase()) < 0) {
@@ -215,8 +221,8 @@ class TranslateModule {
     }
     const idx = [];
     list.forEach((e, i) => {
-      if (only === "untranslated" && e.value) return;
-      if (only === "flagged" && !flagged.has(i)) return;
+      if (only === "untranslated" && (e.value || e.source_missing)) return;
+      if (only === "flagged" && !flagged.has(i) && e.status !== "needs_review" && !e.source_missing) return;
       idx.push(i);
     });
     const items = idx.slice(offset, offset + limit).map((i) => {

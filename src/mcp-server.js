@@ -16,6 +16,8 @@ const { isFridaOk } = require("./frida-ctrl");
 
 const SERVER_INFO = { name: "na-hook", version: require("../package.json").version };
 const SUPPORTED_PROTOCOLS = ["2024-11-05", "2025-03-26", "2025-06-18"];
+const BATCH_PROTOCOL = "2025-03-26";
+const STRUCTURED_PROTOCOL = "2025-06-18";
 
 // Run an App command while capturing its console output as a string.
 function captureText(fn){
@@ -25,24 +27,97 @@ function captureText(fn){
   console.log = push; console.error = push; console.warn = push;
   return Promise.resolve()
     .then(fn)
-    .then(() => ({ text: lines.join("\n") || "(no output)", ok: true }),
+    .then(value => ({ text: lines.join("\n") || "(no output)", value, ok: true }),
             // keep everything the command printed before failing (e.g. rejected entries),
             // then the error message; a stack trace only for unexpected (non-Error) failures
-            (e) => ({ text: (lines.length ? lines.join("\n") + "\n" : "") + "ERROR: " + ((e && e.message) || String(e)), ok: false }))
+            (e) => ({ text: (lines.length ? lines.join("\n") + "\n" : "") + "ERROR: " + ((e && e.message) || String(e)), error: e, ok: false }))
     .finally(() => { console.log = oLog; console.error = oErr; console.warn = oWarn; });
 }
 
-const MAX_TOOL_TEXT_CHARS = 200000;
-// Final delivery budget: when tool text exceeds it, trim at the last complete JSON value boundary
-// so a truncated (mid-string) payload is never shipped to the client as if it were complete JSON.
-function boundedToolText(text, budget) {
-  const s = String(text == null ? "" : text);
-  const limit = typeof budget === "number" && budget > 0 ? budget : MAX_TOOL_TEXT_CHARS;
-  if (Buffer.byteLength(s, "utf8") <= limit) return s;
-  const cut = s.slice(0, limit);
-  const end = Math.max(cut.lastIndexOf("}"), cut.lastIndexOf("]"));
-  const trimmed = end > 0 ? cut.slice(0, end + 1) : cut;
-  return trimmed;
+const MAX_TOOL_TEXT_BYTES = 200000;
+const PROCESS_RESULT_SCHEMA = {
+  type: "object",
+  properties: {
+    operation: { type: "string" },
+    phase: { type: "string" },
+    code: { type: "string" },
+    message: { type: "string" },
+    hint: { type: "string" },
+  },
+};
+const INVENTORY_OUTPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    total: { type: "integer" },
+    count: { type: "integer" },
+    next_offset: { type: "integer" },
+    files: { type: "array", items: { type: "object" } },
+  },
+  required: ["total", "count", "next_offset", "files"],
+};
+const OUTPUT_SCHEMAS = {
+  project_status: {
+    type: "object",
+    properties: { project_root: { type: "string" }, game_root: { type: "string" } },
+    required: ["project_root", "game_root"],
+  },
+  game_profile: {
+    type: "object",
+    properties: { engines: { type: "array", items: { type: "string" } } },
+    required: ["engines"],
+  },
+  game_inventory: INVENTORY_OUTPUT_SCHEMA,
+  project_refresh: INVENTORY_OUTPUT_SCHEMA,
+  pe_info: {
+    type: "object",
+    properties: {
+      file: { type: "string" },
+      header: { type: "object" },
+      imports: { type: "object" },
+      exports: { type: "object" },
+    },
+    required: ["file", "header", "imports", "exports"],
+  },
+  project_extract: { type: "object" },
+  frida_attach: PROCESS_RESULT_SCHEMA,
+  frida_spawn: PROCESS_RESULT_SCHEMA,
+};
+
+function boundedToolText(text) {
+  const bytes = Buffer.from(text, "utf8");
+  if (bytes.length <= MAX_TOOL_TEXT_BYTES) return text;
+  const suffix = "\n[Output truncated at the byte limit. Narrow the request for more.]";
+  let end = MAX_TOOL_TEXT_BYTES - Buffer.byteLength(suffix, "utf8");
+  while ((bytes[end] & 0xc0) === 0x80) end--;
+  return bytes.subarray(0, end).toString("utf8") + suffix;
+}
+
+function toolResult(name, result, protocolVersion) {
+  let text = result.text;
+  let data = result.data;
+  let ok = result.ok;
+  if (data !== undefined) {
+    const json = JSON.stringify(data);
+    text = text || json;
+    if (Buffer.byteLength(json, "utf8") > MAX_TOOL_TEXT_BYTES) {
+      text = "ERROR: Structured output exceeds the byte limit. Narrow the request or inspect the saved result in the project.";
+      data = undefined;
+      ok = false;
+    }
+  } else if (result.error && result.error.diagnostic) {
+    const diagnostic = result.error.diagnostic;
+    const detail = JSON.stringify(diagnostic);
+    if (Buffer.byteLength(detail, "utf8") <= MAX_TOOL_TEXT_BYTES) {
+      data = diagnostic;
+      text = boundedToolText(text) + "\n" + detail;
+      if (Buffer.byteLength(text, "utf8") > MAX_TOOL_TEXT_BYTES) text = detail;
+    }
+  }
+  const response = { content: [{ type: "text", text: boundedToolText(text) }], isError: !ok };
+  if (protocolVersion === STRUCTURED_PROTOCOL && OUTPUT_SCHEMAS[name] && data !== undefined) {
+    response.structuredContent = data;
+  }
+  return response;
 }
 
 const T = (name, description, properties, required) =>
@@ -53,9 +128,19 @@ const q = (v) => String(v == null ? "" : v);
 
 const TOOLS = [
   // ---- static analysis ----
+  T("project_status", "Show the configured project, bound game, and available outputs.", {}),
+  T("project_refresh", "Refresh the project inventory for known changed sources. Omit sources to refresh the full game.", {
+    sources: { type: "array", items: { type: "string" }, maxItems: 100, description: "Changed paths relative to the bound game" },
+  }),
   T("game_profile",
     "Scan a game directory and produce a full profile: engine (Unity/Unreal/Godot/Electron), IL2CPP vs Mono, runtimes (Lua/.NET/V8), architecture, main exe, lua_*/mono* import functions, largest data files, plus suggested next steps. ALWAYS start here for a new game, and double-check main_exe (it is a size heuristic).",
-    { dir: { type: "string", description: "Game directory (default: server's current game dir)" } }),
+    {
+      dir: { type: "string", description: "Game directory (default: the bound or current game)" },
+      exe: { type: "string", description: "Explicit target executable within the game directory" },
+    }),
+  T("project_extract", "Extract supported static localization data into the configured project.", {
+    source: { type: "string", description: "Optional source path relative to the bound game" },
+  }),
   T("scan", "Quick engine/runtime/arch detection for a game directory.", { dir: { type: "string" } }),
   T("list_files", "List files under the game dir sorted by size (to find data files).",
     { subdir: { type: "string", description: "Subdirectory of the game dir (optional)" } }),
@@ -118,12 +203,12 @@ const TOOLS = [
     { translation_file: { type: "string" },
       limit: { type: "number", description: "Entries per batch (default 50, max 500)" },
       offset: { type: "number", description: "Skip this many matching entries (default 0)" },
-      only: { type: "string", enum: ["untranslated", "flagged", "all"], description: "untranslated (default), flagged = entries with validation errors/warnings, all" } }, ["translation_file"]),
+      only: { type: "string", enum: ["untranslated", "flagged", "all"], description: "untranslated (default), flagged = entries with validation errors/warnings, all" } }),
   T("translation_apply",
     "Write translations into translations.json: entries [{key (or index), value}]. Each entry is validated; entries breaking placeholders are REJECTED (not written) and reported so you can resend them. Optional glossary [{term, translation, note}] is merged and then checked on every entry (warnings).",
-    { translation_file: { type: "string" },
-      entries: { type: "array", items: { type: "object", properties: { key: { type: "string" }, index: { type: "number" }, value: { type: "string" } }, required: ["value"] } },
-      glossary: { type: "array", items: { type: "object", properties: { term: { type: "string" }, translation: { type: "string" }, note: { type: "string" } }, required: ["term", "translation"] } } }, ["translation_file"]),
+    { translation_file: { type: "string" }, revision: { type: "integer" },
+      entries: { type: "array", items: { type: "object", properties: { id: { type: "string" }, key: { type: "string" }, index: { type: "number" }, value: { type: "string" }, expected_value: { type: "string" }, expected_source_text_hash: { type: "string" } }, required: ["value"] } },
+      glossary: { type: "array", items: { type: "object", properties: { term: { type: "string" }, translation: { type: "string" }, note: { type: "string" } }, required: ["term", "translation"] } } }),
   T("translate_get_info", "Alias of validate_translations (kept for compatibility).",
     { translation_file: { type: "string" } }, ["translation_file"]),
   T("translate_inject",
@@ -166,10 +251,20 @@ async function handleTool(app, name, args){
   const fs = require("fs");
   const need = (k) => { if (args[k] == null || args[k] === "") throw new Error("missing required argument: " + k); return args[k]; };
   switch(name){
-    case "game_profile": return captureText(() => app.cmd_profile(args.dir ? app._resolve(args.dir) : ""));
+    case "project_status": return { ok: true, data: await app.projectStatus() };
+    case "project_refresh": return { ok: true, data: await app.projectRefresh({ sources: args.sources }) };
+    case "game_profile": {
+      const result = await captureText(() => app.cmd_profile({ dir: args.dir, exe: args.exe }));
+      if (result.ok) result.data = result.value;
+      return result;
+    }
+    case "project_extract": {
+      const result = await captureText(() => app.projectExtract({ source: args.source }));
+      return result.ok ? { ok: true, data: result.value } : result;
+    }
     case "scan":         return captureText(() => app.cmd_scan(args.dir ? app._resolve(args.dir) : ""));
     case "list_files":   return captureText(() => app.cmd_files(args.subdir || ""));
-    case "pe_info":      return captureText(() => app.cmd_pe(app._resolve(need("file"))));
+    case "pe_info":      return { ok: true, data: await app.peDetails(need("file")) };
     case "extract_strings":
       return captureText(() => {
         const p = app._resolve(need("file"));
@@ -181,21 +276,31 @@ async function handleTool(app, name, args){
         for (const s of strs.slice(0, 500)) console.log("  " + s.slice(0, 160));
         if (strs.length > 500) console.log("  ... (" + (strs.length - 500) + " more)");
       });
-    case "game_inventory": return captureText(async () => {
-      const resp = await app.gameInventory({
+    case "game_inventory": return {
+      ok: true,
+      data: await app.gameInventory({
         dir: args.dir, refresh: args.refresh, offset: args.offset, limit: args.limit,
         kind: args.kind, extension: args.extension, name_contains: args.name_contains,
         min_size: args.min_size, sort: args.sort,
-      });
-      console.log(JSON.stringify(resp)); // compact: queryInventory already trimmed to the byte budget; pretty-print could push delivery over the final budget and get truncated mid-JSON
-    });
-    case "frida_attach": return captureText(() => app.attachTarget(q(need("target")), { elevated: args.elevated === true }));
-    case "frida_spawn":  return captureText(async () => {
+      }),
+    };
+    case "frida_attach": {
+      const target = q(need("target"));
+      const result = await captureText(() => app.attachTarget(target, { elevated: args.elevated === true }));
+      if (result.ok) result.data = { operation: "attach", target, pid: result.value };
+      return result;
+    }
+    case "frida_spawn": {
       const exe = app._resolve(need("exe"));
-      if (!fs.existsSync(exe)) throw new Error("no file: " + exe);
-      await app.spawnGame(exe, args.args || [], { elevated: args.elevated === true });
-      console.log("next: load_hook (or hook_exports), then frida_resume");
-    });
+      const result = await captureText(async () => {
+        if (!fs.existsSync(exe)) throw new Error("no file: " + exe);
+        const pid = await app.spawnGame(exe, args.args || [], { elevated: args.elevated === true });
+        console.log("next: load_hook (or hook_exports), then frida_resume");
+        return pid;
+      });
+      if (result.ok) result.data = { operation: "spawn", target: exe, pid: result.value };
+      return result;
+    }
     case "frida_resume": return captureText(() => app.cmd_resume());
     case "frida_stop":   return captureText(() => app.cmd_stop());
     case "frida_detach": return captureText(() => app.cmd_detach());
@@ -217,11 +322,11 @@ async function handleTool(app, name, args){
     });
     case "validate_translations":
     case "translate_get_info": return captureText(() => app.cmd_validate(app._work(need("translation_file"))));
-    case "translation_batch": return captureText(() => app.translationBatch({ file: need("translation_file"),
+    case "translation_batch": return captureText(() => app.translationBatch({ file: app.project ? args.translation_file : need("translation_file"),
       offset: Number(args.offset) || 0, limit: Number(args.limit) || 50, only: args.only || "untranslated" }));
     case "translation_apply": return captureText(() => {
       if (!Array.isArray(args.entries) && !Array.isArray(args.glossary)) throw new Error("give entries and/or glossary");
-      return app.translationApply({ file: need("translation_file"), entries: args.entries || [], glossary: args.glossary || null });
+      return app.translationApply({ file: app.project ? args.translation_file : need("translation_file"), entries: args.entries || [], glossary: args.glossary || null, revision: args.revision });
     });
     case "translate_inject": return captureText(() => app.injectFile(need("translation_file"), args.encoding || "utf8"));
     case "translate_list_hooks": return captureText(() => {
@@ -242,65 +347,107 @@ async function handleTool(app, name, args){
 
 function runMcpServer(){
   const { App }=require("./cli"); // lazy: both modules fully loaded by now
-  const app = new App(process.env.NA_HOOK_DIR || null);
+  let app;
   const send = (o) => process.stdout.write(JSON.stringify(o) + "\n");
-  const respond = (id, result) => send({ jsonrpc: "2.0", id, result });
-  const rpcError = (id, code, message) => send({ jsonrpc: "2.0", id, error: { code, message } });
+  const respond = (id, result) => ({ jsonrpc: "2.0", id, result });
+  const rpcError = (id, code, message) => ({ jsonrpc: "2.0", id, error: { code, message } });
+  let protocolVersion = STRUCTURED_PROTOCOL;
 
   // Serialize tool execution: captureText swaps global console.log/error/warn per
   // call, so overlapping async tool calls would mix/lost each other's output.
   // MCP clients may batch several tools/call in one message stream; run them one at a time.
   let toolChain = Promise.resolve();
   const runTool = (name, args) => {
-    const p = toolChain.then(() => handleTool(app, name, args));
+    const p = toolChain.then(() => {
+      // A binding error is a tool failure. Keep initialization alive so the
+      // client can receive both conflicting paths on the wire.
+      app ||= new App(process.env.NA_HOOK_DIR || null);
+      return handleTool(app, name, args);
+    });
     toolChain = p.then(() => {}, () => {}); // keep the chain alive even if a call rejects
     return p;
   };
 
   async function onMessage(msg){
-    if(!msg || typeof msg.method !== "string") return;
+    if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
+      return rpcError(null, -32600, "Invalid request");
+    }
+    if (msg.id == null) return;
     switch(msg.method){
       case "initialize": {
         const req = (msg.params && msg.params.protocolVersion) || "";
-        const pv = SUPPORTED_PROTOCOLS.includes(req) ? req : "2025-06-18";
-        respond(msg.id, {
-          protocolVersion: pv,
+        protocolVersion = SUPPORTED_PROTOCOLS.includes(req) ? req : STRUCTURED_PROTOCOL;
+        return respond(msg.id, {
+          protocolVersion,
           capabilities: { tools: { listChanged: false } },
           serverInfo: SERVER_INFO,
           instructions: "na-hook: translate offline Windows games. Workflow: 1) game_profile (or game_inventory {dir?} when you need the full file map: bounded JSON + cached snapshot, page with offset/limit and filter with kind/extension/name_contains/min_size/sort; refresh=true only when files changed). 2) frida_spawn (or frida_attach) -> load_hook -> frida_resume; ask the HUMAN to play through menus/dialogue, then get_captures. 3) export_translations out_file=translations.json (merges, never loses values). 4) Loop: translation_batch -> translate (keep every tag/placeholder of `key`, follow the glossary, add new names/terms via translation_apply glossary) -> translation_apply (resend rejected entries). Then validate_translations. Run font_check: missing Vietnamese glyphs = boxes in game. 5) translate_inject; ask the human to check in-game; get_captures source=untranslated -> export_translations source=untranslated -> translate -> translate_inject again. 6) Play without Frida: native_build (human runs build.bat once, then play.bat). Unreal: unreal_extract -> unreal_import -> translate -> unreal_build -> unreal_mount (Frida, before frida_resume) or native_build. Nothing is ever written into the game folder; all files live in the work dir. Fonts without Vietnamese glyphs show boxes: report it, na-hook cannot fix fonts. Never use on games with anti-cheat. Elevation: only when the USER explicitly asks, frida_spawn/frida_attach accept elevated:true — a Windows UAC prompt appears, the elevated helper is locked to that one target and exits with the session, and OpenCode/the MCP server stay unelevated; error 740 on an ordinary start means retry with elevated:true after user approval, 1223 means the user declined UAC. Frida status: " + (isFridaOk() ? "ok" : "NOT INSTALLED (static + translation-file + DLL proxy tools still work)") + ".",
         });
-        return;
       }
       case "notifications/initialized": return; // notification, no response
-      case "ping": respond(msg.id, {}); return;
-      case "tools/list": respond(msg.id, { tools: TOOLS }); return;
+      case "ping": return respond(msg.id, {});
+      case "tools/list": {
+        const tools = TOOLS.map(tool => {
+          const outputSchema = OUTPUT_SCHEMAS[tool.name];
+          return protocolVersion === STRUCTURED_PROTOCOL && outputSchema ? { ...tool, outputSchema } : tool;
+        });
+        return respond(msg.id, { tools });
+      }
       case "tools/call": {
         const name = msg.params && msg.params.name;
+        const requestProtocol = protocolVersion;
         try{
           const r = await runTool(name, msg.params && msg.params.arguments);
-          respond(msg.id, { content: [{ type: "text", text: boundedToolText(r.text) }], isError: !r.ok });
+          return respond(msg.id, toolResult(name, r, requestProtocol));
         }catch(e){
-          respond(msg.id, { content: [{ type: "text", text: String((e && e.stack) || e) }], isError: true });
+          return respond(msg.id, toolResult(name, {
+            text: "ERROR: " + String((e && e.message) || e),
+            error: e,
+            ok: false,
+          }, requestProtocol));
         }
-        return;
       }
       default:
-        if(msg.id != null) rpcError(msg.id, -32601, "Method not found: " + msg.method);
+        return rpcError(msg.id, -32601, "Method not found: " + msg.method);
     }
+  }
+
+  async function handleMessage(msg) {
+    try {
+      return await onMessage(msg);
+    } catch (e) {
+      return rpcError(msg && msg.id != null ? msg.id : null, -32603, String((e && e.message) || e));
+    }
+  }
+
+  async function handleLine(line) {
+    let msg;
+    try {
+      msg = JSON.parse(line);
+    } catch (e) {
+      send(rpcError(null, -32700, "Parse error"));
+      return;
+    }
+    if (Array.isArray(msg)) {
+      if (protocolVersion !== BATCH_PROTOCOL || !msg.length) {
+        send(rpcError(null, -32600, "Batch requires MCP " + BATCH_PROTOCOL + " and at least one message"));
+        return;
+      }
+      const replies = (await Promise.all(msg.map(handleMessage))).filter(Boolean);
+      if (replies.length) send(replies);
+      return;
+    }
+    const reply = await handleMessage(msg);
+    if (reply) send(reply);
   }
 
   const rl = readline.createInterface({ input: process.stdin, terminal: false });
   rl.on("line", (line) => {
     line = line.trim();
-    if(!line) return;
-    let msg;
-    try { msg = JSON.parse(line); } catch(e){ rpcError(null, -32700, "Parse error"); return; }
-    onMessage(msg).catch((e) => {
-      if(msg && msg.id != null) rpcError(msg.id, -32603, String((e && e.message) || e));
-    });
+    if (line) void handleLine(line);
   });
   rl.on("close", async () => {
-    try { await app.fc.stop(); } catch(e){}
+    try { await app?.fc.stop(); } catch(e){}
     process.exit(0);
   });
 }

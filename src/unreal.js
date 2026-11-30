@@ -112,16 +112,18 @@ function cultures(root) {
  * Add the texts of `culture` to a translations.json structure (merge, keeps values).
  * Returns { added, total, files }.
  */
-function importToMap(root, culture, data) {
+function importToMap(root, culture, data, {retainIdentity=false} = {}) {
   data.strings = data.strings || [];
   const have = new Set(data.strings.map((s) => s.key));
   let added = 0, files = 0;
   for (const l of listLocres(root).filter((x) => x.culture.toLowerCase() === culture.toLowerCase())) {
     files++;
     for (const e of readLocres(l.file).entries) {
-      if (!e.text || have.has(e.text)) continue;
-      have.add(e.text);
-      data.strings.push({ key: e.text, value: "", source_fn: "locres:" + l.target + "/" + (e.namespace ? e.namespace + "/" : "") + e.key });
+      const source = retainIdentity ? JSON.stringify([path.relative(root,l.file),e.namespace,e.key]) : "locres:" + l.target + "/" + (e.namespace ? e.namespace + "/" : "") + e.key;
+      const identity = retainIdentity ? source : e.text;
+      if (!e.text || have.has(identity)) continue;
+      have.add(identity);
+      data.strings.push({ key: e.text, value: "", source_fn: source });
       added++;
     }
   }

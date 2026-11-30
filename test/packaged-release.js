@@ -1,0 +1,108 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const { compileOfflineApp } = require("./fixtures/offline-localization");
+const { initProject, writeJsonAtomic } = require("../src/project");
+const { verifyProxy, gameFingerprint, hashFile } = require("../src/release");
+const { buildProxy, TSV_NAME } = require("../src/native-gen");
+const { packageRelease } = require("../src/package-release");
+
+const compiler = path.join(process.env.SystemRoot || "C:/Windows", "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
+if (process.platform !== "win32" || !fs.existsSync(compiler)) {
+  console.log("Skipped packaged installer fixture (Windows .NET Framework compiler required)");
+  process.exit(0);
+}
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-package-e2e-"));
+function inspect(executable, args, cwd) {
+  const result = spawnSync(executable, args, { cwd, windowsHide: true, encoding: "utf8", timeout: 30000 });
+  assert.equal(result.status, 0, result.error?.message || result.stderr || result.stdout);
+  return result.stdout.trim();
+}
+function snapshot(directory) {
+  return fs.readdirSync(directory).sort().map(name => [name, hashFile(path.join(directory, name))]);
+}
+
+function writeGameIcon(filename) {
+  const bitmapSize = 40 + 32 * 32 * 4 + 32 * 4;
+  const ico = Buffer.alloc(22 + bitmapSize);
+  ico.writeUInt16LE(1, 2);
+  ico.writeUInt16LE(1, 4);
+  ico[6] = ico[7] = 32;
+  ico.writeUInt16LE(1, 10);
+  ico.writeUInt16LE(32, 12);
+  ico.writeUInt32LE(bitmapSize, 14);
+  ico.writeUInt32LE(22, 18);
+  ico.writeUInt32LE(40, 22);
+  ico.writeUInt32LE(32, 26);
+  ico.writeUInt32LE(64, 30);
+  ico.writeUInt16LE(1, 34);
+  ico.writeUInt16LE(32, 36);
+  ico.writeUInt32LE(32 * 32 * 4, 42);
+  for (let i = 0; i < 32 * 32; i++) ico.writeUInt32LE(0xff23764e, 62 + 4 * i);
+  fs.writeFileSync(filename, ico);
+}
+
+try {
+  const projectRoot = path.join(root, "Localization Project");
+  const game = path.join(root, "Offline Game");
+  const wrong = path.join(root, "Different Game");
+  const journal = path.join(root, "Journal");
+  const smoke = path.join(root, "Smoke Test");
+  for (const dir of [projectRoot, game, wrong, journal, smoke]) fs.mkdirSync(dir);
+
+  const basename = "OfflineLocalizationApp.exe";
+  const icon = path.join(root, "game.ico");
+  writeGameIcon(icon);
+  const exe = compileOfflineApp(path.join(game, basename), { icon });
+  const adapterName = "OfflineLocalizationAdapter.dll";
+  fs.writeFileSync(path.join(game, "original.dat"), "owned by game");
+  fs.writeFileSync(path.join(wrong, basename), "not this game's PE");
+  const project = initProject(projectRoot, game, { exe: basename });
+  fs.copyFileSync(path.join(__dirname, "fixtures", "offline-localization-adapter.cs"), path.join(projectRoot, "adapter.cs"));
+  writeJsonAtomic(path.join(projectRoot, "recipe.json"), { source: "adapter.cs", output: adapterName, runtime: "managed", bits: 64 });
+  const built = buildProxy(project, "recipe.json");
+  fs.copyFileSync(exe, path.join(smoke, basename));
+  fs.copyFileSync(built.file, path.join(smoke, adapterName));
+  fs.writeFileSync(path.join(smoke, TSV_NAME), "Hello\tXin chao\n", "utf8");
+  const observed = inspect(path.join(smoke, basename), [], smoke);
+  assert.equal(observed, "Xin chao");
+  const evidence = { fingerprint: gameFingerprint(project), sha256: hashFile(built.file), runtime: "managed", smoke: { passed: true, observed } };
+  const reused = path.join(projectRoot, "Reused.dll");
+  fs.copyFileSync(built.file, reused);
+  writeJsonAtomic(built.file + ".compatibility.json", evidence);
+  writeJsonAtomic(reused + ".compatibility.json", { ...evidence, destination: adapterName });
+  writeJsonAtomic(path.join(projectRoot, project.outputs.translations), { strings: [{ key: "Hello", value: "Xin chao" }] });
+  const testHarness = path.join(root, "PackagedReleaseCheck.exe");
+  const installerSources = path.join(__dirname, "../src/native/installer");
+  inspect(compiler, ["/nologo", "/out:" + testHarness, "/r:System.Drawing.dll", "/r:System.Web.Extensions.dll",
+    path.join(installerSources, "InstallTransaction.cs"), path.join(__dirname, "fixtures/packaged-release-check.cs")], root);
+
+  const before = snapshot(game);
+  const wrongBefore = snapshot(wrong);
+  assert.equal(inspect(exe, [], game), "Hello");
+  for (const input of [built.file, reused]) {
+    const verified = verifyProxy(project, input);
+    assert.equal(verified.origin, input === built.file ? "build" : "reuse");
+    const { installer_path: output } = packageRelease(project, input);
+    const wrongResult = spawnSync(testHarness, ["install", output, wrong, journal], { encoding: "utf8", windowsHide: true, timeout: 10000 });
+    assert.notEqual(wrongResult.status, 0);
+    assert.deepEqual(snapshot(wrong), wrongBefore);
+    inspect(testHarness, ["install", output, game, journal], root);
+    assert.equal(inspect(exe, [], game), "Xin chao");
+    const originalExe = fs.readFileSync(exe);
+    fs.appendFileSync(exe, Buffer.from("updated"));
+    inspect(testHarness, ["uninstall", output, game, journal], root);
+    assert.deepEqual(fs.readFileSync(exe), Buffer.concat([originalExe, Buffer.from("updated")]));
+    fs.writeFileSync(exe, originalExe);
+    assert.deepEqual(snapshot(game), before);
+    assert.equal(inspect(exe, [], game), "Hello");
+  }
+  console.log("Packaged installer verified for built and reused adapters, icon, incompatible targets, translated output and full rollback");
+} finally {
+  assert.equal(path.dirname(root), os.tmpdir());
+  fs.rmSync(root, { recursive: true, force: true });
+}

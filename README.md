@@ -1,6 +1,6 @@
 # na-hook — Game Translation Toolkit (npm / npx)
 
-CLI + MCP server cho **dịch game Windows** (offline/single-player): AI agent quét game → lấy text → dịch (giữ tag, glossary) → áp bản dịch. **Không thêm, sửa hay đổi tên bất kỳ file nào trong thư mục game**: mọi thứ na-hook tạo ra nằm trong thư mục làm việc riêng (`~/.na-hook/games/<game>`, đổi bằng `NA_HOOK_WORKDIR`), bản dịch được áp vào game **trong RAM**.
+CLI và MCP server cho **dịch game Windows offline**. na-hook lưu kết quả khảo sát và bản dịch trong thư mục làm việc riêng. Luồng chạy bản dịch hiện có áp trong RAM. Bộ cài phát hành chỉ ghi vào game khi người chơi chọn cài hoặc gỡ.
 
 - **Nhận diện engine/runtime** (Unity Mono/IL2CPP, Unreal UE4/UE5, Godot, RPG Maker, Ren'Py, Kirikiri, Lua, 32/64-bit) + **hướng dịch khuyến nghị** theo engine
 - **Unity (Mono + IL2CPP)**: hook `Text` / `TMP_Text` / `TextMesh` / `TextElement` / `GUIContent` + `OnEnable` (text trong prefab) qua API `mono_*` / `il2cpp_*`; đọc thẳng TextAsset/MonoBehaviour bằng **UnityPy** để dịch trước khi chơi
@@ -502,3 +502,24 @@ iex (irm https://raw.githubusercontent.com/ngocanh0202/na-hook/main/install.ps1)
 (macOS/Linux: `curl -fsSL https://raw.githubusercontent.com/ngocanh0202/na-hook/main/install.sh | bash`)
 
 > Script tự tải zip mới nhất từ Release, cài vào thư mục riêng (`%LOCALAPPDATA%\na-hook`, tự kèm frida) và tạo lệnh `na-hook` toàn cục. Chạy lại script = cập nhật.
+### Làm việc từ project Việt hóa
+
+Tạo và mở thư mục project riêng rồi chỉ định thư mục game một lần. Các đầu ra được lưu trong project.
+
+```powershell
+na-hook project init --game 'D:\Games\Ten Game'
+na-hook project status
+na-hook profile --json
+na-hook inventory --ext json --limit 20
+na-hook extract --source 'Content/Localization/base.json'
+```
+
+Nếu có nhiều EXE ứng viên, xem phần `exe_candidates` và dùng `na-hook profile --exe '<đường-dẫn-tương-đối>' --json` để chọn. Dùng `next_offset` để xem trang tiếp theo và `--refresh` khi cần làm mới danh mục.
+
+Để dùng OpenCode hoặc Codex, cấu hình máy chủ stdio chạy `na-hook mcp` và đặt `NA_HOOK_WORKDIR` thành đường dẫn project. Gọi `project_status` để lấy đường dẫn skill khám phá và xác nhận đúng game, rồi dùng `game_profile`, `game_inventory` và `project_extract`. Có thể cho người dùng chỉ định file nguồn khi game có nhiều định dạng.
+
+Chạy `na-hook translate edit` và mở địa chỉ cục bộ được in ra để dịch. Agent có thể dùng `translation_batch` và gửi `id` cùng `revision` cho `translation_apply`. Khi có DLC, dùng `na-hook project refresh --source '<nguồn-đã-đổi>'` rồi trích xuất lại từng nguồn liên quan.
+
+Với game offline có adapter tương thích, dùng `na-hook proxy build --recipe '<recipe.json>'` hoặc chọn DLL sẵn có. Chạy thử trên game đã chọn và lưu bằng chứng vào `<tên-DLL>.compatibility.json`, rồi chạy `na-hook proxy verify --file '<DLL>'`. Sau khi có dữ liệu trích xuất, `na-hook skill export` in đường dẫn skill để nạp lại trong phiên agent sau.
+
+Chạy `na-hook package --proxy '<DLL>'` trên Windows để tạo bộ cài. Game cần có icon nhúng, hoặc cung cấp một tệp ICO trong project qua `--icon`. Người chơi mở bộ cài, chọn đúng thư mục game và bấm **Cài đặt Việt hóa** hoặc **Gỡ cài đặt**. Xem [cách chạy fixture và kiểm tra bản phát hành](specs/001-game-localization-workflow/quickstart.md).

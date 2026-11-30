@@ -28,49 +28,106 @@ function connectMessage(script, handler){
 const WIN_ERROR_ACCESS_DENIED = 5;          // ERROR_ACCESS_DENIED
 const WIN_ERROR_ELEVATION_REQUIRED = 740;  // ERROR_ELEVATION_REQUIRED (0x2E4)
 
-/** Best-effort Windows error code from a thrown value (numeric code, else 0x.. / decimal inside the message). */
-function winErrorCodeOf(error){
-  if(!error) return null;
-  if(typeof error.code==="number") return error.code;
-  if(typeof error.error==="number") return error.error;
-  const hex=String(error.message||"").match(/0x[0-9a-f]+/i);
-  if(hex){ const v=parseInt(hex[0].slice(2),16); if(Number.isFinite(v)&&v>0) return v; }
-  const dec=String(error.message||"").match(/\b(\d{1,5})\b/);
-  if(dec){ const v=Number(dec[1]); if(Number.isFinite(v)&&v>0) return v; }
-  return null;
+function winErrorCodeOf(error) {
+  for (const value of [error?.code, error?.error]) {
+    if (Number.isInteger(value) && value > 0) return value;
+  }
+  const raw = String(error?.message || error || "");
+  const explicit = /\b(?:error(?:\s+code)?|winerror)\s*[:=]?\s*(0x[0-9a-f]+|\d+)\b/i.exec(raw);
+  const hexFailure = /\bfailed\s*:\s*(0x[0-9a-f]+)\b/i.exec(raw);
+  const code = Number((explicit || hexFailure)?.[1]);
+  return Number.isInteger(code) && code > 0 ? code : null;
 }
 
-/**
- * Map a Frida / Win32 failure to a concise, actionable error.
- * Pure. context: { operation, target?, pid?, exe? } — operation name and target for the report.
- * Error 740 -> elevation required (offer `elevated: true`); error 5 -> access denied (likely
- * causes, never claim elevation as fact); anything else -> concise original message.
- */
-function describeFridaError(error, context){
-  context=context||{};
-  const op=String(context.operation||context.op||context.command||"").trim();
-  const target=String(context.target||context.name||context.exe||context.pid||"").trim();
-  const code=winErrorCodeOf(error);
-  let message="";
-  let elevated=false;
-  const raw=String((error&&error.message)||"");
-  if(/refused to load frida-agent|terminated during injection|injection (was )?refused|frida-agent (could not|did not)/i.test(raw)){
-    message="frida agent injection refused or target terminated" + (target? " (pid "+target+")" : "") + " — the process refused to load the frida-agent or died during injection; next steps: make sure the game fully started before injecting, check the game/frida log (frida logcat) for the exact agent-load failure, and verify no anti-cheat blocked the agent dll (frida-agent.dll) from loading";
-  } else if(code===WIN_ERROR_ELEVATION_REQUIRED){
-    elevated=true;
-    message="elevation required (Windows error "+code+" / 0x"+code.toString(16).toUpperCase()+") — retry with elevated: true";
-  } else if(code===WIN_ERROR_ACCESS_DENIED){
-    message="access denied (Windows error "+code+") — likely causes: the target process token lacks the required privilege or the process is protected";
-  } else {
-    message=String((error&&error.message)||"frida operation failed");
+function classifyFailure(raw, osCode, phase) {
+  if (osCode === WIN_ERROR_ELEVATION_REQUIRED) return "ELEVATION_REQUIRED";
+  if (osCode === WIN_ERROR_ACCESS_DENIED || /\b(?:access (?:is )?denied|permission denied)\b/i.test(raw)) {
+    return phase === "lookup" ? "LOOKUP_DENIED" : "ACCESS_DENIED";
   }
-  const err=new Error(message);
-  if(code!=null) err.code=code;
-  err.fridaErrorCode=code;
-  err.elevated=elevated;
-  err.operation=op;
-  err.target=target||null;
-  return err;
+  if (/refused to load frida-agent|injection (?:was )?refused|frida-agent (?:could not|did not)/i.test(raw)) {
+    return "RUNTIME_REFUSED";
+  }
+  if (/\b(?:exited|terminated during injection)\b/i.test(raw)) return "PROCESS_EXITED";
+  if (/\b(?:unable to find process|no (?:matching )?process|process[^.\r\n]*?not found)\b/i.test(raw)) {
+    return "PROCESS_NOT_FOUND";
+  }
+  return "FRIDA_OPERATION_FAILED";
+}
+
+const FAILURE_HINTS = {
+  ELEVATION_REQUIRED: "Use the existing consented option elevated: true only for an authorized target.",
+  ACCESS_DENIED: "Check the current access permissions for the authorized target.",
+  LOOKUP_DENIED: "Check the current permissions for process lookup.",
+  PROCESS_NOT_FOUND: "Check that the application is running and confirm its PID or exact name.",
+  PROCESS_AMBIGUOUS: "Select the intended process by its PID.",
+  PROCESS_EXITED: "Check that the intended application is still running.",
+  RUNTIME_REFUSED: "Check the application status and the original runtime message, or use supported file extraction.",
+  FRIDA_OPERATION_FAILED: "Check the target and original runtime message, or use supported file extraction.",
+};
+
+/** Describe an existing operation's failure while retaining the original target and OS code. */
+function describeFridaError(error, context = {}) {
+  if (error?.diagnostic) return error;
+  context = context || {};
+  const operation = String(context.operation ?? context.op ?? context.command ?? "").trim();
+  const input = String(context.target ?? context.name ?? context.exe ?? context.pid ?? "").trim();
+  const pid = context.pid ?? (/^\d+$/.test(input) ? Number(input) : null);
+  const raw = String(error?.message || error || "frida operation failed");
+  const osCode = winErrorCodeOf(error);
+  const code = context.code || classifyFailure(raw, osCode, context.phase);
+  const phase = code === "PROCESS_NOT_FOUND" || code === "PROCESS_AMBIGUOUS"
+    ? "lookup" : context.phase || operation || "runtime";
+  const hint = FAILURE_HINTS[code];
+  const runtimeUncertain = code === "RUNTIME_REFUSED" && /\bor\b.*\bterminated\b/i.test(raw);
+  const accessUncertain = code === "ACCESS_DENIED" || code === "LOOKUP_DENIED";
+  let message = raw;
+  if (code === "ELEVATION_REQUIRED") {
+    message = `elevation required (Windows error ${osCode} / 0x${osCode.toString(16).toUpperCase()}) — ${hint}`;
+  } else if (accessUncertain) {
+    const details = osCode === null ? "" : ` (Windows error ${osCode})`;
+    message = `${code === "LOOKUP_DENIED" ? "process lookup access denied" : "access denied"}${details} — likely causes include insufficient permissions or a protected process. ${hint}`;
+  } else if (code !== "FRIDA_OPERATION_FAILED") {
+    const uncertainty = runtimeUncertain ? " The runtime did not establish which occurred." : "";
+    message = `${raw}.${uncertainty} Next steps: ${hint}`;
+  }
+
+  const failure = new Error(message);
+  if (osCode !== null) failure.code = osCode;
+  failure.fridaErrorCode = osCode;
+  failure.elevated = code === "ELEVATION_REQUIRED";
+  failure.operation = operation;
+  failure.target = input || null;
+  failure.diagnostic = {
+    code, operation, phase,
+    target: { input: input || null, ...(Number.isSafeInteger(pid) ? { pid } : {}) },
+    os_code: osCode, message, hint,
+    evidence: { message: raw, confidence: accessUncertain || runtimeUncertain || code === "FRIDA_OPERATION_FAILED" ? "uncertain" : "confirmed", ...context.evidence },
+  };
+  return failure;
+}
+
+function windowsProcessName(name) {
+  return name.trim().toLowerCase().replace(/\.exe$/, "");
+}
+
+async function selectWindowsProcess(api, name) {
+  const device = typeof api.enumerateProcesses === "function" ? api : await api.getLocalDevice?.();
+  if (typeof device?.enumerateProcesses !== "function") return name;
+  const key = windowsProcessName(name);
+  const processes = await device.enumerateProcesses();
+  const matches = processes.filter(process => typeof process.name === "string"
+    && Number.isSafeInteger(process.pid) && process.pid > 0 && windowsProcessName(process.name) === key);
+  if (matches.length === 1) return matches[0].pid;
+
+  const context = { operation: "attach", phase: "lookup", target: name };
+  if (matches.length === 0) {
+    throw describeFridaError(new Error(`Process not found: ${name}`), { ...context, code: "PROCESS_NOT_FOUND" });
+  }
+  const candidates = matches.slice(0, 10).map(({ pid, name }) => ({ pid, name }));
+  const pids = candidates.map(candidate => candidate.pid).join(", ");
+  throw describeFridaError(new Error(`Process name is ambiguous: ${name} (PIDs ${pids})`), {
+    ...context, code: "PROCESS_AMBIGUOUS", evidence: { candidates, candidate_count: matches.length },
+  });
 }
 
 // Flatten a translation file ({strings:[{key,value}]}) into {key: value},
@@ -148,26 +205,32 @@ class FridaCtrl{
 
   async attach(name){
     this._require();
-    const target=/^\d+$/.test(String(name))?parseInt(name,10):name;
+    const api=this._api();
+    let target=/^\d+$/.test(String(name))?parseInt(name,10):name;
+    if(process.platform==="win32"&&typeof target==="string"&&!/[\\/]/.test(target)){
+      try{ target=await selectWindowsProcess(api,target); }
+      catch(e){ throw describeFridaError(e,{operation:"attach",phase:"lookup",target:name}); }
+    }
+    const resolvedPid=typeof target==="number"?target:null;
     try{
-      this.session=await this._api().attach(target);
+      this.session=await api.attach(target);
       this.target_name=name; this._spawned=false;
-      this.pid=(this.session&&typeof this.session.pid==="number")?this.session.pid:null;
+      this.pid=(this.session&&typeof this.session.pid==="number")?this.session.pid:resolvedPid;
       if(this.pid==null){ try{ this.pid=await this._sendOnce("send(Process.id)"); }catch(e){} }
       return this.pid;
-    }catch(e){ throw describeFridaError(e,{operation:"attach",target:name}); }
+    }catch(e){ throw describeFridaError(e,{operation:"attach",phase:"attach",target:name,pid:resolvedPid}); }
   }
   async spawn(exe,args=[]){
     this._require();
     const api=this._api();
     let pid;
-    try{ pid=await api.spawn([exe].concat(args)); }catch(e){ throw describeFridaError(e,{operation:"spawn",exe}); }
+    try{ pid=await api.spawn([exe].concat(args)); }catch(e){ throw describeFridaError(e,{operation:"spawn",phase:"spawn",exe}); }
     // Mark the spawn BEFORE attaching: a paused process we created must never be orphaned.
     this.pid=pid; this._spawned=true;
     try{ this.session=await api.attach(pid); }catch(e){
       try{ await api.kill(pid); }catch(e2){}
       this.pid=null; this._spawned=false;
-      throw describeFridaError(e,{operation:"spawn",exe});
+      throw describeFridaError(e,{operation:"spawn",phase:"attach",exe,pid});
     }
     this.target_name=path.basename(exe);
     return this.pid;

@@ -44,6 +44,72 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
   ok(er.elevated !== true, "describeFridaError: injection-refused error is not flagged elevated");
   ok(er.operation === "inject" && er.target === "17836", "describeFridaError: injection-refused error keeps context");
 
+  ok(e740hex.diagnostic?.code === "ELEVATION_REQUIRED" && e740hex.diagnostic.os_code === 740
+    && e740hex.diagnostic.target.input === "My Game.exe", "diagnostic: confirmed elevation requirement retains executable target and OS code");
+  ok(e5.diagnostic?.code === "ACCESS_DENIED" && e5.diagnostic.os_code === 5
+    && e5.diagnostic.evidence.confidence === "uncertain", "diagnostic: access denied leaves the underlying cause uncertain");
+  ok(er.diagnostic?.code === "RUNTIME_REFUSED" && er.diagnostic.os_code === null
+    && er.diagnostic.evidence.confidence === "uncertain", "diagnostic: combined agent refusal or termination reports uncertainty without using the PID as an OS code");
+  const exited = describeFridaError(new Error("Process 48 exited before attach"), { operation: "attach", target: 48 });
+  ok(exited.diagnostic?.code === "PROCESS_EXITED" && exited.diagnostic.os_code === null
+    && exited.diagnostic.target.pid === 48, "diagnostic: explicitly exited process is distinct from load refusal");
+
+  async function observeError(promise) {
+    try { await promise; return null; } catch (error) { return error; }
+  }
+
+  const missingPidCtrl = new FridaCtrl({ frida: { async attach(pid) { throw new Error(`Process with pid ${pid} not found`); } } });
+  const missingPid = await observeError(missingPidCtrl.attach(5));
+  ok(missingPid?.diagnostic?.code === "PROCESS_NOT_FOUND" && missingPid.diagnostic.os_code === null
+    && missingPid.diagnostic.phase === "lookup", "diagnostic: PID 5 not found is not access denied");
+
+  const spawnFailure = new FridaCtrl({ frida: { async spawn() { throw new Error("Windows error 740"); } } });
+  const failedStart = await observeError(spawnFailure.spawn("Authorized App.exe"));
+  ok(failedStart?.diagnostic?.phase === "spawn" && failedStart.diagnostic.operation === "spawn", "diagnostic: spawn failure carries operation and failing phase");
+
+  if (process.platform === "win32") {
+    let selected = null;
+    const listed = [
+      { name: "App Tool.exe", pid: 4242 },
+      { name: "Another.exe", pid: 96 },
+    ];
+    const fakeLocal = {
+      async enumerateProcesses() { return listed; },
+      async attach(target) { selected = target; return { pid: 4242 }; },
+    };
+    let ctrl = new FridaCtrl({ frida: fakeLocal });
+    ok(await ctrl.attach("APP TOOL") === 4242 && selected === 4242,
+      "process selection: Windows literal name matches case-insensitively without .exe");
+    ctrl = new FridaCtrl({ frida: fakeLocal });
+    ok(await ctrl.attach("app tool.EXE") === 4242 && selected === 4242,
+      "process selection: Windows literal name matches case-insensitively with .exe");
+
+    selected = null;
+    listed.push({ name: "APP TOOL.EXE", pid: 5151 });
+    ctrl = new FridaCtrl({ frida: fakeLocal });
+    const ambiguous = await observeError(ctrl.attach("App Tool"));
+    ok(ambiguous?.diagnostic?.code === "PROCESS_AMBIGUOUS" && selected === null
+      && ambiguous.diagnostic.evidence.candidates.map(match => match.pid).join(",") === "4242,5151",
+    "process selection: ambiguity returns matching PIDs without attaching");
+
+    ctrl = new FridaCtrl({ frida: {
+      async enumerateProcesses() { throw Object.assign(new Error("Access is denied"), { code: 5 }); },
+      async attach(target) { selected = target; return { pid: 4242 }; },
+    } });
+    const lookupDenied = await observeError(ctrl.attach("App Tool.exe"));
+    ok(lookupDenied?.diagnostic?.code === "LOOKUP_DENIED" && lookupDenied.diagnostic.phase === "lookup"
+      && lookupDenied.diagnostic.os_code === 5 && selected === null, "diagnostic: a denied lookup is distinct from a denied attach");
+
+    ctrl = new FridaCtrl({ frida: {
+      async enumerateProcesses() { return listed.slice(0, 1); },
+      async attach() { throw new Error("Process exited after selection"); },
+    } });
+    const selectionExited = await observeError(ctrl.attach("App Tool"));
+    ok(selectionExited?.diagnostic?.code === "PROCESS_EXITED" && selectionExited.diagnostic.phase === "attach"
+      && selectionExited.diagnostic.target.input === "App Tool" && selectionExited.diagnostic.target.pid === 4242,
+    "diagnostic: an attach error retains the selected PID and the user-supplied name");
+  }
+
   // ---- FridaCtrl.injectData against a fake session ------------------------
   const MAP = { metadata: { language: "vi" }, strings: [
     { key: "Start Game", value: "Bắt đầu trò chơi" },

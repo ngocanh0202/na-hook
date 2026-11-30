@@ -1,0 +1,113 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { initProject, withProjectLock } = require("../src/project");
+const { batchProjectTranslations, applyProjectTranslations, mergeJsonSource } = require("../src/project-translation");
+
+const temp = fs.realpathSync(os.tmpdir());
+const root = fs.mkdtempSync(path.join(temp, "na-hook-project-translation-"));
+try {
+  const game = path.join(root, "Game Files");
+  const output = path.join(root, "Localization Project");
+  fs.mkdirSync(game);
+  fs.mkdirSync(output);
+  const project = initProject(output, game);
+  const file = path.join(output, project.outputs.translations);
+  const read = () => JSON.parse(fs.readFileSync(file, "utf8"));
+  const source = path.join(game, "ui.json");
+  fs.writeFileSync(file, JSON.stringify({
+    metadata: { language: "vi" },
+    glossary: [{ term: "Start", translation: "Bắt đầu" }],
+    strings: [
+      { key: "Start", value: "", source_fn: "legacy" },
+      { id: "greeting", key: "<b>Hello {0}</b>", value: "<b>Xin chào {0}</b>" },
+    ],
+  }));
+
+  const initial = batchProjectTranslations(project, { only: "all", offset: 0, limit: 1 });
+  assert.equal(initial.revision, 0);
+  assert.equal(initial.next_offset, 1);
+  assert.equal(initial.items[0].key, "Start");
+  const startId = initial.items[0].id;
+  assert.ok(startId);
+  assert.equal(batchProjectTranslations(project, { only: "all" }).items[0].id, startId);
+
+  const editor = applyProjectTranslations(project, {
+    revision: initial.revision,
+    entries: [{ id: startId, value: "Bắt đầu", expected_value: "" }],
+  });
+  assert.equal(editor.applied, 1);
+  assert.equal(editor.revision, 1);
+  const agent = batchProjectTranslations(project, { only: "all" });
+  assert.equal(agent.items[0].value, "Bắt đầu");
+  assert.equal(agent.items[0].status, "translated");
+
+  const mixed = applyProjectTranslations(project, {
+    revision: initial.revision,
+    entries: [
+      { id: startId, value: "Ghi đè", expected_value: "" },
+      { id: "greeting", value: "<b>Chào {0}</b>", expected_value: "<b>Xin chào {0}</b>" },
+    ],
+  });
+  assert.equal(mixed.applied, 1);
+  assert.equal(mixed.conflicts.length, 1);
+  assert.equal(mixed.conflicts[0].id, startId);
+  assert.equal(mixed.conflicts[0].value, "Bắt đầu");
+  assert.equal(read().strings[1].value, "<b>Chào {0}</b>");
+
+  const bad = applyProjectTranslations(project, {
+    revision: mixed.revision,
+    entries: [
+      { id: "greeting", value: "<b>Thiếu chỗ giữ</b>" },
+      { id: "greeting", value: "Thiếu định dạng {0}" },
+      { id: "missing", key: "Start", value: "Bản sai" },
+      { id: 0, key: "Start", value: "Bản sai" },
+    ],
+  });
+  assert.equal(bad.applied, 0);
+  assert.equal(bad.rejected.length, 4);
+  assert.ok(bad.rejected[0].errors.some(error => error.includes("{0}")));
+  assert.ok(bad.rejected[1].errors.some(error => error.includes("<b>")));
+  assert.equal(bad.revision, mixed.revision);
+  assert.equal(read().strings[0].value, "Bắt đầu");
+  assert.equal(read().strings[1].value, "<b>Chào {0}</b>");
+
+  const legacy = applyProjectTranslations(project, {
+    entries: [{ key: "Start", value: "Bắt đầu thôi" }, { index: 1, value: "<b>Xin chào {0}</b>" }],
+  });
+  assert.equal(legacy.applied, 2);
+  assert.equal(read().glossary[0].translation, "Bắt đầu");
+  assert.equal(read().metadata.language, "vi");
+  assert.equal(read().strings[0].source_fn, "legacy");
+  assert.throws(() => withProjectLock(project.root, () => applyProjectTranslations(project, {
+    entries: [{ key: "Start", value: "Busy" }],
+  })), /locked/i);
+
+  fs.writeFileSync(source, JSON.stringify({ window: "Open", start: "Start" }));
+  mergeJsonSource(project, source, file);
+  const before = batchProjectTranslations(project, { only: "all" });
+  assert.equal(before.items.find(item => item.key === "Start").value, "Bắt đầu thôi");
+  const original = before.items.find(item => item.key === "Open");
+  assert.equal(original.value, "");
+  fs.writeFileSync(source, JSON.stringify({ window: "Close", start: "Start" }));
+  mergeJsonSource(project, source, file);
+  const staleSource = applyProjectTranslations(project, {
+    revision: before.revision,
+    entries: [{ id: original.id, expected_value: "", value: "Mở" }],
+  });
+  assert.equal(staleSource.conflicts.length, 1);
+  const flagged = batchProjectTranslations(project, { only: "flagged" });
+  assert.ok(flagged.items.some(item => item.id === original.id && item.key === "Close" && item.status === "needs_review"));
+
+  assert.throws(() => batchProjectTranslations(project, { file: source }), /outside/i);
+  assert.throws(() => applyProjectTranslations(project, { file: source }), /outside/i);
+  console.log("Project translations: stable IDs, legacy edits, per-row conflicts, strict tags, and source revisions passed.");
+} finally {
+  const resolved = fs.realpathSync(root);
+  assert.equal(path.dirname(resolved), temp);
+  assert.match(path.basename(resolved), /^na-hook-project-translation-/);
+  fs.rmSync(resolved, { recursive: true });
+}
