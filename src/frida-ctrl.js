@@ -143,7 +143,6 @@ function flattenMap(mapData){
   return out;
 }
 
-/** Build the Frida JS for runtime injection (pure; exported for tests). */
 /** Normalize the opt-in font option to null | {name, tmp}. */
 function normalizeFontSpec(font){
   if(font===undefined||font===null||font===false) return null;
@@ -153,6 +152,7 @@ function normalizeFontSpec(font){
   return { name, tmp };
 }
 
+/** Build the Frida JS for runtime injection (pure; exported for tests). */
 function buildInjectScript(mapData, encMode="utf8", font=null){
   if(encMode!=="utf8"&&encMode!=="utf16") throw new Error("encoding must be utf8 or utf16");
   font=normalizeFontSpec(font);

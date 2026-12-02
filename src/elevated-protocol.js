@@ -49,7 +49,7 @@ const OP_FIELDS = Object.freeze({
   stopInject: { required: ["op"], optional: [] },
   loadHook: { required: ["op", "hook"], optional: [] },
   hookExports: { required: ["op", "names"], optional: ["enc", "argindex"] },
-  injectData: { required: ["op", "map"], optional: ["enc"] },
+  injectData: { required: ["op", "map"], optional: ["enc", "font"] },
   mountUnreal: { required: ["op", "paksDir", "vfiles"], optional: [] },
 });
 
@@ -153,9 +153,17 @@ function validateOperation(request, { allowed } = {}) {
     if (!lim.ok) return lim;
     let enc = "utf8";
     if ("enc" in req) { if (req.enc !== "utf8" && req.enc !== "utf16") return badParams("injectData enc must be utf8 or utf16"); enc = req.enc; }
+    let font = null;
+    if ("font" in req && req.font !== null) {
+      const f = req.font;
+      if (!isPlainObject(f) || typeof f.name !== "string" || !f.name.trim()) return badParams("injectData font must be null or {name: non-empty string, tmp?: boolean}");
+      if ("tmp" in f && typeof f.tmp !== "boolean") return badParams("injectData font.tmp must be a boolean");
+      font = { name: f.name, tmp: f.tmp !== false };
+    }
     // Strip local-file metadata and per-entry extras before the controller or script builder.
     params.map = { strings: req.map.strings.map((s) => ({ key: s.key, value: s.value })) };
     params.enc = enc;
+    params.font = font;
   } else if (op === "mountUnreal") {
     if (typeof req.paksDir !== "string" || !req.paksDir.trim()) return badParams("mountUnreal requires paksDir");
     if (!Array.isArray(req.vfiles) || req.vfiles.some((v) => !isPlainObject(v) || typeof v.name !== "string" || typeof v.real !== "string")) {
