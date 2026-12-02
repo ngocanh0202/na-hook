@@ -34,6 +34,12 @@
     ["Unity.TextMeshPro", "TMPro", "TextMeshProUGUI", "TMPro", "TMP_Text"],
     ["Unity.TextMeshPro", "TMPro", "TextMeshPro", "TMPro", "TMP_Text"]
   ];
+  // Opt-in Vietnamese font override (inject mode): NAHOOK_FONT = null | {name,tmp}.
+  var FONT = (typeof NAHOOK_FONT !== "undefined") ? NAHOOK_FONT : null;
+  var VISET = {};
+  if (typeof NAHOOK_VI !== "undefined") for (var vi = 0; vi < NAHOOK_VI.length; vi++) VISET[NAHOOK_VI.charAt(vi)] = 1;
+  function hasVi(s) { for (var i = 0; i < s.length; i++) if (VISET[s.charAt(i)] === 1) return true; return false; }
+  var createFontM = null, setFontM = null, sharedFont = null, fontReady = false, fontDone = {};
   var busy = false;                 // set while we call set_text ourselves
   var OUTPUTS = {};                 // translated strings: never reported as untranslated
   for (var k0 in MAP) if (Object.prototype.hasOwnProperty.call(MAP, k0)) OUTPUTS[MAP[k0]] = 1;
@@ -150,6 +156,27 @@
     return t === s ? null : t;
   }
 
+  // Lazy, one-shot, main thread (first interceptor hit): build the shared OS font.
+  function ensureFont() {
+    if (fontReady) return;
+    fontReady = true;
+    try {
+      var sz = Memory.alloc(4); sz.writeS32(16);
+      var f = invoke(createFontM, ptr(0), [newManaged(FONT.name), sz]);
+      if (f && !f.isNull()) { if (api.gcNew) api.gcNew(f, 1); sharedFont = f; }
+    } catch (e) {}
+  }
+  // After a successful UGUI Text replacement: swap in the shared font once per component.
+  function applyFont(comp, t) {
+    if (!FONT || !setFontM || !createFontM || !hasVi(t) || fontDone[comp.toString()]) return;
+    try {
+      ensureFont();
+      if (!sharedFont) return;
+      busy = true;
+      try { invoke(setFontM, comp, [sharedFont]); fontDone[comp.toString()] = 1; } finally { busy = false; }
+    } catch (e) { busy = false; }
+  }
+
   function hookSetter(key, addr) {
     Interceptor.attach(addr, {
       onEnter: function (args) {
@@ -158,7 +185,7 @@
           var t = handle(key, readManaged(args[1]));
           if (t === null) return;
           var obj = newManaged(t);
-          if (!obj.isNull()) { args[1] = obj; replaced++; }
+          if (!obj.isNull()) { args[1] = obj; replaced++; if (key === "UnityEngine.UI.Text::set_text") applyFont(args[0], t); }
         } catch (e) {}
       }
     });
@@ -192,7 +219,9 @@
           var obj = newManaged(t);
           if (obj.isNull()) return;
           busy = true;
-          try { if (invoke(setM, this.self, [obj]) !== null) replaced++; } finally { busy = false; }
+          var okSet = false;
+          try { okSet = invoke(setM, this.self, [obj]) !== null; if (okSet) replaced++; } finally { busy = false; }
+          if (okSet && key === "UnityEngine.UI.Text::OnEnable") applyFont(this.self, t);
         } catch (e) { busy = false; }
       }
     });
@@ -240,6 +269,23 @@
         hookEnable(key, addr, getM, setM);
         hooked[key] = true; added.push(key);
       });
+      if (FONT && api.invoke && !(createFontM && setFontM)) {
+        var imgOf = function (n) { var i = rt === "il2cpp" ? imgs[n] : api.imageLoaded(Memory.allocUtf8String(n)); return i && !i.isNull() ? i : null; };
+        if (!createFontM) ["UnityEngine.TextRenderingModule", "UnityEngine"].some(function (a) {
+          var i = imgOf(a); if (!i) return false;
+          var c = api.cls(i, Memory.allocUtf8String("UnityEngine"), Memory.allocUtf8String("Font"));
+          if (c.isNull()) return false;
+          var m = api.method(c, Memory.allocUtf8String("CreateDynamicFontFromOSFont"), 2);
+          if (m.isNull()) return false;
+          createFontM = m; return true;
+        });
+        if (!setFontM) {   // param is a Font, so no stringParamOk gate here
+          var ui = imgOf("UnityEngine.UI");
+          var tc = ui ? api.cls(ui, Memory.allocUtf8String("UnityEngine.UI"), Memory.allocUtf8String("Text")) : null;
+          var sf = tc && !tc.isNull() ? api.method(tc, Memory.allocUtf8String("set_font"), 1) : null;
+          if (sf && !sf.isNull()) setFontM = sf;
+        }
+      }
       return { ready: rt === "il2cpp" || !api.imageLoaded(Memory.allocUtf8String("UnityEngine.CoreModule")).isNull() || Object.keys(hooked).length > 0, added: added };
     } catch (e) { info("setup error: " + e.message); return { ready: false, added: added }; }
   }
@@ -253,7 +299,8 @@
     if (!reported && ((r.ready && (names.length || attempts >= 10)) || attempts >= MAX_ATTEMPTS)) {
       reported = true;
       info((rt || "no Unity runtime found") + " " + MODE + " hook. setters: " + (names.join(", ") || "NONE") +
-        (MODE === "inject" ? " | " + Object.keys(MAP).length + " entries, " + TPLS.length + " templates" : ""));
+        (MODE === "inject" ? " | " + Object.keys(MAP).length + " entries, " + TPLS.length + " templates" : "") +
+        (FONT ? " | font override " + FONT.name + (createFontM && setFontM ? " active" : " unavailable (Font API not found)") : ""));
     } else if (reported && r.added.length) {
       info("also hooked: " + r.added.join(", "));
     }

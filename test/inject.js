@@ -45,6 +45,7 @@ function makeRuntime(exportNames, impls) {
     readS32() { const { buf, off } = at(this.a); return buf.readInt32LE(off); }
     readU32() { const { buf, off } = at(this.a); return buf.readUInt32LE(off); }
     readU64() { const v = this.readUSize(); return { toNumber: () => v }; }
+    writeS32(v) { const { buf, off } = at(this.a); buf.writeInt32LE(v | 0, off); return this; }
     writeU32(v) { const { buf, off } = at(this.a); buf.writeUInt32LE(v >>> 0, off); return this; }
     writeU16(v) { const { buf, off } = at(this.a); buf.writeUInt16LE(v, off); return this; }
     writeUtf16String(s) { const { buf, off } = at(this.a); buf.write(s + "\0", off, "utf16le"); return this; }
@@ -87,7 +88,7 @@ function fakeUnity(kind, opts) {
   const classes = opts.classes || {
     "UnityEngine.UI": [["UnityEngine.UI", "Text"]],
     "Unity.TextMeshPro": [["TMPro", "TMP_Text"], ["TMPro", "TextMeshProUGUI"]],
-    "UnityEngine.TextRenderingModule": [["UnityEngine", "TextMesh"]],
+    "UnityEngine.TextRenderingModule": [["UnityEngine", "TextMesh"], ["UnityEngine", "Font"]],
   };
   const impls = {}; let rt;
   const M = {};               // methodKey -> code address
@@ -104,7 +105,8 @@ function fakeUnity(kind, opts) {
     const b = Buffer.alloc(16); b.writeBigUInt64LE(BigInt(code.a)); const mi = rt.ptr(rt.alloc(b)); mi.key = key; mi.paramType = paramType || "System.String"; return mi;
   };
   const images = {}; const classPtrs = {}; const methodPtrs = {};
-  const ARGC = { set_text: 1, get_text: 0, OnEnable: 0 };
+  const ARGC = { set_text: 1, get_text: 0, OnEnable: 0, CreateDynamicFontFromOSFont: 2, set_font: 1 };
+  const objFont = {}; let fontPtr = null, fontCreated = 0;
   function getMethod(cls, name, argc) {
     const n = name.readUtf8String(), k = cls.readUtf8String().slice(4) + "::" + n;
     if (!(n in ARGC) || ARGC[n] !== argc) return rt.ptr(0);
@@ -123,6 +125,8 @@ function fakeUnity(kind, opts) {
       const hook = rt.hooks["@" + M[k].a]; if (hook && hook.onEnter) hook.onEnter.call({}, args);
       objText[o.a] = args[1]; return rt.ptr(0);
     }
+    if (name === "CreateDynamicFontFromOSFont") { fontCreated++; rt.fontCreated = fontCreated; return fontPtr = fontPtr || mk("font"); }
+    if (name === "set_font") { objFont[o.a] = params.readPointer().a; return rt.ptr(0); }
     return rt.ptr(0);
   }
   if (kind === "il2cpp") {
@@ -179,6 +183,7 @@ function fakeUnity(kind, opts) {
   rt.setter = (key) => rt.hooks["@" + (M[key] || { a: -1 }).a];
   let nObj = 0;
   rt.component = (text) => { const o = rt.ptr(0x500000 + (++nObj) * 64); objText[o.a] = rt.managed(text); return o; };
+  rt.fontCreated = 0; rt.fontOf = (o) => objFont[o.a] || 0;
   rt.textOf = (o) => rt.readManaged(objText[o.a]);
   return rt;
 }
@@ -375,6 +380,27 @@ for (const kind of ["il2cpp", "mono"]) {
   const late = fakeUnity("il2cpp", { classes: { "UnityEngine.UI": [["UnityEngine.UI", "Text"]] } });
   run(buildUnityCaptureScript(), late); late.runTimers(15);
   ok(late.setter("UnityEngine.UI.Text::set_text") && !late.setter("TMPro.TMP_Text::set_text"), "unity: partial setup when only UnityEngine.UI is loaded");
+}
+
+{
+  // UGUI font override (opt-in)
+  for (const kind of ["il2cpp", "mono"]) {
+    const uf = fakeUnity(kind);
+    run(buildInjectScript({strings:[{key:"New Game",value:"Trò chơi mới"},{key:"Quit",value:"Quit game"}]},"utf8",true).js, uf);
+    uf.runTimers(20);
+    const c = uf.ptr(0x111); const aF=[c, uf.managed("New Game"), uf.ptr(0)]; call(uf.setter("UnityEngine.UI.Text::set_text"), aF);
+    ok(uf.fontOf(c) && uf.fontCreated === 1, kind+": UGUI diacritic label gets the override font (created once)");
+    const c2 = uf.ptr(0xABC); const a2=[c2, uf.managed("Quit"), uf.ptr(0)]; call(uf.setter("UnityEngine.UI.Text::set_text"), a2);
+    ok(!uf.fontOf(c2), kind+": ASCII-only translation keeps the original font");
+    const c5 = uf.component("New Game"); call(uf.setter("UnityEngine.UI.Text::OnEnable"), [c5]);
+    ok(uf.fontOf(c5) === uf.fontOf(c) && uf.fontCreated === 1, kind+": OnEnable path shares the one font");
+    const uoff = fakeUnity(kind); run(buildInjectScript({strings:[{key:"New Game",value:"Trò chơi mới"}]},"utf8").js, uoff); uoff.runTimers(20);
+    const c3=uoff.component("New Game"); call(uoff.setter("UnityEngine.UI.Text::set_text"),[c3,uoff.managed("New Game"),uoff.ptr(0)]);
+    ok(!uoff.fontOf(c3), kind+": font off by default -> no set_font");
+    const unofont = fakeUnity(kind,{classes:{"UnityEngine.UI":[["UnityEngine.UI","Text"]]}});
+    run(buildInjectScript({strings:[{key:"New Game",value:"Trò chơi mới"}]},"utf8",true).js, unofont); unofont.runTimers(20);
+    const c4=unofont.component("New Game"); let thr=false; try{ const a4=[c4,unofont.managed("New Game"),unofont.ptr(0)]; call(unofont.setter("UnityEngine.UI.Text::set_text"),a4); ok(unofont.readManaged(a4[1])==="Trò chơi mới", kind+": text injected even without Font API"); }catch(e){thr=true;} ok(!thr && !unofont.fontOf(c4), kind+": UGUI override no-ops when Font API missing");
+  }
 }
 
 // ---- Unreal virtual pak mount (kernel32 hooks) --------------------------------
