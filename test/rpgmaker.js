@@ -8,6 +8,7 @@ const { initProject } = require("../src/project");
 const { makePeImage } = require("./fixtures/pe-images");
 const rpgmaker = require("../src/rpgmaker");
 const { TranslateModule } = require("../src/translate");
+const { vietnameseTtf, latinTtf } = require("./fixtures/fonts");
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-rpgmaker-"));
 const write = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, typeof data === "string" || Buffer.isBuffer(data) ? data : JSON.stringify(data)); };
@@ -17,6 +18,7 @@ function makeGame(dir, kind) {
   const base = kind === "MV" ? path.join(dir, "www") : dir;
   write(path.join(dir, "Game.exe"), makePeImage(64));
   write(path.join(base, "js", kind === "MV" ? "rpg_core.js" : "rmmz_core.js"), "//");
+  if (kind === "MV") write(path.join(base, "fonts", "mplus-1m-regular.woff"), "woff");
   if (kind === "MV") write(path.join(base, "fonts", "gamefont.css"), '@font-face {\n    font-family: GameFont;\n    src: url("mplus-1m-regular.woff");\n}\n');
   write(path.join(base, "data", "System.json"), {
     gameTitle: "Hero Quest", currencyUnit: "G", elements: ["", "Fire"], skillTypes: ["", "Magic"], weaponTypes: ["", "Sword"],
@@ -82,7 +84,9 @@ try {
     };
     for (const row of data.strings) if (vi[row.key]) { row.value = vi[row.key]; row.status = "translated"; }
     fs.writeFileSync(file, JSON.stringify(data));
-    fs.writeFileSync(path.join(project.root, "BeVietnam.ttf"), "font bytes");
+    fs.writeFileSync(path.join(project.root, "Latin.ttf"), latinTtf());
+    await assert.rejects(app.patchBuild({ font: "Latin.ttf" }), /lacks 134 of 134 Vietnamese letters/);
+    fs.writeFileSync(path.join(project.root, "BeVietnam.ttf"), vietnameseTtf());
     const built = await app.patchBuild({ font: "BeVietnam.ttf" });
     const report = built.engines[0];
     assert.equal(report.engine, "RPG Maker MV");
@@ -99,7 +103,7 @@ try {
     assert.deepEqual(list.slice(7, 12).map(c => [c.indent, c.parameters[0]]), [[1, "Chúc may mắn."], [1, "Thêm 1"], [1, "Thêm 2"], [1, "Thêm 3"], [1, "Thêm 4"]]);
     assert.equal(list[12].code, 355, "commands after a message keep their order");
     assert.equal(list[14].parameters[1], "Không");
-    assert.equal(fs.readFileSync(path.join(patchDir, "www/fonts/BeVietnam.ttf"), "utf8"), "font bytes");
+    assert.deepEqual(fs.readFileSync(path.join(patchDir, "www/fonts/BeVietnam.ttf")), vietnameseTtf());
     assert.match(fs.readFileSync(path.join(patchDir, "www/fonts/gamefont.css"), "utf8"), /font-family: GameFont;\s+src: url\("BeVietnam\.ttf"\)/);
     assert.equal(fs.existsSync(path.join(patchDir, "www/data/Actors.json")), false, "files without translations are not shipped");
     const release = prepareRelease(project, null);
@@ -117,6 +121,8 @@ try {
     const rebuilt = await app.patchBuild({});
     assert.deepEqual(rebuilt.engines[0].stale, ["www/data/Map001.json/events/1/pages/0/list/0/parameters/4"]);
     assert.equal(fs.existsSync(path.join(rebuilt.patch_dir, "www/fonts/gamefont.css")), false, "patch is rebuilt from scratch");
+    assert.deepEqual(rebuilt.engines[0].game_fonts.fonts, [{ file: "www/fonts/mplus-1m-regular.woff", ok: null, note: "woff: cannot verify offline" }]);
+    assert.match(rebuilt.engines[0].game_fonts.advice, /--font/);
 
     // ---- MZ: font goes through System.json advanced.mainFontFilename ----
     const mzGame = path.join(root, "mz-game");
@@ -126,7 +132,7 @@ try {
     process.env.NA_HOOK_WORKDIR = mzProject.root;
     const mz = new App();
     assert.equal((await mz.projectExtract({ source: "data/Items.json" })).files, 1);
-    fs.writeFileSync(path.join(mzProject.root, "vi.otf"), "otf");
+    fs.writeFileSync(path.join(mzProject.root, "vi.otf"), vietnameseTtf());
     const mzBuilt = await mz.patchBuild({ font: "vi.otf" });
     const system = JSON.parse(fs.readFileSync(path.join(mzBuilt.patch_dir, "data/System.json"), "utf8"));
     assert.equal(system.advanced.mainFontFilename, "vi.otf");

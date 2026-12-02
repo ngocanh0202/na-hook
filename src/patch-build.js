@@ -9,6 +9,7 @@ const { readTranslations } = require("./project-translation");
 const { TranslateModule } = require("./translate");
 const { patchRoot, generatedPath } = require("./package-release");
 const rpgmaker = require("./rpgmaker");
+const fonts = require("./fonts");
 const renpy = require("./renpy");
 
 const FONT_EXT = /\.(ttf|otf|woff2?)$/i;
@@ -39,7 +40,25 @@ function fontFile(project, font) {
   if (!font) return null;
   const file = resolveWithin(project.root, font);
   if (!FONT_EXT.test(file) || !fs.statSync(file).isFile()) throw new Error("--font must be a .ttf/.otf/.woff/.woff2 file inside the project");
+  if (/\.(ttf|otf)$/i.test(file)) {
+    let result;
+    try { result = fonts.checkFont(file); } catch (error) { throw new Error("--font is not a readable TrueType/OpenType font: " + error.message); }
+    if (result.covered < result.total) {
+      throw new Error(`--font lacks ${result.total - result.covered} of ${result.total} Vietnamese letters (e.g. ${result.missing.slice(0, 12).join("")}): text would show boxes; pick a font with Vietnamese support`);
+    }
+  }
   return file;
+}
+
+/** Vietnamese coverage of the game's own loose fonts under dir (game-relative), for the build report. */
+function gameFonts(project, dir) {
+  const root = path.join(project.game_root, dir);
+  if (!fs.existsSync(root)) return { fonts: [], advice: null };
+  const checked = fonts.checkFonts(root).map(item => ({ ...item, file: path.posix.join(dir, item.file.split(path.sep).join("/")) }));
+  const web = fs.readdirSync(root).filter(name => /\.woff2?$/i.test(name)).map(name => ({ file: dir + "/" + name, ok: null, note: "woff: cannot verify offline" }));
+  const all = checked.concat(web);
+  const bad = all.filter(item => item.ok !== true);
+  return { fonts: all, advice: bad.length ? "some game fonts are missing or unverified for Vietnamese: rebuild with --font <a .ttf/.otf with Vietnamese letters>" : null };
 }
 
 function buildRpgMaker(project, root, bySource, { font } = {}) {
@@ -71,7 +90,7 @@ function buildRpgMaker(project, root, bySource, { font } = {}) {
       docs.set(source, system);
     }
     report.font = name;
-  }
+  } else report.game_fonts = gameFonts(project, info.fonts);
   for (const [source, json] of docs) report.files.push(writePatchFile(root, source, JSON.stringify(json)));
   return report;
 }
@@ -88,7 +107,7 @@ function buildRenpy(project, root, bySource, { font } = {}) {
     fontName = "na_hook_vi" + path.extname(fontPath).toLowerCase();
     report.files.push(writePatchFile(root, "game/" + fontName, fs.readFileSync(fontPath)));
     report.font = fontName;
-  }
+  } else report.game_fonts = gameFonts(project, "game");
   report.files.push(writePatchFile(root, renpy.SCRIPT, renpy.script(rows, fontName)));
   return report;
 }

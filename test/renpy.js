@@ -55,7 +55,11 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-renpy-"));
   fixed.strings.find(row => row.key === "Stay").value = "Ở lại";
   fs.writeFileSync(file, JSON.stringify(fixed));
 
-  fs.writeFileSync(path.join(project.root, "BeVietnam.TTF"), "font");
+  const plain = await app.patchBuild({});
+  const fontsReport = plain.engines.find(item => item.engine === "Ren'Py").game_fonts;
+  assert.deepEqual(fontsReport.fonts.map(item => [item.file, item.ok]), [["game/fonts/Story.ttf", false]], "unreadable game font is flagged");
+  assert.match(fontsReport.advice, /--font/);
+  fs.writeFileSync(path.join(project.root, "BeVietnam.TTF"), require("./fixtures/fonts").vietnameseTtf());
   const built = await app.patchBuild({ font: "BeVietnam.TTF" });
   const report = built.engines.find(item => item.engine === "Ren'Py");
   assert.deepEqual(report.files.sort(), ["game/na_hook_vi.ttf", "game/zz_na_hook_vi.rpy"]);
