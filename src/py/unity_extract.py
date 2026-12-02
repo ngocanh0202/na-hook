@@ -2,6 +2,7 @@
 """na-hook: extract translatable text from Unity assets with UnityPy (no need to run the game).
 
 usage: unity_extract.py <game_dir | *_Data dir | asset file> <out.json> [--max-strings N]
+       unity_extract.py <game_dir | ...> <out.json> --fonts [--out-dir DIR]   (font inventory only)
 
 Reads TextAsset contents (JSON / CSV / TSV / plain lines) and MonoBehaviour fields
 (when type trees are available: Mono builds, or IL2CPP builds with embedded trees),
@@ -152,6 +153,93 @@ def extract(paths, max_strings=200000, unitypy=None):
     return {"files": files, "strings": strings, "monobehaviours_without_typetree": no_tree, "errors": errors[:200]}
 
 
+TMP_CHAR_KEYS = (("m_CharacterTable", ("m_Unicode", "unicode")), ("m_glyphInfoList", ("id", "m_Unicode")), ("m_characterInfo", ("id", "m_Unicode")))
+
+
+def _tmp_codepoints(tree):
+    """TMP_FontAsset character table across versions; returns (codepoints, note)."""
+    if isinstance(tree, dict):
+        for key, fields in TMP_CHAR_KEYS:
+            tbl = tree.get(key)
+            if isinstance(tbl, list) and tbl:
+                cps = set()
+                for e in tbl:
+                    if isinstance(e, dict):
+                        for f in fields:
+                            if isinstance(e.get(f), int):
+                                cps.add(e[f]); break
+                return sorted(cps), None
+    return [], "no character table readable (TMP version/type tree)"
+
+
+def _is_tmp_tree(tree):
+    return isinstance(tree, dict) and any(k in tree for k, _ in TMP_CHAR_KEYS)
+
+
+def _script_class(obj):
+    try:
+        return str(obj.read().m_Script.read().m_ClassName)
+    except Exception:
+        return ""
+
+
+def scan_fonts(paths, out_dir, unitypy=None):
+    """Font inventory (Font + TMP_FontAsset only): embedded TTFs are written to out_dir."""
+    if unitypy is None:
+        import UnityPy as unitypy  # noqa: N813
+    os.makedirs(out_dir, exist_ok=True)
+    fonts, errors, n = [], [], 0
+    for f in paths:
+        base = os.path.basename(f)
+        try:
+            env = unitypy.load(f)
+        except Exception as e:
+            errors.append("%s: %s" % (base, e))
+            continue
+        for obj in env.objects:
+            try:
+                kind = obj.type.name
+                if kind == "Font":
+                    d = obj.read()
+                    name = str(getattr(d, "m_Name", None) or getattr(d, "name", "") or "")
+                    raw = getattr(d, "m_FontData", None)
+                    if raw:
+                        n += 1
+                        tf = os.path.join(out_dir, "%d_%s.ttf" % (n, re.sub(r"[^A-Za-z0-9_.-]", "_", name)[:60]))
+                        with open(tf, "wb") as fh:
+                            fh.write(bytes(raw))
+                        fonts.append({"source": "Font:%s@%s" % (name, base), "kind": "embedded", "ttf_file": tf})
+                    else:
+                        names = getattr(d, "m_FontNames", None) or []
+                        fonts.append({"source": "Font:%s@%s" % (name, base), "kind": "dynamic", "os_font": str(names[0]) if names else name})
+                elif kind == "MonoBehaviour":
+                    tree, note = None, None
+                    try:
+                        tree = obj.read_typetree()
+                    except Exception:
+                        note = "no type tree"
+                    if _is_tmp_tree(tree) or (tree is None and _script_class(obj) == "TMP_FontAsset"):
+                        cps, n2 = _tmp_codepoints(tree)
+                        name = str(tree.get("m_Name", "")) if isinstance(tree, dict) else ""
+                        rec = {"source": "TMP_FontAsset:%s@%s" % (name, base), "kind": "tmp", "codepoints": cps}
+                        if n2 or note:
+                            rec["note"] = n2 or note
+                            errors.append("%s/%s: %s" % (base, getattr(obj, "path_id", "?"), rec["note"]))
+                        fonts.append(rec)
+                elif kind == "TMP_FontAsset":
+                    try:
+                        cps, n2 = _tmp_codepoints(obj.read_typetree())
+                    except Exception:
+                        cps, n2 = [], "no type tree"
+                    rec = {"source": "TMP_FontAsset:%s@%s" % (getattr(obj.read(), "m_Name", ""), base), "kind": "tmp", "codepoints": cps}
+                    if n2:
+                        rec["note"] = n2
+                    fonts.append(rec)
+            except Exception as e:
+                errors.append("%s/%s: %s" % (base, getattr(obj, "path_id", "?"), e))
+    return {"fonts": fonts, "errors": errors[:200]}
+
+
 def main(argv):
     if len(argv) < 3:
         print(__doc__, file=sys.stderr)
@@ -168,6 +256,13 @@ def main(argv):
     if not paths:
         print("no Unity asset files found under " + argv[1], file=sys.stderr)
         return 4
+    if "--fonts" in argv:
+        od = argv[argv.index("--out-dir") + 1] if "--out-dir" in argv else os.path.join(os.path.dirname(os.path.abspath(argv[2])), "ttf")
+        res = scan_fonts(paths, od)
+        with open(argv[2], "w", encoding="utf-8") as fh:
+            json.dump(res, fh, ensure_ascii=False)
+        print("fonts %d, errors %d" % (len(res["fonts"]), len(res["errors"])))
+        return 0
     res = extract(paths, max_strings)
     with open(argv[2], "w", encoding="utf-8") as fh:
         json.dump(res, fh, ensure_ascii=False)

@@ -846,7 +846,7 @@ class App{
   }
 
   cmd_fonts(arg){
-    const root=this._resolve(pathArg(arg));
+    const root=this._resolve(pathArg(arg.replace(/--refresh/g,"")));
     if(!fs.existsSync(root)||!fs.statSync(root).isDirectory()) throw new Error("not a directory: "+root);
     const list=fonts.checkFonts(root);
     if(!list.length) console.log(yellow("no .ttf/.otf/.ttc files under ")+root+yellow(" — fonts are packed in engine assets."));
@@ -854,6 +854,13 @@ class App{
       if(f.error) console.log("  "+red("? ")+f.file+dim("  ("+f.error+")"));
       else console.log("  "+(f.ok?green("✓ "):red("✗ "))+f.file+"  "+f.covered+"/"+f.total+" Vietnamese letters"+(f.ok?"":dim("  missing e.g. ")+f.missing_sample));
     }
+    const packed=fonts.checkPackedFonts(root,{refresh:splitArgs(arg||"").includes("--refresh")});
+    for(const f of packed){
+      const lbl="packed:"+f.source;
+      if(!f.verifiable) console.log("  "+yellow("? ")+lbl+dim("  cannot verify offline"+(f.note?" ("+f.note+")":"")));
+      else console.log("  "+(f.ok?green("✓ "):red("✗ "))+lbl+"  "+f.covered+"/"+f.total+" Vietnamese letters"+(f.ok?"":dim("  missing e.g. ")+f.missing_sample));
+    }
+    for(const n of packed.notes||[]) console.log(dim("  note: "+n));
     console.log(bold("tips:"));
     for(const t of fonts.FONT_ADVICE) console.log(dim("  - ")+t);
   }

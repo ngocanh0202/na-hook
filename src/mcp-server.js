@@ -220,8 +220,8 @@ const TOOLS = [
   T("translate_list_hooks", "List the capture hook scripts available for load_hook.", {}),
 
   T("font_check",
-    "Check .ttf/.otf/.ttc fonts in the game folder for the 134 Vietnamese letters. Missing glyphs = text shows boxes in game. Run before injecting; report problems and the advice to the user.",
-    { dir: { type: "string", description: "Folder to scan (default game dir)" } }),
+    "Check fonts for the 134 Vietnamese letters: loose .ttf/.otf/.ttc files AND fonts packed in Unity assets (embedded TTFs, TextMeshPro font assets; needs Python + UnityPy). Dynamic OS fonts and bitmap fonts are reported as cannot-verify-offline. Missing glyphs = text shows boxes in game. If a font lacks glyphs, the `font` option of translate_inject (CLI --font) overrides it at runtime. Run before injecting; report problems and the advice to the user.",
+    { dir: { type: "string", description: "Folder to scan (default game dir)" }, refresh: { type: "boolean", description: "Rescan packed fonts instead of using the cached result" } }),
 
   T("unity_extract",
     "Unity: read text straight from the asset files with UnityPy (TextAsset JSON/CSV/TSV/lines, MonoBehaviour fields when type trees exist) and merge it into translations.json, so the AI can translate BEFORE anyone plays. Runtime hooks (load_hook unity / translate_inject / native_build) then apply these translations. Needs Python 3 + pip install UnityPy.",
@@ -341,7 +341,7 @@ async function handleTool(app, name, args){
     case "unreal_import": return captureText(() => app.unrealImport({ culture: args.culture || "en", file: args.translation_file || "translations.json" }));
     case "unreal_build": return captureText(() => app.unrealBuild({ culture: args.culture || "en", file: args.translation_file || "translations.json" }));
     case "unreal_mount": return captureText(() => app.unrealMount({ pak: args.pak || null }));
-    case "font_check": return captureText(() => app.cmd_fonts(args.dir ? app._resolve(args.dir) : ""));
+    case "font_check": return captureText(() => app.cmd_fonts((args.dir ? app._resolve(args.dir) : "") + (args.refresh ? " --refresh" : "")));
     case "native_build": return captureText(() => app.nativeBuild({ exe: args.exe || null, file: args.translation_file || "translations.json" }));
     default: throw new Error("unknown tool: " + name);
   }

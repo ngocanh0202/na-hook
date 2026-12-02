@@ -55,6 +55,27 @@ ok(texts == ["Start Game", "Options", "Quit game", "Welcome, traveler!"], "extra
 ok(r["files"] == 2 and r["monobehaviours_without_typetree"] == 2 and len(r["errors"]) == 1, "extract: counts files, MonoBehaviours without type tree, unreadable files")
 ok(r["strings"][0]["source"] == "TextAsset:Loc@resources.assets" and r["strings"][3]["source"] == "MonoBehaviour:Npc@resources.assets", "extract: source = kind:name@file")
 
+# ---- scan_fonts() with a fake UnityPy ----
+FONT_BYTES = bytes([0, 1, 0, 0]) + b"FAKE"
+class FontPy:
+    @staticmethod
+    def load(f):
+        return Env([
+            O("Font", D(m_Name="Emb", m_FontData=FONT_BYTES)),
+            O("Font", D(m_Name="Dyn", m_FontData=b"", m_FontNames=["Arial"])),
+            O("MonoBehaviour", tree={"m_Name": "TmpVi", "m_CharacterTable": [{"m_Unicode": 65}, {"m_Unicode": 7841}]}),
+            O("MonoBehaviour", tree={"m_Name": "Npc", "greeting": "Hi there"}),
+            O("TextAsset", D(m_Name="Loc", m_Script=b"x y")),
+        ])
+fd = tempfile.mkdtemp()
+fr = ux.scan_fonts(["a/resources.assets"], fd, unitypy=FontPy)
+ok(sorted(x["kind"] for x in fr["fonts"]) == ["dynamic", "embedded", "tmp"], "scan_fonts: embedded + dynamic + tmp records only (no other objects)")
+emb = [x for x in fr["fonts"] if x["kind"] == "embedded"][0]
+ok(open(emb["ttf_file"], "rb").read() == FONT_BYTES and emb["source"] == "Font:Emb@resources.assets" and os.path.dirname(emb["ttf_file"]) == fd,
+   "scan_fonts: embedded TTF bytes written under out_dir")
+ok([x for x in fr["fonts"] if x["kind"] == "dynamic"][0]["os_font"] == "Arial", "scan_fonts: dynamic carries OS font name")
+ok([x for x in fr["fonts"] if x["kind"] == "tmp"][0]["codepoints"] == [65, 7841], "scan_fonts: tmp carries codepoints")
+
 # ---- find_inputs ----
 d = tempfile.mkdtemp()
 os.makedirs(os.path.join(d, "Game_Data", "StreamingAssets", "aa"))
