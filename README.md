@@ -79,6 +79,9 @@ fg> /help
 |---|---|
 | `/export <file> [--from captures\|untranslated\|<tr.json>] [--lang vi]` | `.json`: tạo/mở rộng file dịch (**merge**, giữ nguyên `value` đã dịch). `.csv` / `.po`: cho người dịch. `.tsv`: bảng dịch của runtime native (cần `--from <tr.json>`); `--from` nhận cả `untranslated.txt` |
 | `/validate <tr.json>` | Kiểm tra placeholder/tag, key trùng, tiến độ dịch |
+| `/import <file> [--tr tr.json]` | Nhập lại CSV / PO người dịch đã điền, hoặc file kết quả `.json` của người duyệt |
+| `/review_html [out.html] [--only unreviewed] [--tr tr.json]` | Xuất **một file HTML** để người khác duyệt (không cần na-hook) |
+| `/project_captures [captures\|untranslated\|untranslated.txt]` | Đưa chuỗi bắt lúc chạy game vào bản dịch của project |
 | `/inject <tr.json> [utf8\|utf16] [--font "<tên font OS>"] [--no-tmp]` | Validate rồi inject (Frida). Hook capture vẫn chạy song song. `--font`: bật (tuỳ chọn) ghi đè font tiếng Việt lúc chạy, xem "Font tiếng Việt" bên dưới |
 | `/translate <tr.json>` | = `/inject <file> utf8` |
 | `/untranslated [n]` | Chuỗi game đã hiển thị trong lúc inject nhưng chưa có bản dịch |
@@ -313,9 +316,22 @@ na-hook extract --source 'Content/Localization/base.json'   # hoặc chỉ đị
 
 - Nhiều EXE ứng viên: xem `exe_candidates` rồi chọn bằng `na-hook profile --exe '<đường-dẫn-tương-đối>' --json`. Danh mục tệp: `next_offset` để sang trang, `--refresh` để quét lại.
 - Dịch: `na-hook translate edit` mở trình sửa cục bộ (in ra địa chỉ). Agent dùng `translation_batch` rồi gửi `id` + `revision` cho `translation_apply`.
+- Chữ bắt bằng Frida (Unity, Lua…): `/project_captures` (MCP `project_import_captures`) đưa vào bản dịch của project, có `id` để duyệt và đóng gói vào DLL proxy.
 - Game có DLC / bản cập nhật: `na-hook project refresh --source '<nguồn-đã-đổi>'` rồi trích xuất lại nguồn đó.
 - `na-hook skill export` in đường dẫn skill riêng của game để nạp lại trong phiên agent sau.
 - Agent (OpenCode, Codex, Claude Code…): cấu hình stdio chạy `na-hook mcp` với `NA_HOOK_WORKDIR` = đường dẫn project. Gọi `project_status` trước để xác nhận đúng game, rồi `game_profile`, `game_inventory`, `project_extract`.
+
+### Duyệt bản dịch
+
+Mỗi dòng có trạng thái duyệt: **Chờ duyệt** → **Đã duyệt** hoặc **Cần sửa** (kèm ghi chú). Sửa bản dịch thì quyết định duyệt cũ bị xóa.
+
+| Người duyệt | Cách làm |
+|---|---|
+| Ngồi cùng máy | `na-hook translate edit` (MCP `translation_editor`) mở trình sửa: lọc Chưa dịch / Chờ duyệt / Cần sửa / Đã duyệt / Nguồn đã đổi / Có cảnh báo, tìm kiếm, xem file nguồn, ngữ cảnh, thuật ngữ; nút **Lưu**, **Duyệt**, **Cần sửa** |
+| Ở nơi khác, không cài na-hook | `na-hook translate review [--only unreviewed]` (MCP `translation_review_export`) tạo **một file .html** có sẵn dữ liệu. Người duyệt mở bằng trình duyệt, duyệt xong bấm **Tải file kết quả** và gửi lại file `.json` → `na-hook translate import <file.json>` (MCP `translation_import`) |
+| Dịch giả dùng bảng tính / Poedit | `/export tr.csv --from translations.json` (hoặc `.po`) → điền cột `value` (CSV còn có cột `review`, `note`) → `na-hook translate import tr.csv` |
+
+Khi nhập lại: bản dịch được kiểm tra placeholder như `translation_apply`; ô trống không xóa bản dịch; mục PO `fuzzy` bị bỏ qua; dòng mà câu gốc (hoặc bản dịch) đã đổi kể từ lúc xuất được báo là xung đột thay vì ghi đè. Sau đó agent gọi `translation_batch {only: "changes_requested"}` để sửa theo ghi chú. Agent không được tự duyệt thay người.
 
 ### Đóng gói bộ cài
 
@@ -331,7 +347,7 @@ Kết quả cuối là **một file `release/na-hook-<id>.exe`** (mang icon củ
 Hai loại có thể đi chung một bộ cài: `package --proxy` cũng đóng gói `release/patch/` nếu có.
 
 **`patch build`**
-- Dựng lại `release/patch/` (cấu trúc giống thư mục game) từ các dòng đã dịch; bỏ dòng `needs_review`.
+- Dựng lại `release/patch/` (cấu trúc giống thư mục game) từ các dòng đã dịch; bỏ dòng `needs_review` và dòng **Cần sửa**. `--require-approved` (MCP `require_approved: true`, cũng có ở `package`): chỉ lấy dòng **Đã duyệt**. Kết quả có mục `review` đếm số dòng đã duyệt / chờ duyệt / cần sửa.
 - Báo dòng cũ (`stale`, game đã đổi từ lần trích xuất → chạy `extract` lại), tin nhắn RPG Maker quá 4 dòng, và font của game thiếu chữ Việt.
 - `--font`: tệp .ttf/.otf trong project, phải đủ 134 chữ cái tiếng Việt (thiếu là bị từ chối). RPG Maker MV sửa `fonts/gamefont.css`, MZ sửa `System.json`; Ren'Py thay font qua `config.font_replacement_map`.
 - Tệp tự thêm tay: đặt ở `release/patch-extra/` (cùng cấu trúc thư mục game).
@@ -387,7 +403,7 @@ Thủ công:
 
 **Hermes / client MCP khác**: mọi client hỗ trợ transport **stdio** đều dùng cùng cấu hình `command + args` ở trên.
 
-### Tools (40)
+### Tools (45)
 
 | Tool | Ý nghĩa |
 |---|---|
@@ -410,8 +426,11 @@ Thủ công:
 | `dump_captures` {out_file} | Xuất TSV thô `fn⇥text` |
 | `export_translations` {out_file, source?, format?, language?} | Tạo/merge `translations.json`, hoặc xuất CSV / PO / proxy TSV |
 | `validate_translations` {translation_file} | Kiểm tra placeholder/tag + tiến độ (lỗi → `isError`) |
-| `translation_batch` {translation_file, limit?, offset?, only?} | Lô entry cần dịch (JSON) kèm ngữ cảnh câu trước/sau, tag bắt buộc, thuật ngữ glossary, gợi ý độ dài |
-| `translation_apply` {translation_file, entries, glossary?} | Ghi bản dịch vào file (client không ghi file được vẫn dùng được); entry sai placeholder bị **từ chối** và báo lại; glossary được lưu trong file và kiểm tra trên mọi entry |
+| `translation_batch` {translation_file, limit?, offset?, only?, query?} | Lô entry (JSON) kèm ngữ cảnh câu trước/sau, tag bắt buộc, thuật ngữ glossary, gợi ý độ dài, trạng thái duyệt. `only`: `untranslated` (mặc định), `flagged` (lỗi/cảnh báo hoặc nguồn đổi/mất), `needs_review` (nguồn đã đổi), `unreviewed`, `changes_requested`, `approved`, `all`; `query`: tìm chuỗi |
+| `translation_apply` {translation_file, entries, glossary?, revision?} | Ghi bản dịch vào file (client không ghi file được vẫn dùng được); entry sai placeholder bị **từ chối** và báo lại; glossary được lưu trong file và kiểm tra trên mọi entry. Không nhận quyết định duyệt |
+| `translation_editor` {stop?} | Mở (hoặc dùng lại) trình sửa/duyệt cục bộ, trả URL `http://127.0.0.1:<port>/` cho người dùng |
+| `translation_review_export` {out_file?, only?, query?, translation_file?} | Xuất một file `.html` độc lập để người khác duyệt, không cần na-hook |
+| `translation_import` {file, translation_file?} | Nhập file kết quả duyệt `.json`, hoặc CSV / PO người dịch đã điền |
 | `translate_get_info` {translation_file} | Alias của `validate_translations` |
 | `translate_inject` {translation_file, font?, font_tmp?} | Validate + inject (Frida); gọi lại để nạp bản dịch mới. `font`: bật ghi đè font tiếng Việt (RAM-only, Windows, game inject được); `font_tmp:false` tắt phần TMP |
 | `translate_list_hooks` {} | Liệt kê hook capture |
@@ -422,14 +441,16 @@ Thủ công:
 | `unreal_build` {culture?, translation_file?} | Unreal: `.locres` đã dịch → `zz_na-hook_P.pak` (thư mục làm việc) |
 | `unreal_mount` {pak?} | Unreal: mount ảo patch pak (sau `frida_spawn`, trước `frida_resume`) |
 | `native_build` {exe?, translation_file?} | Sinh/làm mới runtime native (launcher + DLL) để chơi không cần Frida |
+| `project_init` {game_dir?, project_dir?, exe?} | Tạo project cho game (hoặc mở lại project có sẵn) và gắn phiên MCP vào đó |
 | `project_status` {} · `project_refresh` {sources?} | Project đang dùng, game đã gắn, đầu ra; làm mới inventory khi game đổi |
+| `project_import_captures` {source?} | Đưa chuỗi bắt lúc chạy (`captures`, `untranslated`, hoặc `untranslated.txt` của runtime native) vào bản dịch của project |
 | `project_extract` {source?, aes_key?, culture?} | Trích chữ vào project: RPG Maker MV/MZ, Ren'Py (.rpyc/.rpa/.rpy), Unity (UnityPy), Unreal (.locres, có key AES), hoặc một file JSON |
-| `patch_build` {font?} | Dựng `release/patch` từ bản dịch đã duyệt: JSON RPG Maker (+ font), `zz_na_hook_vi.rpy` Ren'Py (+ font), `~mods/zz_na-hook_P.pak` Unreal |
+| `patch_build` {font?, require_approved?} | Dựng `release/patch` từ bản dịch (bỏ dòng Cần sửa; `require_approved` chỉ lấy dòng Đã duyệt): JSON RPG Maker (+ font), `zz_na_hook_vi.rpy` Ren'Py (+ font), `~mods/zz_na-hook_P.pak` Unreal |
 | `proxy_template` {dll?} | Tạo `adapter/`: runtime na-hook dạng DLL proxy (mặc định version.dll) chuyển tiếp mọi export về System32 |
 | `proxy_build` {recipe} | Biên dịch adapter (native: Visual Studio C++; managed: csc) |
 | `proxy_evidence` {file, observed} | Ghi bằng chứng người chơi thử đã thấy chữ dịch (chỉ sau khi người dùng xác nhận) |
 | `proxy_verify` {file} | Đối chiếu DLL với bằng chứng + phiên bản game, chọn để đóng gói |
-| `release_package` {proxy?, icon?} | Tạo bộ cài `release/na-hook-<id>.exe` (chọn thư mục game, Cài đặt / Gỡ cài đặt) |
+| `release_package` {proxy?, icon?, require_approved?} | Tạo bộ cài `release/na-hook-<id>.exe` (chọn thư mục game, Cài đặt / Gỡ cài đặt) |
 
 ### Game inventory (`game_inventory`)
 
@@ -447,7 +468,9 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 >
 > **Ví dụ không cần Frida**: *"Cho tôi bản chơi được không cần Frida"* → `native_build` → bạn chạy `build.bat` rồi `play.bat`.
 >
-> **Ví dụ bộ cài** (project mode, `NA_HOOK_WORKDIR` = project): *"Việt hóa game RPG Maker này và đóng gói bộ cài"* → `project_status` → `project_extract` → vòng `translation_batch`/`translation_apply` → `patch_build` (đọc `stale`, `long_messages`, `game_fonts`) → `release_package` → AI đưa bạn đường dẫn `installer_path`.
+> **Ví dụ bộ cài** (project mode): *"Việt hóa game RPG Maker ở D:\Games\X và đóng gói bộ cài"* → `project_status` (chưa có project) → `project_init {game_dir}` → `project_extract` → vòng `translation_batch`/`translation_apply` → `translation_editor` (AI đưa bạn URL để duyệt) → `translation_batch {only:"changes_requested"}` → sửa → `patch_build` (đọc `stale`, `long_messages`, `game_fonts`, `review`) → `release_package` → AI đưa bạn đường dẫn `installer_path`.
+>
+> **Ví dụ duyệt từ xa**: *"Gửi bản dịch cho bạn tôi duyệt"* → `translation_review_export {only:"unreviewed"}` → bạn gửi file `.html` → bạn ấy gửi lại `.json` → `translation_import {file}`.
 
 ---
 
@@ -457,10 +480,11 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 bin/na-hook.js, bin/na-hook-mcp.js   # entry CLI / MCP server
 bin/na-hook-helper.js     # entry helper UAC nội bộ (chỉ đọc JSON config, không tương tác)
 src/cli.js                # REPL + lệnh /..., play, project, package (không bao giờ ghi vào thư mục game)
-src/mcp-server.js         # MCP server (stdio, 40 tools)
+src/mcp-server.js         # MCP server (stdio, 45 tools)
 src/detect.js, profile.js, routes.js  # nhận diện engine, hồ sơ game, hướng dịch theo engine
 src/project.js, project-translation.js, project-skill.js  # project Việt hóa: gắn game, bản dịch theo id/revision, skill riêng
-src/editor/               # trình sửa bản dịch cục bộ (na-hook translate edit)
+src/editor/               # trình sửa + duyệt bản dịch (na-hook translate edit; cũng là giao diện của file review .html)
+src/review.js             # file review .html độc lập; nhập lại CSV / PO / kết quả duyệt
 src/rpgmaker.js, renpy.js # RPG Maker MV/MZ, Ren'Py: trích xuất + áp bản dịch vào tệp
 src/patch-build.js        # dựng release/patch (RPG Maker, Ren'Py, Unreal) + kiểm tra font
 src/package-release.js    # manifest + biên dịch bộ cài .exe (csc)

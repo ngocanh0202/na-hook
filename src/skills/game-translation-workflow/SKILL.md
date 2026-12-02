@@ -11,7 +11,9 @@ Online games / games with anti-cheat (EAC, BattlEye, Vanguard...): warn the user
 
 Every tool returns `isError: true` on failure: stop, read the message, fix the cause; do not continue as if it worked.
 
-## 0. Decide the route first
+## 0. Project, then the route
+
+Call `project_status`. If it fails with "project required", call `project_init {game_dir}` (optionally `project_dir`, `exe`). The project folder holds the translations, review decisions and the release; every later step (extract, editor, patch_build, release_package) needs it. Tell the user where the project is and that setting `NA_HOOK_WORKDIR` to it reopens it in later sessions.
 
 Call `game_profile` and read engines, `il2cpp`, runtimes, imports, `main_exe` and `exe_candidates`. If the notes say the main exe is ambiguous, ask the user which exe starts the game.
 
@@ -48,7 +50,9 @@ When you need the complete set of game files (orientation, data-file selection, 
 
 ## 2. Build the translation file
 
-`export_translations {out_file: "translations.json", language: "vi"}`
+Project mode: `project_import_captures` (source `captures`, or `untranslated` after injecting). Captured texts get ids like extracted ones, so they can be reviewed and shipped in the proxy release. Texts already in the project are skipped.
+
+Without a project: `export_translations {out_file: "translations.json", language: "vi"}` (in project mode this call does the same merge as `project_import_captures`).
 
 - Merges: new strings are appended, existing `value`s are never overwritten. Safe to repeat.
 - Entry: `{ "key": "Score: %d", "value": "", "tags": ["%d"], "source_fn": "lua_tolstring" }`
@@ -59,7 +63,7 @@ Loop until `translation_batch` returns no items:
 1. `translation_batch {translation_file, limit: 50}`: items with context (previous/next string), required tags, glossary hits and hints.
 2. Translate them. New character names / places / skills: add them to the glossary in the same call.
 3. `translation_apply {translation_file, entries: [{key, value}], glossary: [{term, translation, note}]}`. Rejected entries (placeholder mismatch) are NOT written: fix and resend only those.
-4. Every few batches: `translation_batch {only: "flagged"}` to review warnings (glossary not followed, dropped tags, too long).
+4. Every few batches: `translation_batch {only: "flagged"}` to review warnings (glossary not followed, dropped tags, too long) and rows whose source changed (`needs_review`: the old value is in `previous_translation`).
 
 Rules:
 - Edit only `value`; never change `key`.
@@ -70,13 +74,23 @@ Rules:
 - Leave `value` empty when unsure (it is simply not injected); do not invent.
 - After each batch: `validate_translations {translation_file}`. Errors (placeholder mismatch, duplicate key) must be fixed; warnings must be reviewed.
 
+## 3b. Human review
+
+The agent translates; a human decides. Never approve or request changes yourself, and never claim the user approved something they did not.
+
+- User at this machine: `translation_editor` -> give them the URL. They filter (untranslated / waiting for review / changes requested / approved / source changed / warnings), search, edit, and press **Duyệt** (approve) or **Cần sửa** (request changes, with a note).
+- Reviewer elsewhere, without na-hook: `translation_review_export {only: "unreviewed"}` -> give the user `html_path` to send. The reviewer opens the file in a browser, works, presses **Tải file kết quả** and sends back a `.json` -> `translation_import {file}`.
+- Translator in a spreadsheet or Poedit: `export_translations {out_file: "tr.csv", source: "translations.json"}` (or `.po`) -> they fill `value` (CSV also has `review` and `note` columns) -> `translation_import {file}`.
+- Report `translation_import` results to the user: `rejected` (placeholder broken), `conflicts` (the source text or the value changed since the export; nothing overwritten), `fuzzy_skipped`, `unknown`.
+- Then `translation_batch {only: "changes_requested"}`: read `review.note`, fix, `translation_apply`. A new value clears the old decision, so the row goes back to "waiting for review".
+
 ## 4. Inject and iterate
 
 0. `font_check`: if fonts lack Vietnamese letters, tell the user before testing (boxes in game) and relay the advice.
 1. `translate_inject {translation_file}` (validates first; refuses on errors)
 2. Ask the user to check in game. Report: boxes instead of letters = font lacks Vietnamese glyphs: re-run `translate_inject {translation_file, font: "Segoe UI"}` (opt-in; UGUI labels containing diacritics get that OS typeface, TextMeshPro gets a global fallback; `font_tmp: false` skips TMP). RAM-only, Windows, games na-hook can inject into only; not applied by `native_build`. Tell the user UGUI labels change typeface; a Vietnamese-capable font close to the original looks best. Cut-off text = shorten.
 3. `get_captures {source: "untranslated"}` lists strings shown since injection that have no translation.
-4. `export_translations {out_file: "translations.json", source: "untranslated"}`, translate, validate, `translate_inject` again (reloads in place; capture hook keeps running).
+4. `project_import_captures {source: "untranslated"}` (no project: `export_translations {out_file: "translations.json", source: "untranslated"}`), translate, validate, `translate_inject` again (reloads in place; capture hook keeps running).
 
 ## 5. Unreal (UE4 / UE5)
 
@@ -92,7 +106,7 @@ Rules:
 
 ## 7. Play without Frida
 
-`native_build` generates a launcher + runtime DLL project in the work dir (Unity, Lua, Unreal mount, templates). The user runs `build.bat` once, then `play.bat`. Re-run `native_build` after translation changes. Strings missing at runtime go to `untranslated.txt`: `export_translations {source: "<work dir>/native/64bit/untranslated.txt"}`.
+`native_build` generates a launcher + runtime DLL project in the work dir (Unity, Lua, Unreal mount, templates). The user runs `build.bat` once, then `play.bat`. Re-run `native_build` after translation changes. Strings missing at runtime go to `untranslated.txt`: `project_import_captures {source: "native/64bit/untranslated.txt"}` (no project: `export_translations {out_file: "translations.json", source: "<work dir>/native/64bit/untranslated.txt"}`).
 
 **Never** ask the user to copy files into the game folder; na-hook refuses to write there.
 
@@ -100,14 +114,16 @@ Rules:
 
 1. `project_extract` (Unreal: `aes_key` when paks are encrypted, `culture` = the language the game shows). RPG Maker: messages, choices, speaker names, database and System terms only (never notes or scripts). Ren'Py: dialogue, menu choices, `_()` and screen text; existing translations into other languages are skipped.
 2. Translate with the batch loop of step 3 (`translation_batch` / `translation_apply`). Keep RPG Maker codes (`\C[2]`, `\N[1]`, `\.`, `\|`, `\!`) and Ren'Py tags (`{b}{/b}`, `{w=0.5}`, `[player]`). RPG Maker: a message box holds 4 lines; split longer text with `\n` only if the user accepts the overflow warning.
-3. `patch_build` writes `release/patch` (translated files mirroring the game folder). Read the report:
+3. Human review (section 3b) before building, when the user wants it.
+4. `patch_build` writes `release/patch` (translated files mirroring the game folder). Rows marked "changes requested" are always left out; `require_approved: true` ships only approved rows (ask the user which they want). Read the report:
    - `stale`: the game changed since extraction; run `project_extract` again.
    - `long_messages`: RPG Maker messages longer than 4 lines.
+   - `review`: approved / pending / changes_requested counts; tell the user what is still unreviewed.
    - `game_fonts.advice`: the game's fonts lack Vietnamese letters; ask the user for a .ttf/.otf with Vietnamese support, put it in the project and rerun `patch_build {font}` (fonts missing any of the 134 letters are refused).
 
 ## 9. Installer for players (project mode, Windows)
 
-- File-based engines: after `patch_build`, `release_package` -> `release/na-hook-<id>.exe`.
+- File-based engines: after `patch_build`, `release_package` -> `release/na-hook-<id>.exe`. `require_approved: true` also limits the proxy translation table to approved rows.
 - Runtime-translated engines (Unity UI text, Lua): `proxy_template` (default version.dll) -> `proxy_build {recipe: "adapter/recipe.json"}` (Visual Studio C++) -> ask the HUMAN to copy the game to a scratch folder, put the DLL + `na-hook-translations.tsv` next to the exe, play and tell you a translated line they saw -> `proxy_evidence {file, observed}` with THEIR words (never invent it) -> `proxy_verify {file}` -> `release_package {proxy: "adapter/<dll>"}`.
 - Both kinds can ship together (`release_package {proxy}` also includes `release/patch`).
 - Give the user `installer_path`. Players run it, pick the game folder and press **Cài đặt Việt hóa**; **Gỡ cài đặt** removes added files and restores every replaced original (backed up outside the game). The installer refuses a different game version (exe hash) and asks for admin rights only when the folder needs them.

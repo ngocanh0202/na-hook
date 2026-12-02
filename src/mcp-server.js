@@ -79,6 +79,19 @@ const OUTPUT_SCHEMAS = {
     required: ["file", "header", "imports", "exports"],
   },
   project_extract: { type: "object" },
+  project_init: {
+    type: "object",
+    properties: { created: { type: "boolean" }, project_root: { type: "string" }, game_root: { type: "string" } },
+    required: ["created", "project_root", "game_root"],
+  },
+  translation_editor: { type: "object" },
+  translation_review_export: {
+    type: "object",
+    properties: { html_path: { type: "string" }, entries: { type: "integer" } },
+    required: ["html_path", "entries"],
+  },
+  translation_import: { type: "object" },
+  project_import_captures: { type: "object" },
   frida_attach: PROCESS_RESULT_SCHEMA,
   frida_spawn: PROCESS_RESULT_SCHEMA,
 };
@@ -128,7 +141,12 @@ const q = (v) => String(v == null ? "" : v);
 
 const TOOLS = [
   // ---- static analysis ----
-  T("project_status", "Show the configured project, bound game, and available outputs.", {}),
+  T("project_init",
+    "Create a na-hook project for a game (or reopen an existing one) and bind this session to it. Project mode is required by project_extract, translation_editor, patch_build, proxy_* and release_package. The project folder holds every file na-hook writes; it must be outside the game folder. Call project_status first: when it already shows a project, do not create another.",
+    { game_dir: { type: "string", description: "Game folder (absolute). Required to create a project" },
+      project_dir: { type: "string", description: "Project folder (default: NA_HOOK_WORKDIR, else ~/.na-hook/projects/<game folder name>). Created if missing" },
+      exe: { type: "string", description: "Main executable relative to the game folder (when game_profile says it is ambiguous)" } }),
+  T("project_status", "Show the configured project, bound game, and available outputs. Fails with 'project required' when the session has no project: call project_init.", {}),
   T("project_refresh", "Refresh the project inventory for known changed sources. Omit sources to refresh the full game.", {
     sources: { type: "array", items: { type: "string" }, maxItems: 100, description: "Changed paths relative to the bound game" },
   }),
@@ -205,12 +223,30 @@ const TOOLS = [
     { translation_file: { type: "string" },
       limit: { type: "number", description: "Entries per batch (default 50, max 500)" },
       offset: { type: "number", description: "Skip this many matching entries (default 0)" },
-      only: { type: "string", enum: ["untranslated", "flagged", "all"], description: "untranslated (default), flagged = entries with validation errors/warnings, all" } }),
+      only: { type: "string", enum: ["untranslated", "flagged", "needs_review", "unreviewed", "changes_requested", "approved", "all"],
+        description: "untranslated (default) | flagged = validation errors/warnings, or the source changed / disappeared | needs_review = source text changed since it was translated (value reset; see previous_translation) | unreviewed = translated, no human decision yet | changes_requested = a reviewer asked for changes (read review.note, fix, resend) | approved | all" },
+      query: { type: "string", description: "Case-insensitive substring filter over key and value" } }),
   T("translation_apply",
-    "Write translations into translations.json: entries [{key (or index), value}]. Each entry is validated; entries breaking placeholders are REJECTED (not written) and reported so you can resend them. Optional glossary [{term, translation, note}] is merged and then checked on every entry (warnings).",
+    "Write translations into translations.json: entries [{key (or index), value}] (project mode: [{id, value}] + the batch revision). Each entry is validated; entries breaking placeholders are REJECTED (not written) and reported so you can resend them. Optional glossary [{term, translation, note}] is merged and then checked on every entry (warnings). Changing a value clears its earlier review decision. Review decisions (approve / request changes) belong to the human: translation_editor or translation_review_export + translation_import.",
     { translation_file: { type: "string" }, revision: { type: "integer" },
       entries: { type: "array", items: { type: "object", properties: { id: { type: "string" }, key: { type: "string" }, index: { type: "number" }, value: { type: "string" }, expected_value: { type: "string" }, expected_source_text_hash: { type: "string" } }, required: ["value"] } },
       glossary: { type: "array", items: { type: "object", properties: { term: { type: "string" }, translation: { type: "string" }, note: { type: "string" } }, required: ["term", "translation"] } } }),
+  T("translation_editor",
+    "Project mode: start (or reuse) the local review editor and return its URL (http://127.0.0.1:<port>/, this machine only). Give the URL to the HUMAN: they can filter (untranslated, waiting for review, changes requested...), search, edit, and Approve / Request changes with a note. Their decisions are saved in the project translations; patch_build / release_package leave out 'changes requested' rows (and everything unapproved with require_approved). stop:true closes it. The editor stops when the MCP server exits.",
+    { stop: { type: "boolean", description: "Close the running editor" } }),
+  T("translation_review_export",
+    "Write ONE standalone .html file (editor UI + entries embedded, no server, works offline) for a reviewer who does not run na-hook. They open it in a browser, edit / approve / request changes, press 'Tải file kết quả' and send back a .json; import it with translation_import. Default output: <work dir>/review/na-hook-review-<date>.html.",
+    { out_file: { type: "string", description: "Output .html (relative to the work dir / project)" },
+      only: { type: "string", enum: ["all", "untranslated", "unreviewed", "changes_requested", "approved", "needs_review", "flagged"], description: "Which entries to include (default all)" },
+      query: { type: "string", description: "Only entries whose key or value contains this text" },
+      translation_file: { type: "string", description: "Outside a project: the translations.json to review" } }),
+  T("translation_import",
+    "Import human work back: a review result .json (from translation_review_export), or a CSV / PO file filled in by a translator (export_translations format=csv|po source=<translation file>; columns key,value[,id,review,note]; msgctxt = id in PO). Values are validated like translation_apply; empty values never clear a translation; fuzzy PO entries are skipped; rows whose source text changed since export come back as conflicts. Report rejected / conflicts to the user.",
+    { file: { type: "string", description: "The .json / .csv / .po file (absolute, or relative to the work dir)" },
+      translation_file: { type: "string", description: "Outside a project: the translations.json to update" } }, ["file"]),
+  T("project_import_captures",
+    "Project mode: add strings seen at runtime to the project translations (with ids, so they can be reviewed and shipped in the proxy release). source: captures (default) = everything the capture hook logged, untranslated = shown while injecting but missing a translation, or a path to the native runtime's untranslated.txt. Texts already in the project are skipped. Same as export_translations out_file=translations.json in project mode.",
+    { source: { type: "string", description: "captures (default) | untranslated | path to untranslated.txt" } }),
   T("translate_get_info", "Alias of validate_translations (kept for compatibility).",
     { translation_file: { type: "string" } }, ["translation_file"]),
   T("translate_inject",
@@ -252,7 +288,8 @@ const TOOLS = [
   // ---- release: one installer .exe for players (project mode) ----
   T("patch_build",
     "Rebuild <project>/release/patch from reviewed project translations: RPG Maker translated data JSON (+ font swap), Ren'Py game/zz_na_hook_vi.rpy (+ font map), Unreal ~mods/zz_na-hook_P.pak. Files placed by hand in release/patch-extra are added. Reports stale rows (source changed), long RPG Maker messages and game fonts lacking Vietnamese letters.",
-    { font: { type: "string", description: "Project-relative .ttf/.otf/.woff font with Vietnamese letters to bundle (checked: all 134 letters required)" } }),
+    { font: { type: "string", description: "Project-relative .ttf/.otf/.woff font with Vietnamese letters to bundle (checked: all 134 letters required)" },
+      require_approved: { type: "boolean", description: "Only ship rows a human approved (default false: every translation except 'changes requested' ones)" } }),
   T("proxy_template",
     "Create <project>/adapter: the na-hook runtime as a proxy DLL (version.dll by default, or the first of winmm/winhttp/dinput8/... the game imports) that forwards every export to the real System32 DLL. For engines translated at runtime (Unity UI text, Lua) in an installer release. Next: proxy_build.",
     { dll: { type: "string", description: "DLL name to proxy, e.g. version, winmm, winhttp, dinput8 (KnownDLLs refused)" } }),
@@ -268,7 +305,8 @@ const TOOLS = [
   T("release_package",
     "Build the player installer: release/na-hook-<id>.exe with the game's icon, a folder picker and 'Cài đặt Việt hóa' / 'Gỡ cài đặt' buttons. Ships release/patch files (replaced game files are backed up and restored on uninstall) and, with proxy, the verified DLL + translation table. Windows only.",
     { proxy: { type: "string", description: "Project-relative verified DLL (omit for a patch-only release)" },
-      icon: { type: "string", description: "Project-relative .ico when the game exe has no icon" } }),
+      icon: { type: "string", description: "Project-relative .ico when the game exe has no icon" },
+      require_approved: { type: "boolean", description: "Proxy table: only rows a human approved (default false)" } }),
 ];
 
 async function handleTool(app, name, args){
@@ -276,6 +314,10 @@ async function handleTool(app, name, args){
   const fs = require("fs");
   const need = (k) => { if (args[k] == null || args[k] === "") throw new Error("missing required argument: " + k); return args[k]; };
   switch(name){
+    case "project_init": {
+      const result = await captureText(() => app.projectInit({ game: args.game_dir, dir: args.project_dir, exe: args.exe }));
+      return result.ok ? { ok: true, data: result.value } : result;
+    }
     case "project_status": return { ok: true, data: await app.projectStatus() };
     case "project_refresh": return { ok: true, data: await app.projectRefresh({ sources: args.sources }) };
     case "game_profile": {
@@ -287,14 +329,42 @@ async function handleTool(app, name, args){
       const result = await captureText(() => app.projectExtract({ source: args.source, aesKey: args.aes_key, culture: args.culture }));
       return result.ok ? { ok: true, data: result.value } : result;
     }
-    case "patch_build": return { ok: true, data: await app.patchBuild({ font: args.font }) };
+    case "patch_build": return { ok: true, data: await app.patchBuild({ font: args.font, requireApproved: args.require_approved === true }) };
+    case "translation_editor": {
+      const { startEditor } = require("./editor/server");
+      if (args.stop) {
+        const running = app.editor;
+        app.editor = null;
+        if (running) await running.close();
+        return { ok: true, data: { stopped: Boolean(running) } };
+      }
+      const project = app.requireProject();
+      if (app.editor && app.editor.project_root !== project.root) { await app.editor.close(); app.editor = null; }
+      app.editor ||= await startEditor(project);
+      return { ok: true, data: { url: app.editor.url, project_root: project.root,
+        next: "Give this URL to the user to open in a browser on this machine. Afterwards: translation_batch only=changes_requested to fix what the reviewer flagged." } };
+    }
+    case "translation_review_export": {
+      const result = await captureText(() => app.exportReview({ out: args.out_file, only: args.only || "all", query: args.query,
+        translationFile: args.translation_file || (app.project ? undefined : need("translation_file")) }));
+      return result.ok ? { ok: true, data: result.value } : result;
+    }
+    case "translation_import": {
+      const result = await captureText(() => app.importTranslations({ file: need("file"),
+        translationFile: args.translation_file || (app.project ? undefined : need("translation_file")) }));
+      return result.ok ? { ok: true, data: result.value } : result;
+    }
+    case "project_import_captures": {
+      const result = await captureText(() => app.importCaptures({ from: args.source || "captures" }));
+      return result.ok ? { ok: true, data: result.value } : result;
+    }
     case "proxy_template": return { ok: true, data: require("./proxy-template").createProxyTemplate(app.requireProject(), { dll: args.dll }) };
     case "proxy_build": return { ok: true, data: await require("./native-gen").buildProxy(app.requireProject(), need("recipe")) };
     case "proxy_evidence": return { ok: true, data: require("./proxy-template").writeEvidence(app.requireProject(), need("file"), need("observed")) };
     case "proxy_verify": return { ok: true, data: require("./release").verifyProxy(app.requireProject(), need("file")) };
     case "release_package": {
       const { packageRelease } = require("./package-release");
-      const result = packageRelease(app.requireProject(), args.proxy || null, { icon: args.icon || undefined });
+      const result = packageRelease(app.requireProject(), args.proxy || null, { icon: args.icon || undefined, requireApproved: args.require_approved === true });
       return { ok: true, data: { installer_path: result.installer_path, release_id: result.release_id, summary: result.summary, files: result.manifest.files.length } };
     }
     case "scan":         return captureText(() => app.cmd_scan(args.dir ? app._resolve(args.dir) : ""));
@@ -358,9 +428,10 @@ async function handleTool(app, name, args){
     case "validate_translations":
     case "translate_get_info": return captureText(() => app.cmd_validate(app._work(need("translation_file"))));
     case "translation_batch": return captureText(() => app.translationBatch({ file: app.project ? args.translation_file : need("translation_file"),
-      offset: Number(args.offset) || 0, limit: Number(args.limit) || 50, only: args.only || "untranslated" }));
+      offset: Number(args.offset) || 0, limit: Number(args.limit) || 50, only: args.only || "untranslated", query: args.query || undefined }));
     case "translation_apply": return captureText(() => {
       if (!Array.isArray(args.entries) && !Array.isArray(args.glossary)) throw new Error("give entries and/or glossary");
+      if ((args.entries || []).some(entry => entry && entry.review !== undefined)) throw new Error("review decisions come from the human: use translation_editor or translation_review_export + translation_import");
       return app.translationApply({ file: app.project ? args.translation_file : need("translation_file"), entries: args.entries || [], glossary: args.glossary || null, revision: args.revision });
     });
     case "translate_inject": return captureText(() => app.injectFile(need("translation_file"), args.encoding || "utf8", args.font ? { name: args.font, tmp: args.font_tmp !== false } : null));
@@ -416,7 +487,7 @@ function runMcpServer(){
           protocolVersion,
           capabilities: { tools: { listChanged: false } },
           serverInfo: SERVER_INFO,
-          instructions: "na-hook: translate offline Windows games. Workflow: 1) game_profile (or game_inventory {dir?} when you need the full file map: bounded JSON + cached snapshot, page with offset/limit and filter with kind/extension/name_contains/min_size/sort; refresh=true only when files changed). 2) frida_spawn (or frida_attach) -> load_hook -> frida_resume; ask the HUMAN to play through menus/dialogue, then get_captures. 3) export_translations out_file=translations.json (merges, never loses values). 4) Loop: translation_batch -> translate (keep every tag/placeholder of `key`, follow the glossary, add new names/terms via translation_apply glossary) -> translation_apply (resend rejected entries). Then validate_translations. Run font_check: missing Vietnamese glyphs = boxes in game. 5) translate_inject; ask the human to check in-game; get_captures source=untranslated -> export_translations source=untranslated -> translate -> translate_inject again. 6) Play without Frida: native_build (human runs build.bat once, then play.bat). Unreal: unreal_extract -> unreal_import -> translate -> unreal_build -> unreal_mount (Frida, before frida_resume) or native_build. File-based engines (project mode, no Frida): RPG Maker MV/MZ, Ren'Py, Unreal (aes_key for encrypted paks) -> project_extract -> translation_batch/translation_apply loop -> validate_translations. 7) Installer for players (project mode): patch_build (font: a .ttf with Vietnamese letters when the report says game fonts lack them); for runtime-translated engines (Unity, Lua) also proxy_template -> proxy_build -> ask the HUMAN to test the DLL + na-hook-translations.tsv in a COPY of the game -> proxy_evidence (their observed text) -> proxy_verify; then release_package (proxy optional). Give the user installer_path: players pick the game folder and press Cài đặt Việt hóa; Gỡ cài đặt restores every original file. Nothing is ever written into the game folder; all files live in the work dir. Fonts without Vietnamese glyphs show boxes: report it, then retry translate_inject with font:\"Segoe UI\" (opt-in, RAM-only, Windows, injectable games only). Online games / games with anti-cheat (EAC, BattlEye, Vanguard...): warn the user first that Frida injection, the native runtime and proxy DLLs may be detected and the account banned; continue only if the user accepts. File routes (patch_build + release_package) never touch the game process. Elevation: only when the USER explicitly asks, frida_spawn/frida_attach accept elevated:true — a Windows UAC prompt appears, the elevated helper is locked to that one target and exits with the session, and OpenCode/the MCP server stay unelevated; error 740 on an ordinary start means retry with elevated:true after user approval, 1223 means the user declined UAC. Frida status: " + (isFridaOk() ? "ok" : "NOT INSTALLED (static + translation-file + DLL proxy tools still work)") + ".",
+          instructions: "na-hook: translate offline Windows games. Workflow: 0) project_status; if it says project required, project_init {game_dir} (project_dir optional): the project holds translations, reviews and the release. 1) game_profile (or game_inventory {dir?} when you need the full file map: bounded JSON + cached snapshot, page with offset/limit and filter with kind/extension/name_contains/min_size/sort; refresh=true only when files changed). 2) Get the text. File-based engines (no Frida): RPG Maker MV/MZ, Ren'Py, Unity assets, Unreal (aes_key for encrypted paks) -> project_extract. Runtime text (Unity UI, Lua, anything not in files): frida_spawn (or frida_attach) -> load_hook -> frida_resume; ask the HUMAN to play through menus/dialogue, then get_captures -> project_import_captures (outside a project: export_translations out_file=translations.json; merges, never loses values). 3) Translate loop: translation_batch -> translate (keep every tag/placeholder of `key`, follow the glossary, add new names/terms via translation_apply glossary) -> translation_apply with the batch revision (resend rejected entries). Then validate_translations. Run font_check: missing Vietnamese glyphs = boxes in game. 4) Human review: translation_editor (URL for the user on this machine) or translation_review_export (one .html file for a reviewer elsewhere; they send back a .json -> translation_import). Translators working in a spreadsheet: export_translations format=csv|po source=translations.json, then translation_import. After a review: translation_batch only=changes_requested, fix per review.note, translation_apply. Never approve on the user's behalf. 5) Runtime test: translate_inject; ask the human to check in-game; get_captures source=untranslated -> project_import_captures source=untranslated -> translate -> translate_inject again. Play without Frida: native_build (human runs build.bat once, then play.bat). Unreal without a project: unreal_extract -> unreal_import -> translate -> unreal_build -> unreal_mount (Frida, before frida_resume) or native_build. 6) Installer for players (project mode): patch_build (font: a .ttf with Vietnamese letters when the report says game fonts lack them; require_approved:true ships only human-approved rows; 'changes requested' rows are always left out); for runtime-translated engines (Unity, Lua) also proxy_template -> proxy_build -> ask the HUMAN to test the DLL + na-hook-translations.tsv in a COPY of the game -> proxy_evidence (their observed text) -> proxy_verify; then release_package (proxy optional). Give the user installer_path: players pick the game folder and press Cài đặt Việt hóa; Gỡ cài đặt restores every original file. Nothing is ever written into the game folder; all files live in the work dir. Fonts without Vietnamese glyphs show boxes: report it, then retry translate_inject with font:\"Segoe UI\" (opt-in, RAM-only, Windows, injectable games only). Online games / games with anti-cheat (EAC, BattlEye, Vanguard...): warn the user first that Frida injection, the native runtime and proxy DLLs may be detected and the account banned; continue only if the user accepts. File routes (patch_build + release_package) never touch the game process. Elevation: only when the USER explicitly asks, frida_spawn/frida_attach accept elevated:true — a Windows UAC prompt appears, the elevated helper is locked to that one target and exits with the session, and OpenCode/the MCP server stay unelevated; error 740 on an ordinary start means retry with elevated:true after user approval, 1223 means the user declined UAC. Frida status: " + (isFridaOk() ? "ok" : "NOT INSTALLED (static + translation-file + DLL proxy tools still work)") + ".",
         });
       }
       case "notifications/initialized": return; // notification, no response
@@ -482,6 +553,7 @@ function runMcpServer(){
     if (line) void handleLine(line);
   });
   rl.on("close", async () => {
+    try { await app?.editor?.close(); } catch(e){}
     try { await app?.fc.stop(); } catch(e){}
     process.exit(0);
   });

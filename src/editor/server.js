@@ -12,10 +12,14 @@ const ASSETS = { "/": ["index.html", "text/html; charset=utf-8"], "/editor.js": 
 function materializeEditor(project) {
   const folder = resolveWithin(project.root, project.outputs.editor);
   fs.mkdirSync(folder, { recursive: true });
+  // Keep the project copy in step with the installed na-hook (older projects get the new UI).
   for (const [basename] of Object.values(ASSETS)) {
     const target = resolveWithin(project.root, path.join(folder, basename));
-    try { fs.copyFileSync(path.join(__dirname, basename), target, fs.constants.COPYFILE_EXCL); }
-    catch (err) { if (err.code !== "EEXIST") throw err; }
+    const source = fs.readFileSync(path.join(__dirname, basename));
+    let current = null;
+    try { current = fs.readFileSync(target); }
+    catch (err) { if (err.code !== "ENOENT") throw err; }
+    if (!current || !current.equals(source)) fs.writeFileSync(target, source);
   }
   return resolveWithin(project.root, path.join(folder, "index.html"));
 }
@@ -58,7 +62,7 @@ async function startEditor(project) {
       }
       if (route.pathname !== "/translations") return send(404, { error: "editor route not found" });
       if (req.method === "GET") {
-        const query = { only: route.searchParams.get("only") || undefined };
+        const query = { only: route.searchParams.get("only") || undefined, query: route.searchParams.get("q") || undefined };
         for (const key of ["offset", "limit"]) {
           if (route.searchParams.has(key)) query[key] = Number(route.searchParams.get(key));
         }
@@ -84,7 +88,7 @@ async function startEditor(project) {
     });
   });
   origin = "http://127.0.0.1:" + server.address().port;
-  return { url: origin + "/", token, close: () => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())) };
+  return { url: origin + "/", token, project_root: project.root, close: () => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())) };
 }
 
 module.exports = { materializeEditor, startEditor };

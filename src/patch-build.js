@@ -5,7 +5,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { resolveWithin, withProjectLock, writeJsonAtomic } = require("./project");
-const { readTranslations } = require("./project-translation");
+const { readTranslations, isReleasable, reviewSummary } = require("./project-translation");
 const { TranslateModule } = require("./translate");
 const { patchRoot, generatedPath } = require("./package-release");
 const rpgmaker = require("./rpgmaker");
@@ -16,9 +16,9 @@ const renpy = require("./renpy");
 const FONT_EXT = /\.(ttf|otf|woff2?)$/i;
 
 /** Reviewed, non-empty translations grouped by source file: Map(path -> [{locator, key, value}]). */
-function approvedBySource(project) {
+function approvedBySource(project, { requireApproved = false } = {}) {
   const data = readTranslations(resolveWithin(project.root, project.outputs.translations));
-  const rows = data.strings.filter(row => row.value && row.source_ref?.path && row.status !== "needs_review" && !row.source_missing);
+  const rows = data.strings.filter(row => row.source_ref?.path && isReleasable(row, { requireApproved }));
   const check = new TranslateModule().validate({ ...data, strings: rows }, { strictTags: true });
   if (!check.valid) throw new Error("translation validation failed: " + check.errors.slice(0, 20).join(" | "));
   const map = new Map();
@@ -147,14 +147,17 @@ function buildPatch(project, options = {}) {
     const root = patchRoot(project);
     fs.rmSync(root, { recursive: true, force: true });
     fs.mkdirSync(root, { recursive: true });
-    const bySource = approvedBySource(project);
+    const requireApproved = options.requireApproved === true;
+    const bySource = approvedBySource(project, { requireApproved });
     const reports = BUILDERS.map(build => build(project, root, bySource, options)).filter(Boolean);
     const extra = resolveWithin(project.root, path.join(project.outputs.release, "patch-extra"));
     if (fs.existsSync(extra)) fs.cpSync(extra, root, { recursive: true });
     if (!reports.length && !fs.readdirSync(root).length) throw new Error("no patch builder supports this game (RPG Maker MV/MZ, Ren'Py, Unreal, Godot) and release/patch-extra is empty");
     const generated = [...new Set(reports.flatMap(report => report.generated || []))];
     writeJsonAtomic(generatedPath(project), { schema_version: 1, generated });
-    return { patch_dir: root, engines: reports, generated };
+    const review = reviewSummary(readTranslations(resolveWithin(project.root, project.outputs.translations)).strings);
+    return { patch_dir: root, engines: reports, generated, review: { ...review, require_approved: requireApproved,
+      note: review.changes_requested ? review.changes_requested + " entries marked 'changes requested' were left out" : null } };
   });
 }
 

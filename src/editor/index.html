@@ -4,56 +4,90 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="na-hook-token" content="{{NA_HOOK_SESSION_TOKEN}}">
-<title>Soạn bản Việt hóa · na-hook</title>
+<title>Soạn và duyệt bản Việt hóa · na-hook</title>
 <style>
-:root { color-scheme: light; --paper: #f7f6f0; --panel: #fff; --ink: #172820; --muted: #56655d; --line: #d6ded6; --accent: #17664a; --error: #9d2d39; }
+:root { color-scheme: light; --paper: #f7f6f0; --panel: #fff; --ink: #172820; --muted: #56655d; --line: #d6ded6; --accent: #17664a; --error: #9d2d39; --warn: #8a5a00; --ok-bg: #e3f2ea; --bad-bg: #f8e4e6; --pend-bg: #eef0f4; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
-main { max-width: 1160px; margin: 0 auto; padding: 44px 24px 56px; }
-h1 { margin: 0 0 6px; font-size: clamp(25px, 4vw, 39px); letter-spacing: -.04em; }
-header { border-bottom: 1px solid var(--line); margin-bottom: 24px; padding-bottom: 18px; }
-#summary, #page, .row-status { color: var(--muted); }
+main { max-width: 1280px; margin: 0 auto; padding: 40px 24px 56px; }
+h1 { margin: 0 0 6px; font-size: clamp(25px, 4vw, 37px); letter-spacing: -.03em; }
+header { border-bottom: 1px solid var(--line); margin-bottom: 20px; padding-bottom: 16px; }
+#summary, #page, .row-status, .meta, .hint { color: var(--muted); }
 #summary, #page { margin: 0; }
+.offline { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px; }
+.offline[hidden] { display: none; }
+.offline p { margin: 0; color: var(--muted); font-size: .9rem; flex-basis: 100%; }
 .toolbar, footer { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
-.toolbar { justify-content: space-between; margin-bottom: 12px; }
+.toolbar { margin-bottom: 12px; }
+.toolbar .grow { flex: 1 1 220px; }
 footer { justify-content: flex-end; margin-top: 16px; }
-button, select, textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; }
-button, select { background: var(--panel); color: var(--ink); padding: 7px 13px; }
-button:hover { border-color: var(--accent); cursor: pointer; }
+button, select, textarea, input { font: inherit; border: 1px solid var(--line); border-radius: 8px; }
+button, select, input { background: var(--panel); color: var(--ink); padding: 7px 12px; }
+input[type=search] { width: 100%; }
+button:hover:not(:disabled) { border-color: var(--accent); cursor: pointer; }
 button:disabled { opacity: .5; cursor: default; }
-button.save { color: white; background: var(--accent); border-color: var(--accent); }
-button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.entry, .labels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 104px; gap: 14px; align-items: start; padding: 13px 16px; }
+button.primary { color: #fff; background: var(--accent); border-color: var(--accent); }
+button.danger { color: var(--error); }
+button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.entry, .labels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 230px; gap: 14px; align-items: start; padding: 13px 16px; }
 .labels { font-weight: 700; }
 .entry { border: 1px solid var(--line); border-bottom: 0; background: var(--panel); }
 .entry:first-child { border-radius: 12px 12px 0 0; }
 .entry:last-child { border-bottom: 1px solid var(--line); border-radius: 0 0 12px 12px; }
 .entry:only-child { border-radius: 12px; }
-.original, .tags { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
-.tags, .row-status { font-size: .85rem; margin: 6px 0 0; }
-.tags { color: var(--muted); }
-textarea { width: 100%; min-height: 70px; padding: 8px 10px; resize: vertical; color: var(--ink); }
+.original { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.meta, .hint, .row-status, .issues, .gloss { font-size: .85rem; margin: 6px 0 0; overflow-wrap: anywhere; }
+.gloss { color: var(--accent); }
+.issues { color: var(--warn); padding-left: 18px; }
+.issues:empty { display: none; }
+details { font-size: .85rem; color: var(--muted); margin-top: 6px; }
+details p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+textarea { width: 100%; padding: 8px 10px; resize: vertical; color: var(--ink); background: var(--panel); }
+textarea.value { min-height: 76px; }
+textarea.note { min-height: 44px; font-size: .9rem; margin-top: 8px; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.actions .row-status, .actions .note { flex-basis: 100%; }
+.badge { display: inline-block; flex-basis: 100%; font-size: .8rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--pend-bg); width: max-content; max-width: 100%; }
+.badge.approved { background: var(--ok-bg); color: var(--accent); }
+.badge.changes_requested, .badge.missing { background: var(--bad-bg); color: var(--error); }
 .error { color: var(--error); }
 #notice { margin: 0 0 12px; }
 #notice:empty { display: none; }
-@media (max-width: 620px) {
+@media (max-width: 760px) {
   main { padding: 24px 14px 38px; }
   .labels { display: none; }
   .entry { grid-template-columns: 1fr; gap: 8px; }
-  .entry > :last-child { display: flex; gap: 12px; align-items: center; }
 }
 </style>
 <script src="/editor.js" defer></script>
 </head>
 <body>
 <main>
-  <header><h1>Soạn bản Việt hóa</h1><p id="summary" aria-live="polite"></p></header>
+  <header>
+    <h1>Soạn và duyệt bản Việt hóa</h1>
+    <p id="summary" aria-live="polite"></p>
+    <div class="offline" id="offline" hidden>
+      <label for="reviewer">Người duyệt <input id="reviewer" type="text" maxlength="100" autocomplete="name"></label>
+      <button type="button" class="primary" id="download">Tải file kết quả</button>
+      <p>Các thay đổi được lưu trong trình duyệt này. Xong thì bấm “Tải file kết quả” và gửi file .json cho người làm Việt hóa (họ chạy <code>na-hook translate import &lt;file&gt;</code>).</p>
+    </div>
+  </header>
   <div class="toolbar">
-    <label for="filter">Hiển thị <select id="filter"><option value="all">Tất cả</option><option value="untranslated">Chưa dịch</option><option value="flagged">Cần xem lại</option></select></label>
+    <label for="filter">Hiển thị <select id="filter">
+      <option value="all">Tất cả</option>
+      <option value="untranslated">Chưa dịch</option>
+      <option value="unreviewed">Chờ duyệt</option>
+      <option value="changes_requested">Cần sửa</option>
+      <option value="approved">Đã duyệt</option>
+      <option value="needs_review">Nguồn đã đổi</option>
+      <option value="flagged">Có cảnh báo</option>
+      <option value="edited" data-offline>Đã sửa trong file này</option>
+    </select></label>
+    <div class="grow"><input id="search" type="search" placeholder="Tìm trong nguyên văn hoặc bản dịch" aria-label="Tìm kiếm"></div>
     <button id="refresh" type="button">Tải lại</button>
   </div>
   <p id="notice" aria-live="polite"></p>
-  <div class="labels" aria-hidden="true"><span>Nguyên văn</span><span>Bản dịch</span><span></span></div>
+  <div class="labels" aria-hidden="true"><span>Nguyên văn</span><span>Bản dịch</span><span>Duyệt</span></div>
   <section id="entries" aria-label="Các mục dịch"></section>
   <footer><p id="page"></p><button type="button" id="previous">Trang trước</button><button type="button" id="next">Trang sau</button></footer>
 </main>

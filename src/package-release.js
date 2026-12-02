@@ -5,7 +5,7 @@ const { spawnSync } = require("node:child_process");
 const { createHash, randomUUID } = require("node:crypto");
 const { resolveWithin } = require("./project");
 const { getVerifiedProxy, gameFingerprint, hashFile } = require("./release");
-const { readTranslations } = require("./project-translation");
+const { readTranslations, isReleasable } = require("./project-translation");
 const { TranslateModule } = require("./translate");
 const { TSV_NAME } = require("./native-gen");
 
@@ -69,15 +69,14 @@ function collectPatch(project) {
   return out;
 }
 
-function proxyPayloads(project, verified) {
+function proxyPayloads(project, verified, { requireApproved = false } = {}) {
   const translations = readTranslations(resolveWithin(project.root, project.outputs.translations));
   const translator = new TranslateModule();
-  const current = translations.strings.filter(row => row.status !== "needs_review" && !row.source_missing);
+  const current = translations.strings.filter(row => isReleasable(row, { requireApproved }));
   const validation = translator.validate({ ...translations, strings: current }, { strictTags: true });
   if (!validation.valid) throw new Error("translation validation failed: " + validation.errors.join(" | "));
   const selected = new Map();
   for (const row of current) {
-    if (!row.value) continue;
     if (selected.has(row.key) && selected.get(row.key).value !== row.value) throw new Error("conflicting translations for the same runtime key: " + row.key);
     selected.set(row.key, row);
   }
@@ -96,8 +95,8 @@ function proxyPayloads(project, verified) {
  * verified: result of getVerifiedProxy (or null for a patch-only release).
  * patch: result of collectPatch (defaults to the project's release/patch folder).
  */
-function prepareRelease(project, verified, patch = collectPatch(project)) {
-  const entries = verified ? proxyPayloads(project, verified) : [];
+function prepareRelease(project, verified, patch = collectPatch(project), { requireApproved = false } = {}) {
+  const entries = verified ? proxyPayloads(project, verified, { requireApproved }) : [];
   for (const item of patch) entries.push({ path: item.path, data: fs.readFileSync(item.source), replace_sha256: item.replace_sha256 });
   if (!entries.length) throw new Error("nothing to package: verify a DLL adapter (--proxy) or build engine patch files into " + path.join(project.outputs.release, PATCH_DIR));
   const seen = new Set();
@@ -144,10 +143,10 @@ function copyIcon(gameExe, target, stage) {
 }
 
 /** proxy: project-relative DLL (optional when release/patch has files). */
-function packageRelease(project, proxy, { icon } = {}) {
+function packageRelease(project, proxy, { icon, requireApproved = false } = {}) {
   if (process.platform !== "win32") throw new Error("Windows is required to build the installer");
   const verified = proxy ? getVerifiedProxy(project, proxy) : null;
-  const { manifest, payloads } = prepareRelease(project, verified);
+  const { manifest, payloads } = prepareRelease(project, verified, undefined, { requireApproved });
   const release = resolveWithin(project.root, project.outputs.release);
   fs.mkdirSync(release, { recursive: true });
   const stage = fs.mkdtempSync(path.join(release, ".na-hook-package-"));

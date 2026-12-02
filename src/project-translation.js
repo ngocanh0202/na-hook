@@ -130,15 +130,50 @@ function mergeSources(project, sources, destination, { complete = true, adapter 
   });
 }
 
-function batchProjectTranslations(project, { offset = 0, limit = 50, only = "untranslated", file } = {}) {
+const REVIEW_STATES = ["approved", "changes_requested"];
+
+/** Whether a row goes into a release (patch files or the proxy translation table). */
+function isReleasable(row, { requireApproved = false } = {}) {
+  if (!row.value || row.status === "needs_review" || row.source_missing) return false;
+  const state = row.review?.state;
+  if (state === "changes_requested") return false;
+  return !requireApproved || state === "approved";
+}
+
+/** Review progress over the translated rows. */
+function reviewSummary(strings) {
+  const out = { translated: 0, approved: 0, pending: 0, changes_requested: 0 };
+  for (const row of strings) {
+    if (!row.value || row.source_missing) continue;
+    out.translated++;
+    const state = row.review?.state;
+    if (state === "approved") out.approved++;
+    else if (state === "changes_requested") out.changes_requested++;
+    else out.pending++;
+  }
+  return out;
+}
+
+/** Per-row validation messages without the "Entry 0 ..." prefix. */
+function rowIssues(translator, row, glossary) {
+  if (!row.value) return [];
+  const check = translator.validate({ strings: [{ key: row.key, value: row.value }], glossary }, { strictTags: true });
+  const prefix = `Entry 0 "${row.key.slice(0, 40)}": `;
+  return check.errors.concat(check.warnings).map(message => message.startsWith(prefix) ? message.slice(prefix.length) : message);
+}
+
+function batchProjectTranslations(project, { offset = 0, limit = 50, only = "untranslated", query, file } = {}) {
   if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("offset must be a non-negative integer");
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new Error("limit must be an integer from 1 to 500");
-  if (!["untranslated", "all", "flagged"].includes(only)) throw new Error("only must be untranslated, all, or flagged");
+  if (!BATCH_FILTERS.includes(only)) throw new Error("only must be one of: " + BATCH_FILTERS.join(", "));
+  if (query != null && typeof query !== "string") throw new Error("query must be a string");
   const data = readTranslations(translationPath(project, file));
-  const page = new TranslateModule().batch(data, { offset, limit, only });
+  const translator = new TranslateModule();
+  const page = translator.batch(data, { offset, limit, only, query });
   return {
     ...page,
     revision: revisionOf(data),
+    review: reviewSummary(data.strings),
     next_offset: offset + page.items.length < page.matched ? offset + page.items.length : null,
     items: page.items.map(item => {
       const row = data.strings[item.index];
@@ -147,11 +182,33 @@ function batchProjectTranslations(project, { offset = 0, limit = 50, only = "unt
         id: rowId(row),
         status: row.status || (row.value ? "translated" : "untranslated"),
         source_ref: row.source_ref || null,
+        origin: row.origin || null,
         source_text_hash: row.source_text_hash || digest(row.key),
         source_missing: Boolean(row.source_missing),
+        previous_translation: row.previous_translation || null,
+        issues: rowIssues(translator, row, data.glossary),
       };
     }),
   };
+}
+
+const BATCH_FILTERS = ["untranslated", "all", "flagged", "needs_review", "unreviewed", "changes_requested", "approved"];
+
+/** Validate a review decision: null clears it; otherwise { state, note?, by? }. */
+function normalizeReview(review) {
+  if (review === null) return null;
+  if (!review || typeof review !== "object" || Array.isArray(review)) throw new Error("review must be an object or null");
+  if (review.state != null && !REVIEW_STATES.includes(review.state)) throw new Error("review state must be approved or changes_requested");
+  for (const field of ["note", "by"]) {
+    if (review[field] != null && typeof review[field] !== "string") throw new Error(`review ${field} must be a string`);
+  }
+  if ((review.note || "").length > 2000) throw new Error("review note exceeds 2000 characters");
+  if ((review.by || "").length > 100) throw new Error("reviewer name exceeds 100 characters");
+  if (review.state == null) return null;
+  const out = { state: review.state };
+  if (review.note && review.note.trim()) out.note = review.note.trim();
+  if (review.by && review.by.trim()) out.by = review.by.trim();
+  return out;
 }
 
 function recordIndex(indexes, key, index) {
@@ -204,9 +261,24 @@ function applyProjectTranslations(project, { entries = [], glossary, revision, f
       }
       const ref = { id: rowId(row), index, key: row.key };
       const expected = edit.expected_value !== undefined;
-      if ((byId && (typeof edit.value !== "string" || (revision === undefined && !expected))) ||
+      const hasValue = edit.value !== undefined;
+      const hasReview = edit.review !== undefined;
+      let review;
+      if (hasReview) {
+        try { review = normalizeReview(edit.review); }
+        catch (err) {
+          result.rejected.push({ ...ref, errors: [err.message] });
+          continue;
+        }
+      }
+      if ((!hasValue && !hasReview) || (hasValue && typeof edit.value !== "string") ||
+          (byId && revision === undefined && !expected) ||
           (expected && typeof edit.expected_value !== "string") || row.source_missing) {
-        result.rejected.push({ ...ref, errors: [row.source_missing ? "source entry is missing" : "provide a text value and the revision or value that was read"] });
+        result.rejected.push({ ...ref, errors: [row.source_missing ? "source entry is missing" : "provide a text value or review and the revision or value that was read"] });
+        continue;
+      }
+      if (edit.expected_key !== undefined && edit.expected_key !== row.key) {
+        result.conflicts.push({ ...ref, value: row.value || "", reason: "source text changed since it was read" });
         continue;
       }
       if ((expected && edit.expected_value !== (row.value || "")) ||
@@ -214,16 +286,28 @@ function applyProjectTranslations(project, { entries = [], glossary, revision, f
         result.conflicts.push({ ...ref, value: row.value || "" });
         continue;
       }
-      const value = String(edit.value ?? "");
-      const validation = translator.validate({ strings: [{ key: row.key, value }], glossary: data.glossary }, { strictTags: true });
+      const value = hasValue ? edit.value : (row.value || "");
+      const validation = hasValue
+        ? translator.validate({ strings: [{ key: row.key, value }], glossary: data.glossary }, { strictTags: true })
+        : { valid: true, errors: [], warnings: [] };
       if (!validation.valid) {
         result.rejected.push({ ...ref, errors: validation.errors });
         continue;
       }
-      const status = value ? "translated" : row.status === "needs_review" ? "needs_review" : "untranslated";
-      changed ||= value !== (row.value || "") || status !== row.status;
+      if (review?.state === "approved" && !value) {
+        result.rejected.push({ ...ref, errors: ["nothing to approve: the entry has no translation"] });
+        continue;
+      }
+      const before = JSON.stringify([row.value || "", row.status, row.review || null]);
+      const valueChanged = value !== (row.value || "");
       row.value = value;
-      row.status = status;
+      row.status = value ? "translated" : row.status === "needs_review" ? "needs_review" : "untranslated";
+      // A new value invalidates an earlier review decision unless this edit carries one.
+      if (hasReview) {
+        if (review) row.review = { ...review, at: new Date().toISOString() };
+        else delete row.review;
+      } else if (valueChanged) delete row.review;
+      changed ||= before !== JSON.stringify([row.value, row.status, row.review || null]);
       result.applied++;
       for (const warning of validation.warnings) result.warnings.push(`#${index} ${warning}`);
     }
@@ -238,4 +322,62 @@ function applyProjectTranslations(project, { entries = [], glossary, revision, f
   });
 }
 
-module.exports = { readTranslations, mergeJsonSource, mergeSourceEntries, mergeSources, batchProjectTranslations, applyProjectTranslations };
+/**
+ * Add strings captured at runtime (Frida captures/misses or the native runtime's
+ * untranslated.txt) to the project translations. Items: [ts, fn, text].
+ * Texts already present as a key (static extraction or an earlier capture) are skipped.
+ */
+function mergeCaptures(project, items, destination) {
+  destination = translationPath(project, destination);
+  return withProjectLock(project.root, () => {
+    const translator = new TranslateModule();
+    const data = readTranslations(destination);
+    data.metadata ||= {};
+    const revision = revisionOf(data) + 1;
+    const keys = new Set(data.strings.map(row => row.key));
+    let added = 0, skipped = 0;
+    for (const item of items || []) {
+      const text = Array.isArray(item) ? item[2] : item?.key;
+      const fn = Array.isArray(item) ? item[1] : item?.source_fn;
+      if (typeof text !== "string" || !text.trim() || keys.has(text)) { skipped++; continue; }
+      keys.add(text);
+      data.strings.push({ id: digest("runtime\0" + text), key: text, value: "", tags: translator.preserveTags(text).tags,
+        source_fn: fn || "runtime", origin: "runtime", status: "untranslated", source_text_hash: digest(text), source_revision: revision });
+      added++;
+    }
+    if (added) {
+      data.metadata.revision = revision;
+      data.metadata.updated = new Date().toISOString();
+      fs.mkdirSync(path.dirname(destination), { recursive: true });
+      writeJsonAtomic(destination, data);
+    }
+    return { added, skipped, total: data.strings.length, revision: added ? revision : revision - 1, translations_path: destination };
+  });
+}
+
+/**
+ * Import translator / reviewer work (parsed by review.js) into the project.
+ * entries: [{ id?, key?, value?, expected_value?, review? }]. Empty values without a
+ * review are skipped (an import never clears a translation). With an id, the key must
+ * still match the source text, otherwise the row is reported as a conflict.
+ */
+function importProjectTranslations(project, entries, { file } = {}) {
+  const data = readTranslations(translationPath(project, file));
+  const edits = [];
+  let skipped = 0;
+  for (const entry of entries) {
+    const hasValue = typeof entry.value === "string" && entry.value !== "";
+    if (!hasValue && entry.review === undefined) { skipped++; continue; }
+    const edit = entry.id ? { id: entry.id } : { key: entry.key };
+    if (entry.id && typeof entry.key === "string") edit.expected_key = entry.key;
+    if (hasValue) edit.value = entry.value;
+    if (entry.expected_value !== undefined) edit.expected_value = entry.expected_value;
+    if (entry.review !== undefined) edit.review = entry.review;
+    edits.push(edit);
+  }
+  const result = applyProjectTranslations(project, { entries: edits, revision: revisionOf(data), file });
+  return { ...result, skipped };
+}
+
+module.exports = { readTranslations, mergeJsonSource, mergeSourceEntries, mergeSources, batchProjectTranslations, applyProjectTranslations,
+  mergeCaptures, importProjectTranslations, isReleasable, reviewSummary, normalizeReview, rowIssues, revisionOf, rowId, REVIEW_STATES, BATCH_FILTERS };

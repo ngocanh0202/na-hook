@@ -106,22 +106,31 @@ class TranslateModule {
     return { total: map.strings.length, added, kept };
   }
 
-  /** Normalise captures ([ts,fn,text]) or map entries ({key,value,source_fn}) to entries. */
-  _entries(items) {
+  /**
+   * Normalise captures ([ts,fn,text]) or map entries ({key,value,source_fn,id,review}) to entries.
+   * Deduplicated by key, or by id when byId is set (project rows may share a source text).
+   */
+  _entries(items, { byId = false } = {}) {
     const seen = new Set(); const out = [];
     for (const it of items) {
-      const e = Array.isArray(it) ? { key: it[2], value: "", source_fn: it[1] } : { key: it.key, value: it.value || "", source_fn: it.source_fn || "" };
-      if (!e.key || seen.has(e.key)) continue;
-      seen.add(e.key); out.push(e);
+      const e = Array.isArray(it) ? { key: it[2], value: "", source_fn: it[1] }
+        : { key: it.key, value: it.value || "", source_fn: it.source_fn || "", id: it.id || "", review: it.review || null };
+      const identity = byId && e.id ? "id\0" + e.id : "key\0" + e.key;
+      if (!e.key || seen.has(identity)) continue;
+      seen.add(identity); out.push(e);
     }
     return out;
   }
 
-  /** Export to CSV (key,value,tags,source_function). Accepts captures or map entries. */
+  /**
+   * Export to CSV (key,value,tags,source_function,id,review,note). Accepts captures or map entries.
+   * The file can be edited (value / review / note columns) and imported back with translation_import.
+   */
   exportCSV(items, outputPath) {
-    const lines = ["key,value,tags,source_function"];
-    for (const e of this._entries(items)) {
-      lines.push([e.key, e.value, this.preserveTags(e.key).tags.join(" "), e.source_fn].map(f => this._csvField(f)).join(","));
+    const lines = ["key,value,tags,source_function,id,review,note"];
+    for (const e of this._entries(items, { byId: true })) {
+      lines.push([e.key, e.value, this.preserveTags(e.key).tags.join(" "), e.source_fn, e.id || "",
+        (e.review && e.review.state) || "", (e.review && e.review.note) || ""].map(f => this._csvField(f)).join(","));
     }
     fs.writeFileSync(outputPath, "﻿" + lines.join("\r\n") + "\r\n", "utf8"); // BOM: Excel opens UTF-8 correctly
     return lines.length - 1;
@@ -138,8 +147,10 @@ class TranslateModule {
     po += `"Content-Transfer-Encoding: 8bit\\n"\n`;
     po += `"X-Generator: na-hook\\n"\n\n`;
     let n = 0;
-    for (const e of this._entries(items)) {
-      if (e.source_fn) po += `#: ${e.source_fn}\n`;
+    for (const e of this._entries(items, { byId: true })) {
+      if (e.review && e.review.note) po += `# ${String(e.review.note).replace(/\r?\n/g, " ")}\n`;
+      if (e.source_fn) po += `#: ${String(e.source_fn).replace(/\r?\n/g, " ")}\n`;
+      if (e.id) po += `msgctxt "${this._escapePO(e.id)}"\n`;
       po += `msgid "${this._escapePO(e.key)}"\nmsgstr "${this._escapePO(e.value)}"\n\n`;
       n++;
     }
@@ -208,14 +219,22 @@ class TranslateModule {
 
   /**
    * Next slice of work for a translator (human or AI).
-   * opts: { offset=0, limit=50, only="untranslated"|"all"|"flagged" }
+   * opts: { offset=0, limit=50, only, query }
+   *   only: untranslated (default) | all
+   *       | flagged           validation errors/warnings, source changed (needs_review) or source gone
+   *       | needs_review      source text changed since it was translated (value was reset)
+   *       | unreviewed        translated, no review decision yet
+   *       | changes_requested a reviewer asked for changes (see review.note)
+   *       | approved          a reviewer approved it
+   *   query: case-insensitive substring over key and value
    * Returns { total, untranslated, matched, offset, items:[{index,key,value,tags,source_fn,
-   *           context:{prev,next}, glossary:[{term,translation,note}], hint}] }
+   *           context:{prev,next}, glossary:[{term,translation,note}], hint, review}] }
    */
   batch(data, opts) {
     opts = opts || {};
     const list = data.strings || [], glossary = data.glossary || [];
     const only = opts.only || "untranslated";
+    const query = typeof opts.query === "string" ? opts.query.trim().toLowerCase() : "";
     const limit = Math.max(1, Math.min(500, opts.limit || 50)), offset = Math.max(0, opts.offset || 0);
     let flagged = null;
     if (only === "flagged") {
@@ -223,10 +242,16 @@ class TranslateModule {
       const v = this.validate({ strings: list, glossary });
       for (const m of v.errors.concat(v.warnings)) { const n = /^Entry (\d+)/.exec(m); if (n) flagged.add(+n[1]); }
     }
+    const state = e => (e.review && e.review.state) || null;
     const idx = [];
     list.forEach((e, i) => {
       if (only === "untranslated" && (e.value || e.source_missing)) return;
       if (only === "flagged" && !flagged.has(i) && e.status !== "needs_review" && !e.source_missing) return;
+      if (only === "needs_review" && e.status !== "needs_review") return;
+      if (only === "unreviewed" && (!e.value || e.source_missing || state(e))) return;
+      if (only === "changes_requested" && state(e) !== "changes_requested") return;
+      if (only === "approved" && state(e) !== "approved") return;
+      if (query && String(e.key || "").toLowerCase().indexOf(query) < 0 && String(e.value || "").toLowerCase().indexOf(query) < 0) return;
       idx.push(i);
     });
     const items = idx.slice(offset, offset + limit).map((i) => {
@@ -236,7 +261,7 @@ class TranslateModule {
       if (/%|\{/.test(key)) hint.push("template: keep placeholders, numbers/names are filled in at runtime");
       return { index: i, key, value: e.value || "", tags: this.preserveTags(key).tags, source_fn: e.source_fn || "",
         context: { prev: i > 0 ? list[i - 1].key : null, next: i + 1 < list.length ? list[i + 1].key : null },
-        glossary: this._glossaryHits(key, glossary), hint: hint.join("; ") };
+        glossary: this._glossaryHits(key, glossary), hint: hint.join("; "), review: e.review || null };
     });
     return { total: list.length, untranslated: list.filter((e) => !e.value).length, matched: idx.length, offset, items };
   }

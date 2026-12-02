@@ -47,7 +47,9 @@ async function main() {
     const listing = (await call("tools/list", {})).result.tools.map(item => item.name);
     for (const name of ["patch_build", "proxy_template", "proxy_build", "proxy_evidence", "proxy_verify", "release_package"]) assert.ok(listing.includes(name), name);
     const init = (await call("initialize", { protocolVersion: "2025-06-18" })).result;
-    assert.match(init.instructions, /7\) Installer for players/);
+    assert.match(init.instructions, /\d\) Installer for players/);
+    assert.match(init.instructions, /project_init/);
+    assert.match(init.instructions, /translation_editor/);
 
     const extracted = await tool("project_extract", {});
     assert.equal(extracted.engine, "RPG Maker MV");

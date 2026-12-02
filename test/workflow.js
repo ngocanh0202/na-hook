@@ -94,7 +94,7 @@ function fakeSession() {
   // ---- csv / po / proxy_tsv from the translation file ----
   quiet(() => app.exportTranslations({ out: path.join(work, "tr.csv"), from: trPath }));
   const csv = fs.readFileSync(path.join(work, "tr.csv"), "utf8").replace(/^\uFEFF/, "").trim().split(/\r\n/);
-  ok(csv[0] === "key,value,tags,source_function" && csv[1].startsWith("Start Game,Bắt đầu trò chơi,"), "export csv: 4 real columns incl. value");
+  ok(csv[0] === "key,value,tags,source_function,id,review,note" && csv[1].startsWith("Start Game,Bắt đầu trò chơi,"), "export csv: key/value columns first, then id/review/note for re-import");
   quiet(() => app.exportTranslations({ out: path.join(work, "tr.po"), from: trPath, lang: "vi" }));
   const po = fs.readFileSync(path.join(work, "tr.po"), "utf8");
   ok(!/\\n";/.test(po) && /msgstr "Tuỳ chọn"/.test(po), "export po: valid header lines, msgstr filled");
