@@ -1114,8 +1114,8 @@ async function releaseCommand(argv){
   else if(action==="skill" && sub==="export"){
     const profile=await new App().getProfile();
     result=exportProjectSkill(project,profile,getVerifiedProxy(project,opts.proxy));
-  }else if(action==="package" && opts.proxy) result=packageRelease(project,opts.proxy,{icon:opts.icon});
-  else throw new Error("use proxy build --recipe, proxy verify --file, skill export, or package --proxy");
+  }else if(action==="package") result=packageRelease(project,opts.proxy,{icon:opts.icon});
+  else throw new Error("use proxy build --recipe, proxy verify --file, skill export, or package [--proxy <dll>] [--icon <ico>]");
   console.log(JSON.stringify(result,null,2));
   return 0;
 }

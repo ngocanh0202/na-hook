@@ -37,6 +37,30 @@ try {
   assert.equal(prepared.manifest.files[0].sha256, sha);
   assert.equal(prepared.payloads[1].toString("utf8"), "Hello {0}\tXin chào {0}\n");
   assert.deepEqual(fs.readdirSync(game), ["Game.exe"]);
+
+  // Patch files mirror the game folder: new files are added, existing ones are replaced.
+  const { collectPatch } = require("../src/package-release");
+  const { makePeImage } = require("./fixtures/pe-images");
+  fs.writeFileSync(exe, makePeImage(64));
+  project.selected_exe = "Game.exe";
+  fs.mkdirSync(path.join(game, "data"));
+  fs.writeFileSync(path.join(game, "data", "Map001.json"), "original map");
+  const patch = path.join(dir, project.outputs.release, "patch");
+  fs.mkdirSync(path.join(patch, "data"), { recursive: true });
+  fs.writeFileSync(path.join(patch, "data", "Map001.json"), "translated map");
+  fs.writeFileSync(path.join(patch, "fonts.css"), "new file");
+  const staged = collectPatch(project);
+  assert.deepEqual(staged.map(item => [item.path, Boolean(item.replace_sha256)]), [["data/Map001.json", true], ["fonts.css", false]]);
+  const patchOnly = prepareRelease(project, null);
+  assert.equal(patchOnly.manifest.proxy, undefined);
+  assert.equal(patchOnly.manifest.files[0].replace_sha256, require("node:crypto").createHash("sha256").update("original map").digest("hex"));
+  assert.equal(patchOnly.payloads[0].toString(), "translated map");
+  const combined = prepareRelease(project, verified);
+  assert.deepEqual(combined.manifest.files.map(item => item.path), ["Adapter.dll", "na-hook-translations.tsv", "data/Map001.json", "fonts.css"]);
+  fs.writeFileSync(path.join(patch, "Game.exe"), "no");
+  assert.throws(() => prepareRelease(project, null), /executable/);
+  fs.rmSync(patch, { recursive: true });
+  assert.throws(() => prepareRelease(project, null), /nothing to package/);
   console.log("Release manifest rejects bad translations and changed DLLs, and stages valid project output");
 } finally {
   assert.equal(path.dirname(root), os.tmpdir());

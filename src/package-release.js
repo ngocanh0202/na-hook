@@ -4,15 +4,51 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { createHash, randomUUID } = require("node:crypto");
 const { resolveWithin } = require("./project");
-const { getVerifiedProxy } = require("./release");
+const { getVerifiedProxy, gameFingerprint, hashFile } = require("./release");
 const { readTranslations } = require("./project-translation");
 const { TranslateModule } = require("./translate");
 const { TSV_NAME } = require("./native-gen");
 
 const INSTALLER_SOURCES = ["InstallTransaction.cs", "InstallerForm.cs"];
+// Files under <project>/release/patch mirror the game folder: each one is added to the
+// game, or replaces the game file at the same relative path (original backed up by the installer).
+const PATCH_DIR = "patch";
+const MAX_PATCH_BYTES = 1024 * 1024 * 1024;
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+const slash = p => p.split(path.sep).join("/");
 
-function prepareRelease(project, verified) {
+function patchRoot(project) {
+  return resolveWithin(project.root, path.join(project.outputs.release, PATCH_DIR));
+}
+
+/** List the patch files staged for the release: [{path, source, replace_sha256?}]. */
+function collectPatch(project) {
+  const root = patchRoot(project);
+  if (!fs.existsSync(root)) return [];
+  const out = [];
+  let total = 0;
+  (function walk(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) throw new Error("links are not allowed in the release patch: " + full);
+      if (entry.isDirectory()) { walk(full); continue; }
+      if (!entry.isFile()) continue;
+      const relative = slash(path.relative(root, full));
+      total += fs.statSync(full).size;
+      if (total > MAX_PATCH_BYTES) throw new Error("release patch exceeds 1 GiB");
+      const gameFile = resolveWithin(project.game_root, relative);
+      const item = { path: relative, source: full };
+      if (fs.existsSync(gameFile)) {
+        if (!fs.statSync(gameFile).isFile()) throw new Error("patch file collides with a game folder: " + relative);
+        item.replace_sha256 = hashFile(gameFile);
+      }
+      out.push(item);
+    }
+  })(root);
+  return out;
+}
+
+function proxyPayloads(project, verified) {
   const translations = readTranslations(resolveWithin(project.root, project.outputs.translations));
   const translator = new TranslateModule();
   const current = translations.strings.filter(row => row.status !== "needs_review" && !row.source_missing);
@@ -28,20 +64,43 @@ function prepareRelease(project, verified) {
   const stub = fs.readFileSync(resolveWithin(project.root, verified.file));
   if (hash(stub) !== verified.sha256) throw new Error("verified DLL changed before packaging");
   if (!/^[^/\\:\x00-\x1f]+\.dll$/i.test(verified.destination)) throw new Error("invalid verified DLL destination");
-  const payloads = [stub, Buffer.from(translator.proxyTSV([...selected.values()]).text, "utf8")];
+  return [
+    { path: verified.destination, data: stub },
+    { path: TSV_NAME, data: Buffer.from(translator.proxyTSV([...selected.values()]).text, "utf8") },
+  ];
+}
+
+/**
+ * Build the release manifest and payloads.
+ * verified: result of getVerifiedProxy (or null for a patch-only release).
+ * patch: result of collectPatch (defaults to the project's release/patch folder).
+ */
+function prepareRelease(project, verified, patch = collectPatch(project)) {
+  const entries = verified ? proxyPayloads(project, verified) : [];
+  for (const item of patch) entries.push({ path: item.path, data: fs.readFileSync(item.source), replace_sha256: item.replace_sha256 });
+  if (!entries.length) throw new Error("nothing to package: verify a DLL adapter (--proxy) or build engine patch files into " + path.join(project.outputs.release, PATCH_DIR));
+  const seen = new Set();
+  for (const entry of entries) {
+    const key = entry.path.replace(/\\/g, "/").toLowerCase();
+    if (seen.has(key)) throw new Error("the release contains the same file twice: " + entry.path);
+    seen.add(key);
+  }
+  const fingerprint = verified ? verified.fingerprint : gameFingerprint(project);
+  if (seen.has(fingerprint.executable.path.toLowerCase())) throw new Error("the release must not replace the game executable");
   const manifest = {
     release_id: randomUUID(),
-    fingerprint: verified.fingerprint,
-    proxy: { sha256: verified.sha256, runtime: verified.runtime },
-    files: [verified.destination, TSV_NAME].map((filename, index) => ({
-      path: filename, sha256: hash(payloads[index]), resource: "payload." + index,
+    fingerprint,
+    ...(verified ? { proxy: { sha256: verified.sha256, runtime: verified.runtime } } : {}),
+    files: entries.map((entry, index) => ({
+      path: entry.path, sha256: hash(entry.data), resource: "payload." + index,
+      ...(entry.replace_sha256 ? { replace_sha256: entry.replace_sha256 } : {}),
     })),
   };
-  return { manifest, payloads };
+  return { manifest, payloads: entries.map(entry => entry.data) };
 }
 
 function execute(exe, args, options) {
-  const proc = spawnSync(exe, args, { windowsHide: true, encoding: "utf8", timeout: 120000, ...options });
+  const proc = spawnSync(exe, args, { windowsHide: true, encoding: "utf8", timeout: 300000, ...options });
   if (proc.error) throw proc.error;
   if (proc.status !== 0) throw new Error(path.basename(exe) + " failed: " + (proc.stderr || proc.stdout || proc.status));
 }
@@ -61,9 +120,10 @@ function copyIcon(gameExe, target, stage) {
   execute(path.join(stage, "icon-reader.exe"), [gameExe, target]);
 }
 
+/** proxy: project-relative DLL (optional when release/patch has files). */
 function packageRelease(project, proxy, { icon } = {}) {
   if (process.platform !== "win32") throw new Error("Windows is required to build the installer");
-  const verified = getVerifiedProxy(project, proxy);
+  const verified = proxy ? getVerifiedProxy(project, proxy) : null;
   const { manifest, payloads } = prepareRelease(project, verified);
   const release = resolveWithin(project.root, project.outputs.release);
   fs.mkdirSync(release, { recursive: true });
@@ -81,14 +141,19 @@ function packageRelease(project, proxy, { icon } = {}) {
       "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll", "/r:System.Web.Extensions.dll", "/resource:manifest.json,manifest.json",
       ...manifest.files.map(entry => "/resource:" + entry.resource + "," + entry.resource), ...INSTALLER_SOURCES,
     ];
-    execute(compiler(), args, { cwd: stage });
+    // A response file keeps large patch releases under the Windows command-line limit.
+    fs.writeFileSync(path.join(stage, "build.rsp"), args.map(arg => '"' + arg + '"').join("\r\n"), "utf8");
+    execute(compiler(), ["@build.rsp"], { cwd: stage });
     const finalPath = resolveWithin(project.root, path.join(release, "na-hook-" + manifest.release_id + ".exe"));
     fs.renameSync(path.join(stage, "installer.exe"), finalPath);
-    return { installer_path: finalPath, release_id: manifest.release_id, manifest };
+    return {
+      installer_path: finalPath, release_id: manifest.release_id, manifest,
+      summary: { added: manifest.files.filter(f => !f.replace_sha256).map(f => f.path), replaced: manifest.files.filter(f => f.replace_sha256).map(f => f.path) },
+    };
   } finally {
     if (path.dirname(fs.realpathSync(stage)) !== fs.realpathSync(release)) throw new Error("unexpected package staging path");
     fs.rmSync(stage, { recursive: true, force: true });
   }
 }
 
-module.exports = { prepareRelease, packageRelease };
+module.exports = { prepareRelease, packageRelease, collectPatch, patchRoot, PATCH_DIR };

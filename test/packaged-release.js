@@ -101,7 +101,20 @@ try {
     assert.deepEqual(snapshot(game), before);
     assert.equal(inspect(exe, [], game), "Hello");
   }
-  console.log("Packaged installer verified for built and reused adapters, icon, incompatible targets, translated output and full rollback");
+  // Patch-only release: replaces a game file (original restored on uninstall) and adds a new one.
+  const patchDir = path.join(projectRoot, project.outputs.release, "patch");
+  fs.mkdirSync(path.join(patchDir, "tl", "vietnamese"), { recursive: true });
+  fs.writeFileSync(path.join(patchDir, "original.dat"), "translated data");
+  fs.writeFileSync(path.join(patchDir, "tl", "vietnamese", "script.rpy"), "new file");
+  const patched = packageRelease(project, null);
+  assert.deepEqual(patched.summary, { added: ["tl/vietnamese/script.rpy"], replaced: ["original.dat"] });
+  inspect(testHarness, ["install", patched.installer_path, game, journal], root);
+  assert.equal(fs.readFileSync(path.join(game, "original.dat"), "utf8"), "translated data");
+  assert.equal(fs.readFileSync(path.join(game, "tl", "vietnamese", "script.rpy"), "utf8"), "new file");
+  inspect(testHarness, ["uninstall", patched.installer_path, game, journal], root);
+  assert.deepEqual(snapshot(game), before);
+  assert.equal(fs.readFileSync(path.join(game, "original.dat"), "utf8"), "owned by game");
+  console.log("Packaged installer verified for built and reused adapters, patch-only releases, icon, incompatible targets, translated output and full rollback");
 } finally {
   assert.equal(path.dirname(root), os.tmpdir());
   fs.rmSync(root, { recursive: true, force: true });

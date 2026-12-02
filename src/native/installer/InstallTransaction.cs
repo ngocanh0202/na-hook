@@ -12,6 +12,18 @@ using Microsoft.Win32.SafeHandles;
 
 namespace NaHook.Installer
 {
+    internal static class Text
+    {
+        public const string DestinationExists = "Tệp đã tồn tại trong thư mục game (exists), không ghi đè: ";
+        public const string GameFileMissing = "Thiếu tệp gốc của game cần thay: ";
+        public const string GameFileDiffers = "Tệp gốc của game khác với bản Việt hóa này (game đã cập nhật hoặc đã bị mod?): ";
+        public const string PayloadMismatch = "Dữ liệu trong gói cài bị hỏng (checksum): ";
+        public const string InstalledModified = "Tệp đã cài bị sửa (modified) hoặc mất, không tự gỡ để tránh mất dữ liệu: ";
+        public const string InterruptedModified = "Tệp của lần cài bị gián đoạn đã bị sửa (modified): ";
+        public const string BackupDamaged = "Bản sao lưu tệp gốc bị hỏng hoặc mất: ";
+        public const string JournalInvalid = "Thư mục này đang cài một bản Việt hóa khác. Hãy dùng đúng bộ cài cũ để gỡ trước.";
+    }
+
     internal sealed class ReleaseManifest
     {
         public string release_id { get; set; }
@@ -24,31 +36,32 @@ namespace NaHook.Installer
             if (manifest == null || String.IsNullOrWhiteSpace(manifest.release_id) ||
                 manifest.fingerprint == null || manifest.fingerprint.executable == null ||
                 manifest.files == null || manifest.files.Count == 0)
-                throw new InvalidDataException("Invalid release manifest.");
+                throw new InvalidDataException("Gói cài bị hỏng: danh sách tệp không hợp lệ.");
             var game = manifest.fingerprint.executable;
             game.path = SafePath.NormalizeRelative(game.path);
             if (!game.path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
                 (game.bits != 32 && game.bits != 64) || !SafePath.ValidHash(game.sha256))
-                throw new InvalidDataException("Invalid game executable fingerprint.");
+                throw new InvalidDataException("Gói cài bị hỏng: thông tin tệp chạy game không hợp lệ.");
 
             var filenames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             filenames.Add(game.path);
             var resources = new HashSet<string>(StringComparer.Ordinal);
             foreach (var file in manifest.files)
             {
-                if (file == null) throw new InvalidDataException("Invalid release payload.");
+                if (file == null) throw new InvalidDataException("Gói cài bị hỏng: dữ liệu tệp không hợp lệ.");
                 file.path = SafePath.NormalizeRelative(file.path);
                 if (!filenames.Add(file.path) || !SafePath.ValidHash(file.sha256) ||
                     file.resource == null || !Regex.IsMatch(file.resource, @"\Apayload\.[0-9]+\z") ||
-                    !resources.Add(file.resource))
-                    throw new InvalidDataException("Invalid release payload: " + file.path);
+                    !resources.Add(file.resource) ||
+                    (file.replace_sha256 != null && !SafePath.ValidHash(file.replace_sha256)))
+                    throw new InvalidDataException("Gói cài bị hỏng, tệp không hợp lệ: " + file.path);
             }
             foreach (var filename in filenames)
             {
                 var parent = Path.GetDirectoryName(filename);
                 while (!String.IsNullOrEmpty(parent))
                 {
-                    if (filenames.Contains(parent)) throw new InvalidDataException("Conflicting release path: " + filename);
+                    if (filenames.Contains(parent)) throw new InvalidDataException("Gói cài bị hỏng, đường dẫn trùng nhau: " + filename);
                     parent = Path.GetDirectoryName(parent);
                 }
             }
@@ -73,6 +86,9 @@ namespace NaHook.Installer
         public string path { get; set; }
         public string sha256 { get; set; }
         public string resource { get; set; }
+        // Set when the payload replaces an existing game file: SHA-256 of the original,
+        // which is backed up outside the game and restored on uninstall.
+        public string replace_sha256 { get; set; }
     }
 
     internal sealed class InstallJournal
@@ -82,6 +98,7 @@ namespace NaHook.Installer
         public string phase { get; set; }
         public List<string> owned { get; set; }
         public List<string> directories { get; set; }
+        public List<string> backups { get; set; }
         public string pending { get; set; }
         public string stage { get; set; }
         public bool moving { get; set; }
@@ -134,14 +151,14 @@ namespace NaHook.Installer
         public static string NormalizeRelative(string value)
         {
             if (String.IsNullOrWhiteSpace(value) || Path.IsPathRooted(value))
-                throw new InvalidDataException("A relative release path is required.");
+                throw new InvalidDataException("Gói cài bị hỏng: thiếu đường dẫn tương đối.");
             var parts = value.Replace('/', '\\').Split('\\');
             foreach (var part in parts)
             {
                 if (part.Length == 0 || part == "." || part == ".." || part.EndsWith(".") ||
                     part.EndsWith(" ") || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
                     Reserved.IsMatch(part))
-                    throw new InvalidDataException("Unsafe release path: " + value);
+                    throw new InvalidDataException("Gói cài bị hỏng, đường dẫn không an toàn: " + value);
             }
             return String.Join("\\", parts);
         }
@@ -157,14 +174,14 @@ namespace NaHook.Installer
         {
             var attributes = Attributes(path);
             if (attributes.HasValue && (attributes.Value & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("Reparse link is not an install target: " + path);
+                throw new IOException("Không cài vào liên kết thư mục (junction/link): " + path);
         }
 
         public static string DirectoryRoot(string value)
         {
             var root = Path.GetFullPath(value);
             if (!Equal(root, Path.GetPathRoot(root))) root = root.TrimEnd('\\', '/');
-            if (!Directory.Exists(root)) throw new DirectoryNotFoundException("Game directory not found: " + root);
+            if (!Directory.Exists(root)) throw new DirectoryNotFoundException("Không tìm thấy thư mục game: " + root);
             RejectDirectoryLinks(root);
             return root;
         }
@@ -180,7 +197,7 @@ namespace NaHook.Installer
             var rights = AddFile;
             while (!Directory.Exists(parent))
             {
-                if (File.Exists(parent)) throw new IOException("Destination parent already exists as a file: " + parent);
+                if (File.Exists(parent)) throw new IOException("Đã có một tệp trùng tên với thư mục cần tạo: " + parent);
                 rights = AddDirectory;
                 parent = Path.GetDirectoryName(parent);
             }
@@ -192,7 +209,7 @@ namespace NaHook.Installer
             var attributes = Attributes(target);
             if (!attributes.HasValue) return;
             if ((attributes.Value & FileAttributes.ReadOnly) != 0)
-                throw new IOException("Installed file is read-only: " + target);
+                throw new IOException("Tệp đã cài đang ở chế độ chỉ đọc (read-only): " + target);
             CheckPermission(target, Delete);
         }
 
@@ -201,7 +218,7 @@ namespace NaHook.Installer
             // Request access to an existing entry without creating or altering it.
             using (var handle = CreateFile(target, access, ShareReadWriteDelete, IntPtr.Zero,
                 OpenExisting, BackupSemantics | OpenReparsePoint, IntPtr.Zero))
-                if (handle.IsInvalid) throw new IOException("Cannot access destination: " + target,
+                if (handle.IsInvalid) throw new IOException("Không có quyền ghi (access denied), hãy chạy bộ cài với quyền quản trị: " + target,
                     new Win32Exception(Marshal.GetLastWin32Error()));
         }
 
@@ -233,7 +250,7 @@ namespace NaHook.Installer
             var basePath = Path.GetFullPath(journalBase);
             var gamePrefix = root.TrimEnd('\\') + "\\";
             if (SafePath.Equal(basePath, root) || basePath.StartsWith(gamePrefix, StringComparison.OrdinalIgnoreCase))
-                throw new IOException("The install journal must be outside the game.");
+                throw new IOException("Nhật ký cài đặt phải nằm ngoài thư mục game.");
             SafePath.RejectDirectoryLinks(basePath);
             Directory.CreateDirectory(basePath);
             SafePath.DirectoryRoot(basePath);
@@ -249,7 +266,11 @@ namespace NaHook.Installer
             using (AcquireLock())
             {
                 var journal = ReadJournal();
-                if (journal == null) return "not_installed";
+                if (journal == null)
+                {
+                    VerifyGame();
+                    return "not_installed";
+                }
                 return journal.phase == "installed" ? "already_installed" : "interrupted";
             }
         }
@@ -262,24 +283,31 @@ namespace NaHook.Installer
                 var journal = ReadJournal();
                 if (journal != null)
                 {
-                    if (journal.phase != "installed") throw new IOException("Installation interrupted. Choose uninstall to roll back.");
+                    if (journal.phase != "installed") throw new IOException("Lần cài trước bị gián đoạn. Bấm Gỡ cài đặt để hoàn tác.");
                     foreach (var file in manifest.files)
-                        VerifyHash(SafePath.Within(root, file.path), file.sha256, "Installed file modified or missing: ");
+                        VerifyHash(SafePath.Within(root, file.path), file.sha256, Text.InstalledModified);
                     return "already_installed";
                 }
 
                 foreach (var file in manifest.files)
                 {
                     var target = SafePath.Within(root, file.path);
-                    if (SafePath.Attributes(target).HasValue) throw new IOException("Destination already exists: " + file.path);
-                    SafePath.CheckDestinationPermission(target);
+                    if (file.replace_sha256 != null)
+                    {
+                        if (!File.Exists(target)) throw new IOException(Text.GameFileMissing + file.path);
+                        VerifyHash(target, file.replace_sha256, Text.GameFileDiffers);
+                        SafePath.CheckDeletePermission(target);
+                        SafePath.CheckDestinationPermission(target);
+                    }
+                    else if (SafePath.Attributes(target).HasValue) throw new IOException(Text.DestinationExists + file.path);
+                    else SafePath.CheckDestinationPermission(target);
                     using (var stream = Open(file))
-                        if (!SafePath.Equal(Hash(stream), file.sha256)) throw new InvalidDataException("Payload checksum mismatch: " + file.path);
+                        if (!SafePath.Equal(Hash(stream), file.sha256)) throw new InvalidDataException(Text.PayloadMismatch + file.path);
                 }
 
                 journal = new InstallJournal {
                     root = root, release = manifest.release_id, phase = "installing",
-                    owned = new List<string>(), directories = new List<string>()
+                    owned = new List<string>(), directories = new List<string>(), backups = new List<string>()
                 };
                 Save(journal);
                 foreach (var file in manifest.files) Apply(file, journal);
@@ -297,14 +325,25 @@ namespace NaHook.Installer
                 if (journal == null) return "not_installed";
                 RecoverPending(journal);
 
+                // Preflight: nothing changes unless every step can complete.
                 foreach (var relative in journal.owned)
                 {
                     var target = SafePath.Within(root, relative);
-                    if (SafePath.Attributes(target).HasValue)
-                    {
-                        VerifyHash(target, FindPayload(relative).sha256, "Installed file modified: ");
-                        SafePath.CheckDeletePermission(target);
-                    }
+                    if (!SafePath.Attributes(target).HasValue) continue;
+                    var payload = FindPayload(relative);
+                    var actual = HashOf(target);
+                    if (!SafePath.Equal(actual, payload.sha256) && !(payload.replace_sha256 != null && SafePath.Equal(actual, payload.replace_sha256)))
+                        throw new IOException(Text.InstalledModified + target);
+                    SafePath.CheckDeletePermission(target);
+                }
+                foreach (var relative in journal.backups)
+                {
+                    var payload = FindPayload(relative);
+                    VerifyHash(BackupPath(relative), payload.replace_sha256, Text.BackupDamaged);
+                    var target = SafePath.Within(root, relative);
+                    if (!journal.owned.Contains(relative) && SafePath.Attributes(target).HasValue &&
+                        !SafePath.Equal(HashOf(target), payload.replace_sha256))
+                        throw new IOException(Text.InstalledModified + target);
                 }
 
                 journal.phase = "removing";
@@ -312,13 +351,30 @@ namespace NaHook.Installer
                 for (int i = journal.owned.Count - 1; i >= 0; i--)
                 {
                     var relative = journal.owned[i];
+                    var payload = FindPayload(relative);
                     var target = SafePath.Within(root, relative);
                     if (SafePath.Attributes(target).HasValue)
                     {
-                        VerifyHash(target, FindPayload(relative).sha256, "Installed file modified: ");
-                        File.Delete(target);
+                        var actual = HashOf(target);
+                        var original = payload.replace_sha256 != null && SafePath.Equal(actual, payload.replace_sha256);
+                        if (!original)
+                        {
+                            if (!SafePath.Equal(actual, payload.sha256)) throw new IOException(Text.InstalledModified + target);
+                            if (payload.replace_sha256 != null) Restore(journal, payload);
+                            else File.Delete(target);
+                        }
                     }
                     journal.owned.RemoveAt(i);
+                    Save(journal);
+                }
+                for (int i = journal.backups.Count - 1; i >= 0; i--)
+                {
+                    var payload = FindPayload(journal.backups[i]);
+                    var target = SafePath.Within(root, payload.path);
+                    if (!SafePath.Attributes(target).HasValue) Restore(journal, payload);
+                    VerifyHash(target, payload.replace_sha256, Text.InstalledModified);
+                    File.Delete(BackupPath(payload.path));
+                    journal.backups.RemoveAt(i);
                     Save(journal);
                 }
                 for (int i = journal.directories.Count - 1; i >= 0; i--)
@@ -335,29 +391,86 @@ namespace NaHook.Installer
             }
         }
 
+        private string BackupPath(string relative)
+        {
+            var directory = Path.Combine(stateDir, "backup");
+            Directory.CreateDirectory(directory);
+            SafePath.RejectLink(directory);
+            var key = Hash(new MemoryStream(Encoding.UTF8.GetBytes(SafePath.NormalizeRelative(relative).ToUpperInvariant())));
+            var filename = Path.Combine(directory, key + ".bak");
+            SafePath.RejectLink(filename);
+            return filename;
+        }
+
+        // Copy the original game file outside the game before it is replaced.
+        private void Backup(PayloadFile file, InstallJournal journal)
+        {
+            if (journal.backups.Contains(file.path)) return;
+            var backup = BackupPath(file.path);
+            var temp = backup + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var input = File.OpenRead(SafePath.Within(root, file.path)))
+                using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    input.CopyTo(output);
+                    output.Flush(true);
+                }
+                VerifyHash(temp, file.replace_sha256, Text.GameFileDiffers);
+                if (File.Exists(backup)) File.Delete(backup);
+                File.Move(temp, backup);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+            journal.backups.Add(file.path);
+            Save(journal);
+        }
+
+        // Put the backed-up original back in place through a staged file in the same folder.
+        private void Restore(InstallJournal journal, PayloadFile file)
+        {
+            var parent = Path.GetDirectoryName(file.path);
+            var name = ".na-hook-" + Guid.NewGuid().ToString("N") + ".tmp";
+            journal.pending = file.path;
+            journal.stage = String.IsNullOrEmpty(parent) ? name : Path.Combine(parent, name);
+            journal.moving = false;
+            Save(journal);
+            var stage = SafePath.Within(root, journal.stage);
+            using (var input = File.OpenRead(BackupPath(file.path)))
+            using (var output = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                input.CopyTo(output);
+                output.Flush(true);
+            }
+            VerifyHash(stage, file.replace_sha256, Text.BackupDamaged);
+            var target = SafePath.Within(root, file.path);
+            if (File.Exists(target)) File.Replace(stage, target, null, true);
+            else File.Move(stage, target);
+            ClearPending(journal);
+        }
+
         private void VerifyGame()
         {
             var game = manifest.fingerprint.executable;
             var executable = SafePath.Within(root, game.path);
-            if (!File.Exists(executable)) throw new IOException("Game executable missing: " + executable);
+            if (!File.Exists(executable)) throw new IOException("Thư mục này không có tệp chạy của game: " + executable);
             using (var reader = new BinaryReader(File.OpenRead(executable)))
             {
                 if (!SafePath.Equal(Hash(reader.BaseStream), game.sha256))
-                    throw new IOException("Game executable version differs from the release: " + executable);
+                    throw new IOException("Phiên bản game khác với bản Việt hóa này (game đã cập nhật?): " + executable);
                 reader.BaseStream.Position = 0;
                 if (reader.BaseStream.Length < 64 || reader.ReadUInt16() != 0x5a4d)
-                    throw new InvalidDataException("Invalid game executable.");
+                    throw new InvalidDataException("Tệp chạy game không hợp lệ.");
                 reader.BaseStream.Position = 60;
                 var offset = reader.ReadUInt32();
                 if (offset < 64 || (long)offset + 26 > reader.BaseStream.Length)
-                    throw new InvalidDataException("Invalid game PE header.");
+                    throw new InvalidDataException("Tệp chạy game không hợp lệ (PE header).");
                 reader.BaseStream.Position = offset;
                 if (reader.ReadUInt32() != 0x00004550 ||
                     reader.ReadUInt16() != (game.bits == 64 ? 0x8664 : 0x014c))
-                    throw new InvalidDataException("Game architecture differs from the release.");
+                    throw new InvalidDataException("Kiến trúc game (32/64-bit) khác với bản Việt hóa.");
                 reader.BaseStream.Position = (long)offset + 24;
                 if (reader.ReadUInt16() != (game.bits == 64 ? 0x020b : 0x010b))
-                    throw new InvalidDataException("Game PE type differs from the release.");
+                    throw new InvalidDataException("Kiểu tệp chạy game khác với bản Việt hóa.");
             }
         }
 
@@ -365,6 +478,7 @@ namespace NaHook.Installer
         {
             var parent = Path.GetDirectoryName(file.path);
             EnsureParent(parent, journal);
+            if (file.replace_sha256 != null) Backup(file, journal);
             journal.pending = file.path;
             var name = ".na-hook-" + Guid.NewGuid().ToString("N") + ".tmp";
             journal.stage = String.IsNullOrEmpty(parent) ? name : Path.Combine(parent, name);
@@ -377,10 +491,12 @@ namespace NaHook.Installer
                 data.CopyTo(output);
                 output.Flush(true);
             }
-            VerifyHash(stage, file.sha256, "Payload checksum mismatch: ");
+            VerifyHash(stage, file.sha256, Text.PayloadMismatch);
             journal.moving = true;
             Save(journal);
-            File.Move(SafePath.Within(root, journal.stage), SafePath.Within(root, file.path));
+            var target = SafePath.Within(root, file.path);
+            if (file.replace_sha256 != null) File.Replace(stage, target, null, true);
+            else File.Move(stage, target);
             journal.owned.Add(file.path);
             ClearPending(journal);
         }
@@ -402,10 +518,13 @@ namespace NaHook.Installer
             var stage = SafePath.Within(root, journal.stage);
             var target = SafePath.Within(root, journal.pending);
             if (SafePath.Attributes(stage).HasValue) File.Delete(stage);
-            else if (journal.moving && SafePath.Attributes(target).HasValue)
+            else if (journal.moving && SafePath.Attributes(target).HasValue && !journal.owned.Contains(journal.pending))
             {
-                VerifyHash(target, FindPayload(journal.pending).sha256, "Interrupted file modified: ");
-                journal.owned.Add(journal.pending);
+                var payload = FindPayload(journal.pending);
+                var actual = HashOf(target);
+                if (SafePath.Equal(actual, payload.sha256)) journal.owned.Add(journal.pending);
+                else if (payload.replace_sha256 == null || !SafePath.Equal(actual, payload.replace_sha256))
+                    throw new IOException(Text.InterruptedModified + target);
             }
             ClearPending(journal);
         }
@@ -421,7 +540,7 @@ namespace NaHook.Installer
         private PayloadFile FindPayload(string relative)
         {
             var file = manifest.files.Find(candidate => SafePath.Equal(candidate.path, relative));
-            if (file == null) throw new InvalidDataException("Unknown journal payload: " + relative);
+            if (file == null) throw new InvalidDataException("Nhật ký cài đặt chứa tệp lạ: " + relative);
             return file;
         }
 
@@ -441,18 +560,22 @@ namespace NaHook.Installer
             if (journal == null || !SafePath.Equal(journal.root, root) || journal.release != manifest.release_id ||
                 journal.owned == null || journal.directories == null ||
                 (journal.phase != "installing" && journal.phase != "installed" && journal.phase != "removing"))
-                throw new InvalidDataException("Journal belongs to another release or is invalid. Use the original installer.");
+                throw new InvalidDataException(Text.JournalInvalid);
+            if (journal.backups == null) journal.backups = new List<string>();
             foreach (var entry in journal.owned) FindPayload(SafePath.NormalizeRelative(entry));
+            foreach (var entry in journal.backups)
+                if (FindPayload(SafePath.NormalizeRelative(entry)).replace_sha256 == null)
+                    throw new InvalidDataException(Text.JournalInvalid);
             foreach (var relative in journal.directories)
                 if (!manifest.files.Any(file => file.path.StartsWith(SafePath.NormalizeRelative(relative) + "\\", StringComparison.OrdinalIgnoreCase)))
-                    throw new InvalidDataException("Unknown journal directory: " + relative);
+                    throw new InvalidDataException("Nhật ký cài đặt chứa thư mục lạ: " + relative);
             if (journal.pending != null)
             {
                 FindPayload(SafePath.NormalizeRelative(journal.pending));
                 journal.stage = SafePath.NormalizeRelative(journal.stage);
                 if (!SafePath.Equal(Path.GetDirectoryName(journal.pending), Path.GetDirectoryName(journal.stage)) ||
                     !Regex.IsMatch(Path.GetFileName(journal.stage), @"\A\.na-hook-[a-f0-9]{32}\.tmp\z"))
-                    throw new InvalidDataException("Invalid staged file in journal.");
+                    throw new InvalidDataException("Nhật ký cài đặt có tệp tạm không hợp lệ.");
             }
             return journal;
         }
@@ -478,7 +601,7 @@ namespace NaHook.Installer
         private Stream Open(PayloadFile file)
         {
             var source = resource(file.resource);
-            if (source == null) throw new InvalidDataException("Missing payload resource: " + file.resource);
+            if (source == null) throw new InvalidDataException("Gói cài bị thiếu dữ liệu: " + file.resource);
             return source;
         }
 
@@ -487,6 +610,11 @@ namespace NaHook.Installer
             if (!File.Exists(file)) throw new IOException(message + file);
             using (var stream = File.OpenRead(file))
                 if (!SafePath.Equal(Hash(stream), expected)) throw new IOException(message + file);
+        }
+
+        private static string HashOf(string file)
+        {
+            using (var stream = File.OpenRead(file)) return Hash(stream);
         }
 
         private static string Hash(Stream stream)

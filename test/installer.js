@@ -27,10 +27,14 @@ try {
   const image = makePeImage(64);
   fs.writeFileSync(path.join(game, "Game.exe"), image);
   fs.writeFileSync(path.join(game, "untouched.txt"), "original");
+  fs.mkdirSync(path.join(game, "data"));
+  const systemJson = path.join(game, "data", "System.json");
+  fs.writeFileSync(systemJson, "original json");
   fs.writeFileSync(fixture, JSON.stringify({
     release_id: "fixture-v1", fingerprint: { executable: { path: "Game.exe", sha256: hash(image), bits: 64 } },
     files: [
       { path: "locale/strings.txt", sha256: hash("translated"), resource: "payload.0" },
+      { path: "data/System.json", sha256: hash("patched json"), resource: "payload.2", replace_sha256: hash("original json") },
       { path: "extra.txt", sha256: hash("extra"), resource: "payload.1" },
     ]
   }));
@@ -43,7 +47,7 @@ try {
     "var embedded = new InstallTransaction(a[0], ReleaseManifest.Parse(reader.ReadToEnd()), package.GetManifestResourceStream, a[2]);",
     "Console.WriteLine(embedded.Install()); return 0; } }",
     "var tx = new InstallTransaction(a[0], ReleaseManifest.Parse(File.ReadAllText(a[1])), delegate(string name) {",
-    "string value = name == \"payload.0\" ? \"translated\" : \"extra\";",
+    "string value = name == \"payload.0\" ? \"translated\" : name == \"payload.2\" ? \"patched json\" : \"extra\";",
     "if (a[3] == \"interrupt\" && name == \"payload.1\" && File.Exists(Path.Combine(a[0], \"locale\", \"strings.txt\"))) throw new IOException(\"simulated interruption\");",
     "return new MemoryStream(Encoding.UTF8.GetBytes(value)); }, a[2]);",
     "Console.WriteLine(a[3] == \"uninstall\" ? tx.Uninstall() : a[3] == \"status\" ? tx.Status() : tx.Install());",
@@ -83,11 +87,24 @@ try {
   fail("interrupt", /simulated interruption/);
   assert.equal(success("status"), "interrupted");
   assert.equal(fs.readFileSync(installed, "utf8"), "translated");
+  assert.equal(fs.readFileSync(systemJson, "utf8"), "patched json");
   assert.equal(success("uninstall"), "removed");
-  assert.deepEqual(fs.readdirSync(game).sort(), ["Game.exe", "untouched.txt"]);
+  assert.equal(fs.readFileSync(systemJson, "utf8"), "original json");
+  assert.deepEqual(fs.readdirSync(game).sort(), ["Game.exe", "data", "untouched.txt"]);
+
+  fs.writeFileSync(systemJson, "modded json");
+  fail("install", /kh[aá]c|differs/i);
+  assert.equal(fs.readFileSync(systemJson, "utf8"), "modded json");
+  assert.equal(fs.existsSync(installed), false);
+  fs.writeFileSync(systemJson, "original json");
 
   assert.equal(success("install"), "installed");
+  assert.equal(fs.readFileSync(systemJson, "utf8"), "patched json");
   assert.equal(success("install"), "already_installed");
+  fs.writeFileSync(systemJson, "user edit");
+  fail("uninstall", /modified/i);
+  assert.equal(fs.readFileSync(systemJson, "utf8"), "user edit");
+  fs.writeFileSync(systemJson, "patched json");
   fs.chmodSync(installed, 0o444);
   try {
     fail("uninstall", /access|read.only/i);
@@ -102,11 +119,14 @@ try {
   fs.writeFileSync(installed, "translated");
   assert.equal(success("uninstall"), "removed");
   assert.equal(success("uninstall"), "not_installed");
-  assert.deepEqual(fs.readdirSync(game).sort(), ["Game.exe", "untouched.txt"]);
+  assert.deepEqual(fs.readdirSync(game).sort(), ["Game.exe", "data", "untouched.txt"]);
   assert.equal(fs.readFileSync(path.join(game, "untouched.txt"), "utf8"), "original");
+  assert.equal(fs.readFileSync(systemJson, "utf8"), "original json");
+  assert.equal(success("status"), "not_installed");
+  fail("status", /game|t[eệ]p/i, path.join(scratch, "outside"));
 
   const installer = path.join(scratch, "fixture-installer.exe");
-  const resourceFiles = ["translated", "extra"].map((value, index) => {
+  const resourceFiles = ["translated", "extra", "patched json"].map((value, index) => {
     const resourceFile = path.join(scratch, "payload." + index);
     fs.writeFileSync(resourceFile, value);
     return resourceFile;
@@ -141,8 +161,10 @@ try {
   assert.equal(runtime.status, 0, runtime.stderr);
   assert.equal(runtime.stdout.trim(), "installed");
   assert.equal(fs.readFileSync(installed, "utf8"), "translated");
+  assert.equal(fs.readFileSync(systemJson, "utf8"), "patched json");
   assert.equal(success("uninstall"), "removed");
-  assert.deepEqual(fs.readdirSync(game).sort(), ["Game.exe", "untouched.txt"]);
+  assert.equal(fs.readFileSync(systemJson, "utf8"), "original json");
+  assert.deepEqual(fs.readdirSync(game).sort(), ["Game.exe", "data", "untouched.txt"]);
   console.log("Installer identity, preflight, junction, interruption, rollback and file ownership checks passed");
 } finally {
   assert.equal(path.dirname(scratch), os.tmpdir());

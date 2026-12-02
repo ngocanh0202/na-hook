@@ -1,4 +1,6 @@
 using System;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
@@ -17,9 +19,10 @@ namespace NaHook.Installer
         private readonly Button uninstall = new Button();
         private readonly Label status = new Label();
         private bool busy;
+        private string pendingAction;
 
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -30,7 +33,16 @@ namespace NaHook.Installer
                 {
                     if (stream == null) throw new InvalidDataException("Gói cài thiếu danh sách tệp.");
                     using (var reader = new StreamReader(stream))
-                        Application.Run(new InstallerForm(assembly, ReleaseManifest.Parse(reader.ReadToEnd())));
+                {
+                    var form = new InstallerForm(assembly, ReleaseManifest.Parse(reader.ReadToEnd()));
+                    // Relaunched with administrator rights: --folder <dir> --action <install|uninstall>
+                    for (var i = 0; i + 1 < args.Length; i += 2)
+                    {
+                        if (args[i] == "--folder") form.gameFolder.Text = args[i + 1];
+                        else if (args[i] == "--action" && (args[i + 1] == "install" || args[i + 1] == "uninstall")) form.pendingAction = args[i + 1];
+                    }
+                    Application.Run(form);
+                }
                 }
             }
             catch (Exception error)
@@ -93,6 +105,10 @@ namespace NaHook.Installer
                 await RunAction("status");
             };
             FormClosing += (sender, args) => { if (busy) args.Cancel = true; };
+            Shown += async (sender, args) => {
+                if (pendingAction != null) await RunAction(pendingAction);
+                else if (gameFolder.Text.Length > 0) await RunAction("status");
+            };
         }
 
         private static void Style(Button button, string label, bool primary)
@@ -157,12 +173,48 @@ namespace NaHook.Installer
             {
                 status.ForeColor = Color.FromArgb(157, 45, 57);
                 status.Text = error.Message;
+                if (action != "status" && AccessDenied(error) && !IsAdministrator() &&
+                    MessageBox.Show(this, "Thư mục game cần quyền quản trị để ghi tệp. Chạy lại bộ cài với quyền Admin?",
+                        "Bộ cài Việt hóa", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                {
+                    busy = false;
+                    if (Relaunch(folder, action)) { Close(); return; }
+                }
             }
             finally
             {
                 busy = false;
                 gameFolder.Enabled = browse.Enabled = install.Enabled = uninstall.Enabled = true;
             }
+        }
+
+        private static bool AccessDenied(Exception error)
+        {
+            for (var e = error; e != null; e = e.InnerException)
+            {
+                if (e is UnauthorizedAccessException) return true;
+                var win32 = e as Win32Exception;
+                if (win32 != null && win32.NativeErrorCode == 5) return true;
+            }
+            return false;
+        }
+
+        private static bool IsAdministrator()
+        {
+            using (var identity = System.Security.Principal.WindowsIdentity.GetCurrent())
+                return new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        }
+
+        private bool Relaunch(string folder, string action)
+        {
+            try
+            {
+                var start = new ProcessStartInfo(Application.ExecutablePath,
+                    "--folder \"" + folder.TrimEnd('\\') + "\" --action " + action) { UseShellExecute = true, Verb = "runas" };
+                Process.Start(start);
+                return true;
+            }
+            catch (Win32Exception) { status.Text = "Đã hủy yêu cầu quyền quản trị."; return false; }
         }
     }
 }
