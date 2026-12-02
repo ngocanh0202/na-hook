@@ -846,7 +846,7 @@ class App{
   }
 
   cmd_fonts(arg){
-    const root=this._resolve(pathArg(arg.replace(/--refresh/g,"")));
+    const root=this._resolve(pathArg(String(arg||"").replace(/--refresh/g,"")));
     if(!fs.existsSync(root)||!fs.statSync(root).isDirectory()) throw new Error("not a directory: "+root);
     const list=fonts.checkFonts(root);
     if(!list.length) console.log(yellow("no .ttf/.otf/.ttc files under ")+root+yellow(" — fonts are packed in engine assets."));

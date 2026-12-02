@@ -92,7 +92,10 @@
         chars: fn("mono_string_chars", "pointer", ["pointer"]),
         length: fn("mono_string_length", "int", ["pointer"]),
         gcNew: fn("mono_gchandle_new", "uint32", ["pointer", "int"]),
-        objClass: fn("mono_object_get_class", "pointer", ["pointer"])
+        objClass: fn("mono_object_get_class", "pointer", ["pointer"]),
+        sig: fn("mono_method_signature", "pointer", ["pointer"]),
+        sigParams: fn("mono_signature_get_params", "pointer", ["pointer", "pointer"]),
+        typeName: fn("mono_type_get_name", "pointer", ["pointer"])
       };
       return !!(api.domain && api.imageLoaded && api.cls && api.method && api.compile && api.newStr);
     }
@@ -137,6 +140,20 @@
   function stringParamOk(m, i) {
     if (rt !== "il2cpp" || !api.paramType || !api.typeName) return true;
     try { var t = api.paramType(m, i || 0); return t.isNull() || api.typeName(t).readUtf8String() === "System.String"; } catch (e) { return true; }
+  }
+
+  // Mono font-overload gate: stringParamOk can't introspect mono (it returns true so set_text is unchanged),
+  // but CreateDynamicFontFromOSFont has (string,int) and (string[],int); a wrong-type arg is an uncatchable AV.
+  // So the font resolution requires POSITIVE confirmation that param i is System.String; any gap fails closed.
+  function monoParamIsString(m, i) {
+    if (rt !== "mono") return true;
+    if (!api.sig || !api.sigParams || !api.typeName) return false;
+    try {
+      var sg = api.sig(m); if (sg.isNull()) return false;
+      var it = Memory.alloc(Process.pointerSize); it.writePointer(ptr(0));
+      for (var j = 0; j <= i; j++) { var t = api.sigParams(sg, it); if (t.isNull()) return false; if (j === i) { var n = api.typeName(t); return !n.isNull() && n.readUtf8String() === "System.String"; } }
+    } catch (e) {}
+    return false;
   }
 
   function textOk(s) { return s !== null && s.length >= 1 && /[A-Za-z\u00C0-\u024F\u0370-\u04FF\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF\uFF21-\uFF5A]/.test(s); }
@@ -349,7 +366,7 @@
           var c = api.cls(i, Memory.allocUtf8String("UnityEngine"), Memory.allocUtf8String("Font"));
           if (c.isNull()) return false;
           var m = api.method(c, Memory.allocUtf8String("CreateDynamicFontFromOSFont"), 2);
-          if (m.isNull() || !stringParamOk(m, 0)) return false;   // skip the string[] overload
+          if (m.isNull() || !stringParamOk(m, 0) || !monoParamIsString(m, 0)) return false;   // skip the string[] overload
           createFontM = m; return true;
         });
         if (!setFontM) {   // param is a Font, so no stringParamOk gate here

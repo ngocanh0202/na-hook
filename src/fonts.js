@@ -139,7 +139,8 @@ function checkPackedFonts(root, { refresh = false } = {}) {
   try {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nahook-fonts-"));
     const outJson = path.join(tmp, "fonts.json");
-    const r = spawnSync(py[0], py.slice(1).concat([path.join(__dirname, "py", "unity_extract.py"), root, outJson, "--fonts", "--out-dir", path.join(tmp, "ttf")]), { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+    const r = spawnSync(py[0], py.slice(1).concat([path.join(__dirname, "py", "unity_extract.py"), root, outJson, "--fonts", "--out-dir", path.join(tmp, "ttf")]), { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: 600000 });
+    if (r.error) return done([], ["packed font scan failed: " + (r.error.code === "ETIMEDOUT" ? "timed out after 10 min" : r.error.message)], false);
     if (r.status === 3) return done([], ["packed fonts skipped: UnityPy not installed (" + py.join(" ") + " -m pip install UnityPy)"], false);
     if (r.status === 4) return done([], []);
     if (r.status !== 0) return done([], ["packed font scan failed: " + (r.stderr || r.stdout || "").trim().slice(0, 300)], false);

@@ -184,6 +184,13 @@ function fakeUnity(kind, opts) {
       mono_string_length: (s) => s.add(16).readS32(),
       mono_gchandle_new: () => 1,
       mono_object_get_class: objClass,
+      mono_method_signature: (m) => m,
+      mono_signature_get_params: (sg, it) => {   // param 0 = declared type, param 1 = int, then end
+        const n = it.readPointer().a, ty = (Object.values(methodPtrs).find((x) => x.a === sg.a) || {}).paramType || "System.String";
+        if (n >= 2) return rt.ptr(0);
+        it.writePointer(rt.ptr(n + 1)); return rt.cstr(n === 0 ? ty : "System.Int32");
+      },
+      mono_type_get_name: (t) => t,
     });
     impls.mono_class_from_name = (img, ns, name) => {
       const asm = img.readUtf8String().slice(4), k = ns.readUtf8String() + "." + name.readUtf8String();
@@ -193,6 +200,7 @@ function fakeUnity(kind, opts) {
     impls.mono_class_get_method_from_name = (cls, name, argc) => getMethod(cls, name, argc);
     impls.mono_runtime_invoke = (m, o, params, exc) => runtimeInvoke(m, o, params, exc);
   }
+  if (opts.noMonoSig) { delete impls.mono_method_signature; delete impls.mono_signature_get_params; delete impls.mono_type_get_name; }
   rt = makeRuntime(opts.exports || [], impls);
   rt.managed = (s) => { const buf = rt.sandbox.Memory.allocUtf16String(s); return newStr(buf, s.length); };
   rt.readManaged = (p) => p.add(20).readUtf16String(p.add(16).readS32());
@@ -427,6 +435,18 @@ for (const kind of ["il2cpp", "mono"]) {
   const ca = ua.component("New Game"); const aa = [ca, ua.managed("New Game"), ua.ptr(0)];
   call(ua.setter("UnityEngine.UI.Text::set_text"), aa);
   ok(ua.fontCreated === 0 && !ua.fontOf(ca) && ua.readManaged(aa[1]) === "Trò chơi mới", "il2cpp: string[] font overload skipped, text still injected");
+  // mono: same overload gap, closed via mono signature introspection
+  const um = fakeUnity("mono", { paramTypes: { "UnityEngine.Font::CreateDynamicFontFromOSFont": "System.String[]" } });
+  run(buildInjectScript({strings:[{key:"New Game",value:"Trò chơi mới"}]},"utf8",true).js, um); um.runTimers(20);
+  const cm = um.component("New Game"); const am = [cm, um.managed("New Game"), um.ptr(0)];
+  call(um.setter("UnityEngine.UI.Text::set_text"), am);
+  ok(um.fontCreated === 0 && !um.fontOf(cm) && um.readManaged(am[1]) === "Trò chơi mới", "mono: string[] font overload skipped, text still injected");
+  // mono without signature APIs: fail closed for the font, text still injected
+  const un = fakeUnity("mono", { noMonoSig: true });
+  run(buildInjectScript({strings:[{key:"New Game",value:"Trò chơi mới"}]},"utf8",true).js, un); un.runTimers(20);
+  const cn = un.component("New Game"); const an = [cn, un.managed("New Game"), un.ptr(0)];
+  call(un.setter("UnityEngine.UI.Text::set_text"), an);
+  ok(!un.fontCreated && !un.fontOf(cn) && un.readManaged(an[1]) === "Trò chơi mới", "mono: no signature APIs -> font fails closed, text still injected");
 }
 
 {
