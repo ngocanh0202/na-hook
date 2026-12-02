@@ -132,9 +132,9 @@
     return out;
   }
 
-  function stringParamOk(m) {
+  function stringParamOk(m, i) {
     if (rt !== "il2cpp" || !api.paramType || !api.typeName) return true;
-    try { var t = api.paramType(m, 0); return t.isNull() || api.typeName(t).readUtf8String() === "System.String"; } catch (e) { return true; }
+    try { var t = api.paramType(m, i || 0); return t.isNull() || api.typeName(t).readUtf8String() === "System.String"; } catch (e) { return true; }
   }
 
   function textOk(s) { return s !== null && s.length >= 1 && /[A-Za-z\u00C0-\u024F\u0370-\u04FF\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF\uFF21-\uFF5A]/.test(s); }
@@ -276,7 +276,7 @@
           var c = api.cls(i, Memory.allocUtf8String("UnityEngine"), Memory.allocUtf8String("Font"));
           if (c.isNull()) return false;
           var m = api.method(c, Memory.allocUtf8String("CreateDynamicFontFromOSFont"), 2);
-          if (m.isNull()) return false;
+          if (m.isNull() || !stringParamOk(m, 0)) return false;   // skip the string[] overload
           createFontM = m; return true;
         });
         if (!setFontM) {   // param is a Font, so no stringParamOk gate here

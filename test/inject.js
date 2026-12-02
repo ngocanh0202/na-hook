@@ -403,6 +403,15 @@ for (const kind of ["il2cpp", "mono"]) {
   }
 }
 
+{
+  // il2cpp: CreateDynamicFontFromOSFont(string[], int) overload must not be used
+  const ua = fakeUnity("il2cpp", { paramTypes: { "UnityEngine.Font::CreateDynamicFontFromOSFont": "System.String[]" } });
+  run(buildInjectScript({strings:[{key:"New Game",value:"Trò chơi mới"}]},"utf8",true).js, ua); ua.runTimers(20);
+  const ca = ua.component("New Game"); const aa = [ca, ua.managed("New Game"), ua.ptr(0)];
+  call(ua.setter("UnityEngine.UI.Text::set_text"), aa);
+  ok(ua.fontCreated === 0 && !ua.fontOf(ca) && ua.readManaged(aa[1]) === "Trò chơi mới", "il2cpp: string[] font overload skipped, text still injected");
+}
+
 // ---- Unreal virtual pak mount (kernel32 hooks) --------------------------------
 {
   const realDir = fs.mkdtempSync(path.join(os.tmpdir(), "nahook-mount-"));
