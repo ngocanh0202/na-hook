@@ -327,7 +327,7 @@ Thủ công:
 
 **Hermes / client MCP khác**: mọi client hỗ trợ transport **stdio** đều dùng cùng cấu hình `command + args` ở trên.
 
-### Tools (31)
+### Tools (40)
 
 | Tool | Ý nghĩa |
 |---|---|
@@ -362,6 +362,14 @@ Thủ công:
 | `unreal_build` {culture?, translation_file?} | Unreal: `.locres` đã dịch → `zz_na-hook_P.pak` (thư mục làm việc) |
 | `unreal_mount` {pak?} | Unreal: mount ảo patch pak (sau `frida_spawn`, trước `frida_resume`) |
 | `native_build` {exe?, translation_file?} | Sinh/làm mới runtime native (launcher + DLL) để chơi không cần Frida |
+| `project_status` {} · `project_refresh` {sources?} | Project đang dùng, game đã gắn, đầu ra; làm mới inventory khi game đổi |
+| `project_extract` {source?, aes_key?, culture?} | Trích chữ vào project: RPG Maker MV/MZ, Ren'Py (.rpyc/.rpa/.rpy), Unity (UnityPy), Unreal (.locres, có key AES), hoặc một file JSON |
+| `patch_build` {font?} | Dựng `release/patch` từ bản dịch đã duyệt: JSON RPG Maker (+ font), `zz_na_hook_vi.rpy` Ren'Py (+ font), `~mods/zz_na-hook_P.pak` Unreal |
+| `proxy_template` {dll?} | Tạo `adapter/`: runtime na-hook dạng DLL proxy (mặc định version.dll) chuyển tiếp mọi export về System32 |
+| `proxy_build` {recipe} | Biên dịch adapter (native: Visual Studio C++; managed: csc) |
+| `proxy_evidence` {file, observed} | Ghi bằng chứng người chơi thử đã thấy chữ dịch (chỉ sau khi người dùng xác nhận) |
+| `proxy_verify` {file} | Đối chiếu DLL với bằng chứng + phiên bản game, chọn để đóng gói |
+| `release_package` {proxy?, icon?} | Tạo bộ cài `release/na-hook-<id>.exe` (chọn thư mục game, Cài đặt / Gỡ cài đặt) |
 
 ### Game inventory (`game_inventory`)
 
@@ -530,6 +538,19 @@ Nếu có nhiều EXE ứng viên, xem phần `exe_candidates` và dùng `na-hoo
 
 Chạy `na-hook translate edit` và mở địa chỉ cục bộ được in ra để dịch. Agent có thể dùng `translation_batch` và gửi `id` cùng `revision` cho `translation_apply`. Khi có DLC, dùng `na-hook project refresh --source '<nguồn-đã-đổi>'` rồi trích xuất lại từng nguồn liên quan.
 
-Với game offline có adapter tương thích, dùng `na-hook proxy build --recipe '<recipe.json>'` hoặc chọn DLL sẵn có. Chạy thử trên game đã chọn và lưu bằng chứng vào `<tên-DLL>.compatibility.json`, rồi chạy `na-hook proxy verify --file '<DLL>'`. Sau khi có dữ liệu trích xuất, `na-hook skill export` in đường dẫn skill để nạp lại trong phiên agent sau.
+Sau khi có dữ liệu trích xuất, `na-hook skill export` in đường dẫn skill để nạp lại trong phiên agent sau.
 
-Chạy `na-hook package --proxy '<DLL>'` trên Windows để tạo bộ cài. Game cần có icon nhúng, hoặc cung cấp một tệp ICO trong project qua `--icon`. Người chơi mở bộ cài, chọn đúng thư mục game và bấm **Cài đặt Việt hóa** hoặc **Gỡ cài đặt**. Xem [cách chạy fixture và kiểm tra bản phát hành](specs/001-game-localization-workflow/quickstart.md).
+### Đóng gói bộ cài Việt hóa cho người chơi
+
+Kết quả cuối là **một file `.exe`** (icon của game): người chơi chọn thư mục game, bấm **Cài đặt Việt hóa** hoặc **Gỡ cài đặt**. Bộ cài kiểm tra đúng phiên bản game (hash exe), chỉ thay file gốc khi file đó khớp bản lúc đóng gói, sao lưu bản gốc ra `%LOCALAPPDATA%\na-hook\installs` và trả lại khi gỡ; gián đoạn giữa chừng vẫn gỡ được. Thư mục game cần quyền ghi (Program Files) thì bộ cài hỏi chạy lại bằng quyền Admin.
+
+| Engine | Lệnh (CLI) | MCP |
+|---|---|---|
+| RPG Maker MV/MZ | `na-hook extract` → dịch → `na-hook patch build [--font vi.ttf]` → `na-hook package` | `project_extract` → `translation_batch`/`translation_apply` → `patch_build` → `release_package` |
+| Ren'Py (cần Python 3) | như trên; patch là `game/zz_na_hook_vi.rpy` | như trên |
+| Unreal (cần repak) | `na-hook extract [--aes-key 0x…] [--culture en]` → dịch → `na-hook patch build` → `na-hook package` | `project_extract {aes_key}` → … → `release_package` |
+| Unity / Lua (dịch lúc chạy) | `na-hook proxy template [--dll version]` → `na-hook proxy build --recipe adapter/recipe.json` → thử DLL trên **bản sao** game → `na-hook proxy evidence --file adapter/version.dll --observed "<chữ đã thấy>"` → `na-hook proxy verify --file adapter/version.dll` → `na-hook package --proxy adapter/version.dll` | `proxy_template` → `proxy_build` → (người thử) → `proxy_evidence` → `proxy_verify` → `release_package {proxy}` |
+
+- `patch build` dựng lại `release/patch/` (mô phỏng thư mục game) từ các dòng đã dịch, bỏ dòng `needs_review`, báo dòng cũ (`stale`) khi game đổi, tin nhắn RPG Maker quá 4 dòng, và font game thiếu chữ Việt. `--font` phải có đủ 134 chữ cái tiếng Việt. File tự thêm tay đặt ở `release/patch-extra/`.
+- `proxy build` biên dịch DLL native bằng Visual Studio C++ (tự tìm qua vswhere). DLL proxy chuyển tiếp mọi export về DLL thật trong System32 và không ghi log/`untranslated.txt` vào thư mục game trừ khi `nahook.cfg` bật `log=1` / `untranslated=1`.
+- Game không có icon nhúng: thêm `--icon <file .ico trong project>`. Xem [cách chạy fixture và kiểm tra bản phát hành](specs/001-game-localization-workflow/quickstart.md).

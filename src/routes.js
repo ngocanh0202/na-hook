@@ -8,13 +8,15 @@ const ROUTES = {
     route: "frida",
     frida: "good: load_hook unity hooks UI text setters through the exported il2cpp_* API (fails only if the game strips/obfuscates those exports)",
     tools: ["na-hook load_hook unity + translate_inject (RAM only, game folder untouched)", "Alternative that ADDS files to the game folder: XUnity.AutoTranslator (BepInEx 6 IL2CPP)"],
-    steps: ["frida_spawn -> load_hook unity -> frida_resume; play through menus/dialogue", "export_translations -> translation_batch / translation_apply -> translate_inject", "Fonts live in assets: if Vietnamese shows boxes, a font override is needed (XUnity OverrideFont / TMP font asset) — not possible without adding files"],
+    steps: ["frida_spawn -> load_hook unity -> frida_resume; play through menus/dialogue", "export_translations -> translation_batch / translation_apply -> translate_inject", "Fonts live in assets: if Vietnamese shows boxes, a font override is needed (XUnity OverrideFont / TMP font asset) — not possible without adding files",
+      "Installer for players: proxy_template -> proxy_build -> human tests the DLL in a copy of the game -> proxy_evidence -> proxy_verify -> release_package proxy=adapter/<dll>"],
   },
   "Unity-Mono": {
     route: "frida",
     frida: "good: load_hook unity hooks UI text setters through the mono_* API",
     tools: ["na-hook load_hook unity + translate_inject (RAM only, game folder untouched)", "Alternative that ADDS files to the game folder: XUnity.AutoTranslator (BepInEx 5)"],
-    steps: ["frida_spawn -> load_hook unity -> frida_resume; play through menus/dialogue", "export_translations -> translation_batch / translation_apply -> translate_inject", "Fonts live in assets: if Vietnamese shows boxes, a font override is needed (XUnity OverrideFont / TMP font asset)"],
+    steps: ["frida_spawn -> load_hook unity -> frida_resume; play through menus/dialogue", "export_translations -> translation_batch / translation_apply -> translate_inject", "Fonts live in assets: if Vietnamese shows boxes, a font override is needed (XUnity OverrideFont / TMP font asset)",
+      "Installer for players: proxy_template -> proxy_build -> human tests the DLL in a copy of the game -> proxy_evidence -> proxy_verify -> release_package proxy=adapter/<dll>"],
   },
   "Unity": {
     route: "files",
@@ -25,8 +27,9 @@ const ROUTES = {
   "Unreal": {
     route: "files",
     frida: "experimental (shipping builds export no FString/FText)",
-    tools: ["FModel or UnrealPak/repak to unpack Content/Paks", "UnrealLocres (or similar) to edit .locres", "UE4SS for runtime mods"],
-    steps: ["Find Content/Localization/Game/<lang>/Game.locres inside the .pak", "Convert .locres to CSV/JSON, translate, convert back", "Repack as a *_P.pak patch in Content/Paks/~mods (load order wins)", "Check the game's font assets support Vietnamese"],
+    tools: ["na-hook project_extract (repak; aes_key for encrypted paks) + patch_build + release_package", "FModel to browse assets", "UE4SS for runtime mods"],
+    steps: ["project_extract (aes_key if the paks are encrypted) unpacks Content/Localization/**/*.locres", "translation_batch / translation_apply -> validate_translations",
+      "patch_build packs zz_na-hook_P.pak for Content/Paks/~mods -> release_package", "Check the game's font assets support Vietnamese (font_check)"],
   },
   "Godot": {
     route: "files",
@@ -37,14 +40,16 @@ const ROUTES = {
   "RPG Maker MV": {
     route: "files",
     frida: "not applicable (NW.js / JavaScript)",
-    tools: ["Any JSON editor / Translator++"],
-    steps: ["Text is in www/data/*.json (Map*.json, CommonEvents.json, Items.json, System.json ...)", "Translate the JSON string values, keep escape codes like \\C[2] \\N[1] \\V[3]", "Fonts: www/fonts/gamefont.css -> a font with Vietnamese glyphs"],
+    tools: ["na-hook project_extract + patch_build + release_package"],
+    steps: ["project_extract: player-visible text of www/data/*.json (messages, choices, database, System terms)", "translation_batch / translation_apply: keep escape codes like \\C[2] \\N[1] \\V[3] \\. \\|; at most 4 lines per message",
+      "patch_build font=<.ttf with Vietnamese> (rewrites www/fonts/gamefont.css) -> release_package"],
   },
   "RPG Maker MZ": {
     route: "files",
     frida: "not applicable (NW.js / JavaScript)",
-    tools: ["Any JSON editor / Translator++"],
-    steps: ["Text is in data/*.json", "Translate string values, keep escape codes like \\C[2] \\N[1]", "Fonts: fonts/ folder + System.json advanced.mainFontFilename"],
+    tools: ["na-hook project_extract + patch_build + release_package"],
+    steps: ["project_extract: player-visible text of data/*.json (messages, speaker names, choices, database, System terms)", "translation_batch / translation_apply: keep escape codes like \\C[2] \\N[1]; at most 4 lines per message",
+      "patch_build font=<.ttf with Vietnamese> (sets System.json advanced.mainFontFilename) -> release_package"],
   },
   "RPG Maker XP/VX/Ace": {
     route: "external_tool",
@@ -55,8 +60,9 @@ const ROUTES = {
   "Ren'Py": {
     route: "files",
     frida: "not useful (Python)",
-    tools: ["unrpa / unrpyc to extract scripts", "Ren'Py SDK 'Generate Translations' (game/tl/<language>/)"],
-    steps: ["Extract .rpa / decompile .rpyc if needed", "Generate a tl/vietnamese translation folder and translate the .rpy files", "Fonts: translate python block setting gui.text_font for the language"],
+    tools: ["na-hook project_extract (reads .rpyc/.rpa/.rpy offline, Python 3) + patch_build + release_package"],
+    steps: ["project_extract: dialogue, menu choices, _() and screen text", "translation_batch / translation_apply: keep {b}{/b} {w=0.5} [player] tags",
+      "patch_build font=<.ttf with Vietnamese> writes game/zz_na_hook_vi.rpy (text filter + font map) -> release_package"],
   },
   "Kirikiri": {
     route: "external_tool",
@@ -68,7 +74,8 @@ const ROUTES = {
     route: "frida_or_native",
     frida: "good when Lua is a separate DLL or exports lua_* (load_hook lua)",
     tools: ["na-hook Frida inject", "na-hook native runtime (native_build: launcher + DLL, no Frida, game folder untouched)"],
-    steps: ["Capture with load_hook lua, export/translate/validate, translate_inject", "For play without Frida: native_build -> build.bat -> play.bat", "Fonts: run font_check; Lua games often ship their own TTF"],
+    steps: ["Capture with load_hook lua, export/translate/validate, translate_inject", "For play without Frida: native_build -> build.bat -> play.bat", "Fonts: run font_check; Lua games often ship their own TTF",
+      "Installer for players: proxy_template -> proxy_build -> human test -> proxy_evidence -> proxy_verify -> release_package proxy=adapter/<dll>"],
   },
   "Native": {
     route: "frida",

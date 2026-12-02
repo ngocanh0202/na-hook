@@ -1,6 +1,6 @@
 ---
 name: game-translation-workflow
-description: "Use when translating an offline Windows game with the na-hook MCP tools: profile the game, capture text with Frida, build and validate translations.json, inject at runtime, iterate on untranslated strings, and apply via Frida or the native launcher (no file is ever written into the game folder); Unity and Unreal (UE4/UE5) supported."
+description: "Use when translating an offline Windows game with the na-hook MCP tools: profile the game, capture text with Frida or extract it from game files (RPG Maker MV/MZ, Ren'Py, Unreal, Unity), build and validate translations.json, inject at runtime or build a translated patch, and package a one-file Vietnamese installer for players; na-hook itself never writes into the game folder."
 ---
 
 # Game Translation Workflow (na-hook MCP)
@@ -20,8 +20,10 @@ Call `game_profile` and read engines, `il2cpp`, runtimes, imports, `main_exe` an
 |---|---|
 | Lua runtime / `lua_*` imports or a Lua DLL | Frida: `load_hook lua`. Without Frida: `native_build` |
 | Unity (Mono or IL2CPP) | Frida: `load_hook unity` (UI text setters + OnEnable for prefab text). Inject works the same way. Nothing is written to the game folder |
-| Unreal (UE4/UE5) | `.locres` pipeline (section 5): unreal_extract / import / build / mount |
-| Godot | Hooks are experimental. Prefer the `.translation` / CSV files in the `.pck` |
+| Unreal (UE4/UE5) | `.locres` pipeline (section 5): unreal_extract / import / build / mount. Installer release: section 8 |
+| RPG Maker MV / MZ | Files, no Frida (section 8): `project_extract` -> translate -> `patch_build` -> `release_package` |
+| Ren'Py | Files, no Frida (section 8): `project_extract` reads .rpyc/.rpa/.rpy offline (Python 3) |
+| Godot | Hooks are experimental. Prefer the `.translation` / CSV files in the `.pck` (GDRE Tools); no na-hook patch builder yet |
 | Unknown | `pe_info` on the exe, `list_files` + `extract_strings` on big data files, then `hook_exports` |
 
 ### Full file map (when you need the whole tree)
@@ -92,6 +94,22 @@ Rules:
 `native_build` generates a launcher + runtime DLL project in the work dir (Unity, Lua, Unreal mount, templates). The user runs `build.bat` once, then `play.bat`. Re-run `native_build` after translation changes. Strings missing at runtime go to `untranslated.txt`: `export_translations {source: "<work dir>/native/64bit/untranslated.txt"}`.
 
 **Never** ask the user to copy files into the game folder; na-hook refuses to write there.
+
+## 8. File-based engines (project mode: RPG Maker MV/MZ, Ren'Py, Unreal)
+
+1. `project_extract` (Unreal: `aes_key` when paks are encrypted, `culture` = the language the game shows). RPG Maker: messages, choices, speaker names, database and System terms only (never notes or scripts). Ren'Py: dialogue, menu choices, `_()` and screen text; existing translations into other languages are skipped.
+2. Translate with the batch loop of step 3 (`translation_batch` / `translation_apply`). Keep RPG Maker codes (`\C[2]`, `\N[1]`, `\.`, `\|`, `\!`) and Ren'Py tags (`{b}{/b}`, `{w=0.5}`, `[player]`). RPG Maker: a message box holds 4 lines; split longer text with `\n` only if the user accepts the overflow warning.
+3. `patch_build` writes `release/patch` (translated files mirroring the game folder). Read the report:
+   - `stale`: the game changed since extraction; run `project_extract` again.
+   - `long_messages`: RPG Maker messages longer than 4 lines.
+   - `game_fonts.advice`: the game's fonts lack Vietnamese letters; ask the user for a .ttf/.otf with Vietnamese support, put it in the project and rerun `patch_build {font}` (fonts missing any of the 134 letters are refused).
+
+## 9. Installer for players (project mode, Windows)
+
+- File-based engines: after `patch_build`, `release_package` -> `release/na-hook-<id>.exe`.
+- Runtime-translated engines (Unity UI text, Lua): `proxy_template` (default version.dll) -> `proxy_build {recipe: "adapter/recipe.json"}` (Visual Studio C++) -> ask the HUMAN to copy the game to a scratch folder, put the DLL + `na-hook-translations.tsv` next to the exe, play and tell you a translated line they saw -> `proxy_evidence {file, observed}` with THEIR words (never invent it) -> `proxy_verify {file}` -> `release_package {proxy: "adapter/<dll>"}`.
+- Both kinds can ship together (`release_package {proxy}` also includes `release/patch`).
+- Give the user `installer_path`. Players run it, pick the game folder and press **Cài đặt Việt hóa**; **Gỡ cài đặt** removes added files and restores every replaced original (backed up outside the game). The installer refuses a different game version (exe hash) and asks for admin rights only when the folder needs them.
 
 ## Keep state
 

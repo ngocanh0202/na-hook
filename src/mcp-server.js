@@ -138,8 +138,10 @@ const TOOLS = [
       dir: { type: "string", description: "Game directory (default: the bound or current game)" },
       exe: { type: "string", description: "Explicit target executable within the game directory" },
     }),
-  T("project_extract", "Extract supported static localization data into the configured project.", {
+  T("project_extract", "Extract supported static localization data into the configured project: RPG Maker MV/MZ data/*.json (player-visible text only), Ren'Py scripts (.rpyc/.rpa/.rpy, needs Python 3), Unity assets (UnityPy), Unreal .locres from paks (repak), or one JSON file.", {
     source: { type: "string", description: "Optional source path relative to the bound game" },
+    aes_key: { type: "string", description: "Unreal: AES key of encrypted paks (0x...)" },
+    culture: { type: "string", description: "Unreal: source culture of the .locres (default en)" },
   }),
   T("scan", "Quick engine/runtime/arch detection for a game directory.", { dir: { type: "string" } }),
   T("list_files", "List files under the game dir sorted by size (to find data files).",
@@ -246,6 +248,27 @@ const TOOLS = [
     "Generate (or refresh) the native runtime project in the work dir: nahook_launch.exe starts the game suspended and loads nahook_rt.dll (MinHook) from the work dir, so the user can play translated without Frida and without any file in the game folder. Covers Unity UI text (IL2CPP/Mono), Lua, and the Unreal patch pak (virtual mount). The human runs build.bat once (Visual Studio C++ or MinGW-w64), then play.bat. Call again after translation changes to refresh the translation table.",
     { exe: { type: "string", description: "Game exe (default: detected main exe)" },
       translation_file: { type: "string", description: "default translations.json (work dir)" } }),
+
+  // ---- release: one installer .exe for players (project mode) ----
+  T("patch_build",
+    "Rebuild <project>/release/patch from reviewed project translations: RPG Maker translated data JSON (+ font swap), Ren'Py game/zz_na_hook_vi.rpy (+ font map), Unreal ~mods/zz_na-hook_P.pak. Files placed by hand in release/patch-extra are added. Reports stale rows (source changed), long RPG Maker messages and game fonts lacking Vietnamese letters.",
+    { font: { type: "string", description: "Project-relative .ttf/.otf/.woff font with Vietnamese letters to bundle (checked: all 134 letters required)" } }),
+  T("proxy_template",
+    "Create <project>/adapter: the na-hook runtime as a proxy DLL (version.dll by default, or the first of winmm/winhttp/dinput8/... the game imports) that forwards every export to the real System32 DLL. For engines translated at runtime (Unity UI text, Lua) in an installer release. Next: proxy_build.",
+    { dll: { type: "string", description: "DLL name to proxy, e.g. version, winmm, winhttp, dinput8 (KnownDLLs refused)" } }),
+  T("proxy_build",
+    "Compile an adapter from a project recipe (adapter/recipe.json from proxy_template). Native adapters need Visual Studio C++ (found through vswhere); managed ones use the .NET Framework csc.exe.",
+    { recipe: { type: "string", description: "Project-relative recipe JSON" } }, ["recipe"]),
+  T("proxy_evidence",
+    "Record that the HUMAN tested the built DLL in a copy of the game and saw translated text. Only call after the user confirms what they saw; never invent it.",
+    { file: { type: "string", description: "Project-relative DLL" }, observed: { type: "string", description: "Translated text the user saw in game" } }, ["file", "observed"]),
+  T("proxy_verify",
+    "Check the DLL against its compatibility evidence and the current game fingerprint, and select it for packaging.",
+    { file: { type: "string", description: "Project-relative DLL" } }, ["file"]),
+  T("release_package",
+    "Build the player installer: release/na-hook-<id>.exe with the game's icon, a folder picker and 'Cài đặt Việt hóa' / 'Gỡ cài đặt' buttons. Ships release/patch files (replaced game files are backed up and restored on uninstall) and, with proxy, the verified DLL + translation table. Windows only.",
+    { proxy: { type: "string", description: "Project-relative verified DLL (omit for a patch-only release)" },
+      icon: { type: "string", description: "Project-relative .ico when the game exe has no icon" } }),
 ];
 
 async function handleTool(app, name, args){
@@ -261,8 +284,18 @@ async function handleTool(app, name, args){
       return result;
     }
     case "project_extract": {
-      const result = await captureText(() => app.projectExtract({ source: args.source }));
+      const result = await captureText(() => app.projectExtract({ source: args.source, aesKey: args.aes_key, culture: args.culture }));
       return result.ok ? { ok: true, data: result.value } : result;
+    }
+    case "patch_build": return { ok: true, data: await app.patchBuild({ font: args.font }) };
+    case "proxy_template": return { ok: true, data: require("./proxy-template").createProxyTemplate(app.requireProject(), { dll: args.dll }) };
+    case "proxy_build": return { ok: true, data: await require("./native-gen").buildProxy(app.requireProject(), need("recipe")) };
+    case "proxy_evidence": return { ok: true, data: require("./proxy-template").writeEvidence(app.requireProject(), need("file"), need("observed")) };
+    case "proxy_verify": return { ok: true, data: require("./release").verifyProxy(app.requireProject(), need("file")) };
+    case "release_package": {
+      const { packageRelease } = require("./package-release");
+      const result = packageRelease(app.requireProject(), args.proxy || null, { icon: args.icon || undefined });
+      return { ok: true, data: { installer_path: result.installer_path, release_id: result.release_id, summary: result.summary, files: result.manifest.files.length } };
     }
     case "scan":         return captureText(() => app.cmd_scan(args.dir ? app._resolve(args.dir) : ""));
     case "list_files":   return captureText(() => app.cmd_files(args.subdir || ""));
@@ -383,7 +416,7 @@ function runMcpServer(){
           protocolVersion,
           capabilities: { tools: { listChanged: false } },
           serverInfo: SERVER_INFO,
-          instructions: "na-hook: translate offline Windows games. Workflow: 1) game_profile (or game_inventory {dir?} when you need the full file map: bounded JSON + cached snapshot, page with offset/limit and filter with kind/extension/name_contains/min_size/sort; refresh=true only when files changed). 2) frida_spawn (or frida_attach) -> load_hook -> frida_resume; ask the HUMAN to play through menus/dialogue, then get_captures. 3) export_translations out_file=translations.json (merges, never loses values). 4) Loop: translation_batch -> translate (keep every tag/placeholder of `key`, follow the glossary, add new names/terms via translation_apply glossary) -> translation_apply (resend rejected entries). Then validate_translations. Run font_check: missing Vietnamese glyphs = boxes in game. 5) translate_inject; ask the human to check in-game; get_captures source=untranslated -> export_translations source=untranslated -> translate -> translate_inject again. 6) Play without Frida: native_build (human runs build.bat once, then play.bat). Unreal: unreal_extract -> unreal_import -> translate -> unreal_build -> unreal_mount (Frida, before frida_resume) or native_build. Nothing is ever written into the game folder; all files live in the work dir. Fonts without Vietnamese glyphs show boxes: report it, then retry translate_inject with font:\"Segoe UI\" (opt-in, RAM-only, Windows, injectable games only). Never use on games with anti-cheat. Elevation: only when the USER explicitly asks, frida_spawn/frida_attach accept elevated:true — a Windows UAC prompt appears, the elevated helper is locked to that one target and exits with the session, and OpenCode/the MCP server stay unelevated; error 740 on an ordinary start means retry with elevated:true after user approval, 1223 means the user declined UAC. Frida status: " + (isFridaOk() ? "ok" : "NOT INSTALLED (static + translation-file + DLL proxy tools still work)") + ".",
+          instructions: "na-hook: translate offline Windows games. Workflow: 1) game_profile (or game_inventory {dir?} when you need the full file map: bounded JSON + cached snapshot, page with offset/limit and filter with kind/extension/name_contains/min_size/sort; refresh=true only when files changed). 2) frida_spawn (or frida_attach) -> load_hook -> frida_resume; ask the HUMAN to play through menus/dialogue, then get_captures. 3) export_translations out_file=translations.json (merges, never loses values). 4) Loop: translation_batch -> translate (keep every tag/placeholder of `key`, follow the glossary, add new names/terms via translation_apply glossary) -> translation_apply (resend rejected entries). Then validate_translations. Run font_check: missing Vietnamese glyphs = boxes in game. 5) translate_inject; ask the human to check in-game; get_captures source=untranslated -> export_translations source=untranslated -> translate -> translate_inject again. 6) Play without Frida: native_build (human runs build.bat once, then play.bat). Unreal: unreal_extract -> unreal_import -> translate -> unreal_build -> unreal_mount (Frida, before frida_resume) or native_build. File-based engines (project mode, no Frida): RPG Maker MV/MZ, Ren'Py, Unreal (aes_key for encrypted paks) -> project_extract -> translation_batch/translation_apply loop -> validate_translations. 7) Installer for players (project mode): patch_build (font: a .ttf with Vietnamese letters when the report says game fonts lack them); for runtime-translated engines (Unity, Lua) also proxy_template -> proxy_build -> ask the HUMAN to test the DLL + na-hook-translations.tsv in a COPY of the game -> proxy_evidence (their observed text) -> proxy_verify; then release_package (proxy optional). Give the user installer_path: players pick the game folder and press Cài đặt Việt hóa; Gỡ cài đặt restores every original file. Nothing is ever written into the game folder; all files live in the work dir. Fonts without Vietnamese glyphs show boxes: report it, then retry translate_inject with font:\"Segoe UI\" (opt-in, RAM-only, Windows, injectable games only). Never use on games with anti-cheat. Elevation: only when the USER explicitly asks, frida_spawn/frida_attach accept elevated:true — a Windows UAC prompt appears, the elevated helper is locked to that one target and exits with the session, and OpenCode/the MCP server stay unelevated; error 740 on an ordinary start means retry with elevated:true after user approval, 1223 means the user declined UAC. Frida status: " + (isFridaOk() ? "ok" : "NOT INSTALLED (static + translation-file + DLL proxy tools still work)") + ".",
         });
       }
       case "notifications/initialized": return; // notification, no response

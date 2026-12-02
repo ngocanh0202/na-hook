@@ -153,14 +153,21 @@
 - **Strings replaced**: {{REPLACED_COUNT}} / {{TOTAL_COUNT}}
 - **Errors**: {{ERROR_COUNT}}
 
-### DLL Proxy (if generated)
-- **Functions proxied**: {{PROXY_FUNCTIONS}}
-- **C++ source**: `{{PROXY_CPP_PATH}}`
-- **Build script**: `{{BUILD_SCRIPT_PATH}}`
-- **Build command**: `{{BUILD_COMMAND}}`
-- **DLL output**: `{{DLL_PATH}}`
-- **Deploy location**: `{{GAME_DIR}}\{{DLL_NAME}}.dll` + `translations.json`
-- **Tested**: {{YES/NO}} — {{TEST_RESULT}}
+### DLL Proxy (runtime-translated engines: Unity UI text, Lua)
+- **Proxied DLL**: {{DLL_NAME}}.dll (`proxy_template {dll}`; exports forwarded to System32)
+- **Recipe**: `adapter/recipe.json` → `proxy_build` (Visual Studio C++)
+- **DLL output**: `adapter/{{DLL_NAME}}.dll`
+- **Human test** (copy of the game + DLL + `na-hook-translations.tsv`): {{YES/NO}} — observed: "{{OBSERVED_TEXT}}"
+- **Evidence / verify**: `proxy_evidence` → `proxy_verify` → {{VERIFY_RESULT}}
+
+### Patch (file-based engines: RPG Maker MV/MZ, Ren'Py, Unreal)
+- **patch_build report**: files {{PATCH_FILES}}, applied {{APPLIED}}, stale {{STALE_COUNT}}, long messages {{LONG_COUNT}}
+- **Font**: {{FONT_FILE}} (all 134 Vietnamese letters) / game fonts advice: {{FONT_ADVICE}}
+
+### Installer
+- **release_package**: `{{INSTALLER_PATH}}` (release id {{RELEASE_ID}})
+- **Added files**: {{ADDED}} · **Replaced files (backed up, restored on uninstall)**: {{REPLACED}}
+- **Tested on a clean copy (install → play → uninstall restores originals)**: {{YES/NO}}
 
 ### Verification Checklist
 - [ ] Main menu text translated
@@ -181,8 +188,9 @@
 | `{{TRANSLATION_JSON}}` | Frida injection source | `{{GAME_DIR}}` |
 | `{{TRANSLATION_CSV}}` | Spreadsheet collaboration | `{{GAME_DIR}}` |
 | `{{TRANSLATION_PO}}` | Crowdin/Weblate import | `{{GAME_DIR}}` |
-| `{{PROXY_DLL}}` | Persistent injection (no Frida) | `{{GAME_DIR}}` |
-| `{{BUILD_SCRIPT}}` | Rebuild DLL proxy | `{{GAME_DIR}}` |
+| `adapter/{{DLL_NAME}}.dll` | Proxy runtime for the installer (Unity/Lua) | project |
+| `release/patch/` | Translated game files (RPG Maker / Ren'Py / Unreal) | project |
+| `release/na-hook-<id>.exe` | **One-file installer for players** (pick game folder → Cài đặt Việt hóa / Gỡ cài đặt) | project |
 | `{{THIS_FILE}}` | Process documentation | `docs/{{GAME_NAME}}-translation-agent.md` |
 
 ---

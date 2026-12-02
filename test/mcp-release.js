@@ -1,0 +1,81 @@
+"use strict";
+// MCP end to end for a file-based engine: RPG Maker MV game -> project_extract ->
+// translation_apply -> patch_build -> release_package (installer .exe), over stdio JSON-RPC.
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const readline = require("node:readline");
+const { makePeImage } = require("./fixtures/pe-images");
+const { initProject } = require("../src/project");
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-mcp-release-"));
+const game = path.join(root, "RPG Game");
+const work = path.join(root, "Project");
+const write = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, data); };
+write(path.join(game, "Game.exe"), makePeImage(64));
+write(path.join(game, "www", "js", "rpg_core.js"), "//");
+write(path.join(game, "www", "data", "System.json"), JSON.stringify({ gameTitle: "Hero Quest", terms: { commands: ["Fight"] } }));
+write(path.join(game, "www", "data", "Map001.json"), JSON.stringify({ displayName: "", events: [null, { pages: [{ list: [
+  { code: 401, indent: 0, parameters: ["Hello there."] }, { code: 0, indent: 0, parameters: [] }] }] }] }));
+fs.mkdirSync(work);
+initProject(work, game, { exe: "Game.exe" });
+
+async function main() {
+  const child = spawn(process.execPath, [path.resolve(__dirname, "../bin/na-hook.js"), "mcp"], {
+    env: { ...process.env, NA_HOOK_DIR: game, NA_HOOK_WORKDIR: work }, stdio: ["pipe", "pipe", "inherit"],
+  });
+  const lines = readline.createInterface({ input: child.stdout });
+  const pending = new Map();
+  lines.on("line", line => { const reply = JSON.parse(line); pending.get(reply.id)?.(reply); });
+  let next = 0;
+  const call = (method, params, timeout = 10000) => new Promise((resolve, reject) => {
+    const id = ++next;
+    const timer = setTimeout(() => reject(new Error("no MCP reply to " + method)), timeout);
+    pending.set(id, reply => { clearTimeout(timer); pending.delete(id); resolve(reply); });
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+  });
+  const tool = async (name, args, timeout) => {
+    const reply = await call("tools/call", { name, arguments: args || {} }, timeout);
+    const result = reply.result;
+    assert.equal(result.isError, false, name + ": " + result.content[0].text);
+    return result.structuredContent ?? JSON.parse(result.content[0].text);
+  };
+  try {
+    await call("initialize", { protocolVersion: "2025-06-18" });
+    const listing = (await call("tools/list", {})).result.tools.map(item => item.name);
+    for (const name of ["patch_build", "proxy_template", "proxy_build", "proxy_evidence", "proxy_verify", "release_package"]) assert.ok(listing.includes(name), name);
+    const init = (await call("initialize", { protocolVersion: "2025-06-18" })).result;
+    assert.match(init.instructions, /7\) Installer for players/);
+
+    const extracted = await tool("project_extract", {});
+    assert.equal(extracted.engine, "RPG Maker MV");
+    const batch = await tool("translation_batch", { limit: 50 });
+    const items = batch.items || batch.data?.items;
+    const vi = { "Hello there.": "Xin chào.", "Hero Quest": "Hành trình", "Fight": "Chiến đấu" };
+    const entries = items.map(item => ({ id: item.id, value: vi[item.key] })).filter(entry => entry.value);
+    assert.equal(entries.length, 3);
+    await tool("translation_apply", { entries, revision: batch.revision });
+
+    const built = await tool("patch_build", {});
+    assert.deepEqual(built.engines[0].files.sort(), ["www/data/Map001.json", "www/data/System.json"]);
+    if (process.platform === "win32") {
+      const icon = Buffer.alloc(70);   // 1x1 32-bit icon: the fixture exe has none embedded
+      icon.writeUInt16LE(1, 2); icon.writeUInt16LE(1, 4); icon[6] = icon[7] = 1; icon.writeUInt16LE(1, 10); icon.writeUInt16LE(32, 12);
+      icon.writeUInt32LE(48, 14); icon.writeUInt32LE(22, 18); icon.writeUInt32LE(40, 22); icon.writeUInt32LE(1, 26); icon.writeUInt32LE(2, 30);
+      icon.writeUInt16LE(1, 34); icon.writeUInt16LE(32, 36); icon.writeUInt32LE(4, 42); icon.writeUInt32LE(0xff36712a, 62);
+      fs.writeFileSync(path.join(work, "game.ico"), icon);
+      const pkg = await tool("release_package", { icon: "game.ico" }, 120000);
+      assert.ok(fs.existsSync(pkg.installer_path), "installer written");
+      assert.deepEqual(pkg.summary.replaced.sort(), ["www/data/Map001.json", "www/data/System.json"]);
+    }
+    assert.deepEqual(fs.readdirSync(game).sort(), ["Game.exe", "www"], "nothing is written into the game");
+    console.log("MCP release flow: tools listed, workflow instructions, RPG Maker extract, translation, patch_build and release_package passed");
+  } finally {
+    child.stdin.end();
+    await new Promise(resolve => child.once("close", resolve));
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => fs.rmSync(root, { recursive: true, force: true }));
