@@ -47,7 +47,7 @@ Available commands:
   /strings <file> [minlen]     Extract ASCII/UTF16 strings from any file
 
   /attach <name|pid> [--elevated]
-                               Attach Frida to a running process (--elevated: UAC helper, offline games only)
+                               Attach Frida to a running process (--elevated: UAC helper)
   /spawn <exe> [args...] [--elevated]
                                Launch a game with Frida injected (paused; --elevated: UAC helper)
   /resume                      Resume a spawned (paused) process

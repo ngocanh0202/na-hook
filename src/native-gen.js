@@ -107,7 +107,7 @@ into the game process. Logs: nahook.log. Strings without translation: untranslat
 (import with: na-hook /export translations.json --from untranslated.txt).
 Translations update: re-run native_build (or /native) after editing translations.json.
 Unity (IL2CPP/Mono) UI text, Lua (lua_tolstring) and Unreal patch paks (virtual mount).
-Do not use on games with anti-cheat.
+Games with anti-cheat may detect the injected DLL and ban the account.
 `));
   const needsBuild = !fs.existsSync(path.join(out, "nahook_rt.dll")) || !fs.existsSync(path.join(out, "nahook_launch.exe"));
   return { outDir: out, files, translations, needsBuild };

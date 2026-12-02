@@ -1,6 +1,6 @@
 # na-hook — Game Translation Toolkit (npm / npx)
 
-CLI và MCP server cho **dịch game Windows offline**. na-hook lưu kết quả khảo sát và bản dịch trong thư mục làm việc riêng. Luồng chạy bản dịch hiện có áp trong RAM. Bộ cài phát hành chỉ ghi vào game khi người chơi chọn cài hoặc gỡ.
+CLI và MCP server cho **dịch game Windows**. na-hook lưu kết quả khảo sát và bản dịch trong thư mục làm việc riêng và **không bao giờ tự ghi vào thư mục game**: khi thử, bản dịch được áp trong RAM; khi phát hành, na-hook đóng gói **một file `.exe` cài đặt** để người chơi tự chọn thư mục game và bấm **Cài đặt Việt hóa** (gỡ được, trả lại tệp gốc).
 
 - **Nhận diện engine/runtime** (Unity Mono/IL2CPP, Unreal UE4/UE5, Godot, RPG Maker, Ren'Py, Kirikiri, Lua, 32/64-bit) + **hướng dịch khuyến nghị** theo engine
 - **Unity (Mono + IL2CPP)**: hook `Text` / `TMP_Text` / `TextMesh` / `TextElement` / `GUIContent` + `OnEnable` (text trong prefab) qua API `mono_*` / `il2cpp_*`; đọc thẳng TextAsset/MonoBehaviour bằng **UnityPy** để dịch trước khi chơi
@@ -8,8 +8,10 @@ CLI và MCP server cho **dịch game Windows offline**. na-hook lưu kết quả
 - **Lua / native**: `lua_tolstring`, `mono_string_new*`, GDI `*W`, export tùy ý
 - **Dịch**: `translations.json` (merge, không mất bản dịch cũ), template cho chuỗi động (`Score: %d` → `Score: 120`), glossary, validate (placeholder sai = lỗi), dịch theo lô cho AI (`translation_batch` / `translation_apply`), CSV / PO
 - **Áp bản dịch**: Frida (`translate_inject`, `na-hook play`) hoặc **runtime native** không cần Frida (`native_build`: launcher + DLL MinHook, nạp DLL từ thư mục làm việc vào tiến trình game)
-- **Kiểm tra font** tiếng Việt (đọc `cmap` TTF/OTF/TTC)
-- **MCP Server** (stdio, 29 tools): Claude, opencode, Cursor, Hermes… điều khiển toàn bộ quy trình
+- **Engine dịch bằng tệp, không cần Frida**: RPG Maker MV/MZ (`data/*.json`), Ren'Py (`.rpyc` / `.rpa` / `.rpy`, đọc offline), Unreal (`.locres`, hỗ trợ khoá AES) → `patch_build` dựng bản vá trong project
+- **Bộ cài cho người chơi** (`release_package`): một file `.exe` chọn thư mục game → Cài đặt / Gỡ cài đặt; kiểm tra đúng phiên bản game, sao lưu và khôi phục tệp gốc. Unity / Lua đi kèm DLL proxy (`proxy_template` → `proxy_build`)
+- **Kiểm tra font** tiếng Việt (đọc `cmap` TTF/OTF/TTC; font đưa vào bản vá phải đủ 134 chữ cái tiếng Việt)
+- **MCP Server** (stdio, 40 tools): Claude, opencode, Codex, Cursor, Hermes… điều khiển toàn bộ quy trình, từ khảo sát đến đóng gói bộ cài
 - **Game inventory** (`game_inventory` MCP tool + `/inventory` REPL): quét game một lần → manifest toàn bộ file (ngoài game folder) → JSON giới hạn + lọc/paging trên snapshot đã cache; dùng để có bức tranh file đầy đủ cho AI agent
 
 ## Cài đặt & chạy
@@ -163,7 +165,7 @@ Hook inject: Unity UI text (`set_text` của `Text`/`TMP_Text`/`TextMesh`/`TextE
 - **UGUI (`UnityEngine.UI.Text`)**: label đã dịch **có chứa dấu tiếng Việt** được đổi typeface sang font OS đã chọn; cỡ chữ, màu, căn lề, style giữ nguyên. Label dịch chỉ gồm ASCII giữ font gốc. Đây là đánh đổi có chủ đích: hiện đúng tiếng Việt, đổi lại các label đó đổi kiểu chữ. Muốn giống giao diện gốc, trỏ `--font` tới font có tiếng Việt gần với font gốc.
 - **TextMeshPro**: thêm font fallback toàn cục để TMP rơi về font OS khi thiếu glyph, **không** đổi font/style chính.
 - Chỉ trong RAM, không ghi gì vào thư mục game; chạy được cả phiên elevated (font được chuyển qua IPC của helper).
-- **Giới hạn**: chỉ Windows; chỉ áp dụng cho game na-hook inject được (**không** áp dụng cho game anti-tamper/online như Reverse 1999 — các game đó hiển thị bản dịch bằng cách khác, dùng font riêng và không bị ô vuông); runtime native không Frida (`native_build`) **chưa** hỗ trợ ghi đè font (chỉ đường inject Frida).
+- **Giới hạn**: chỉ Windows; chỉ áp dụng cho game na-hook inject được (game chặn inject như Reverse 1999 thì không áp dụng — các game đó hiển thị bản dịch bằng cách khác, dùng font riêng và không bị ô vuông); runtime native không Frida (`native_build`) **chưa** hỗ trợ ghi đè font (chỉ đường inject Frida).
 - Tràn khung UI → rút gọn bản dịch (xem cảnh báo của `/validate`).
 
 ### Xuất cho team / cộng đồng
@@ -185,7 +187,7 @@ na-hook profile "C:\Games\X" --json     # JSON thuần (cho AI) — không cần
 ```
 Hoặc trong REPL: `/profile [path] [--json]`.
 
-Hồ sơ gồm: engine (Unity/Unreal/Godot/Electron), IL2CPP hay Mono, runtime (Lua/.NET/V8…), kiến trúc 32/64, tên exe chính, các hàm `lua_*`/`mono*` trong import table, top file data lớn.
+Hồ sơ gồm: engine (Unity/Unreal/Godot/RPG Maker/Ren'Py/Kirikiri/Electron…), IL2CPP hay Mono, runtime (Lua/.NET/V8…), kiến trúc 32/64, tên exe chính, các hàm `lua_*`/`mono*` trong import table, top file data lớn.
 
 ### Bước 2 — Dúi hồ sơ vào AI để được tư vấn đúng game
 Paste JSON + prompt này (ChatGPT/Claude/Gemini… đều được):
@@ -195,7 +197,7 @@ của một game:
 <JSON>
 Hãy cho tôi chuỗi lệnh na-hook CỤ THỂ, đúng thứ tự, để bắt text của game này
 (đối thoại, menu, mô tả vật phẩm). Chỉ dùng các lệnh có thật: /attach,
-/spawn, /resume, /modules, /hook <lua|unity_mono|unreal|godot|generic|auto>,
+/spawn, /resume, /modules, /hook <unity|lua|unity_mono|unreal|godot|generic|tag_detect|auto>,
 /hook_exports <tên,...> [--arg N] [--enc ansi|utf16], /log, /search,
 /dump. Nếu hồ sơ thiếu thông tin thì nói rõ lệnh nào tôi cần chạy thêm để
 bổ sung (vd /pe <file>, /strings <file>).
@@ -215,8 +217,8 @@ fg> /dump en_strings.tsv
 ### Bước 4 — Chưa bắt được gì? Thang leo fallback
 1. `/files` → chọn file data lớn chưa rõ định dạng → `/strings <file> 6` xem có text không.
 2. `/pe <exe>` → đọc import table, tìm hàm lạ (không phải `lua_*`/`mono*`) → `/hook_exports <tên> --arg 1 --enc utf16` thử từng arg/encoding.
-3. Unity **IL2CPP** → Frida khó; chuyển **AssetRipper** dump asset bundle (na-hook vẫn dùng được để xác nhận IL2CPP qua `/profile`).
-4. Game pack text vào file riêng (.pak/.assetbundle) → giải nén bằng tool chuyên dụng, na-hook chỉ phụ trách phần dynamic trong RAM.
+3. Unity mà `/hook unity` báo `NONE` (export `il2cpp_*` bị xoá/làm rối) → đọc asset bằng `/unity_extract`, hoặc dump bằng **AssetRipper**.
+4. Game pack text vào file riêng: RPG Maker MV/MZ, Ren'Py, Unreal → dùng luồng project (`na-hook extract`, xem [Project Việt hóa & bộ cài cho người chơi](#project-việt-hóa--bộ-cài-cho-người-chơi)); định dạng khác → giải nén bằng tool chuyên dụng.
 
 ---
 
@@ -243,16 +245,17 @@ lua_tolstring	Timekeeper, we must go.
 
 ## Engine & Hook hỗ trợ
 
-| Engine / Runtime | Lấy text | Áp bản dịch (RAM) | Không cần Frida (`native_build`) | Ghi chú |
-|---|---|---|---|---|
-| **Unity Mono** | `/hook unity`, `/unity_extract` (UnityPy) | ✅ setters + `OnEnable` | ✅ | API `mono_*` |
-| **Unity IL2CPP** | `/hook unity`, `/unity_extract` (MonoBehaviour cần type tree) | ✅ setters + `OnEnable` | ✅ | API `il2cpp_*` của `GameAssembly.dll` (game xoá/làm rối export thì không dùng được) |
-| **Unreal UE4 / UE5** | `/unreal_extract` → `/unreal_import` (`.locres` trong pak, cần [repak](https://github.com/trumank/repak)) | ✅ patch pak + `/unreal_mount` | ✅ (mount ảo trong DLL) | Pak mã hoá: cần khoá AES (`--aes`). Game bật kiểm tra chữ ký pak có thể từ chối pak lạ |
-| **Lua** (DLL riêng: `lua51.dll`, `xlua.dll`, `tolua.dll`…) | `/hook lua` | ✅ `lua_tolstring` | ✅ | Lua link tĩnh vào exe: `/hook_exports` |
-| **Native / GDI** | `/hook generic`, `/hook_exports` | ✅ `DrawTextW`/`TextOutW`/`ExtTextOutW` | ✖ | |
-| **Godot** | `/hook godot` (thử nghiệm) | ✖ | ✖ | Nên dùng `.translation` / CSV trong `.pck` |
-| **RPG Maker MV/MZ** | dịch thẳng `data/*.json` | – | – | Giữ mã `\C[n]`, `\N[n]` (`/validate` kiểm tra) |
-| **RPG Maker XP/VX/Ace**, **Ren'Py**, **Kirikiri** | tool riêng (Translator++, Ren'Py `tl/`, patch.xp3) | – | – | |
+| Engine / Runtime | Lấy text | Áp bản dịch (RAM) | Không cần Frida (`native_build`) | Bộ cài cho người chơi | Ghi chú |
+|---|---|---|---|---|---|
+| **Unity Mono** | `/hook unity`, `/unity_extract` (UnityPy) | ✅ setters + `OnEnable` | ✅ | ✅ DLL proxy | API `mono_*` |
+| **Unity IL2CPP** | `/hook unity`, `/unity_extract` (MonoBehaviour cần type tree) | ✅ setters + `OnEnable` | ✅ | ✅ DLL proxy | API `il2cpp_*` của `GameAssembly.dll` (game xoá/làm rối export thì không dùng được) |
+| **Unreal UE4 / UE5** | `/unreal_extract` → `/unreal_import`, hoặc `na-hook extract` trong project (`.locres` trong pak, cần [repak](https://github.com/trumank/repak)) | ✅ patch pak + `/unreal_mount` | ✅ (mount ảo trong DLL) | ✅ pak vào `Paks/~mods` | Pak mã hoá: cần khoá AES (`--aes` / `--aes-key`). Game bật kiểm tra chữ ký pak có thể từ chối pak lạ |
+| **Lua** (DLL riêng: `lua51.dll`, `xlua.dll`, `tolua.dll`…) | `/hook lua` | ✅ `lua_tolstring` | ✅ | ✅ DLL proxy | Lua link tĩnh vào exe: `/hook_exports` |
+| **Native / GDI** | `/hook generic`, `/hook_exports` | ✅ `DrawTextW`/`TextOutW`/`ExtTextOutW` | ✖ | ✖ | |
+| **RPG Maker MV/MZ** | `na-hook extract` (lời thoại, lựa chọn, tên người nói, database, thuật ngữ System) | – (không cần) | – | ✅ thay `data/*.json` (+ font) | Giữ mã `\C[n]`, `\N[n]`, `\.`, `\|` (`/validate` kiểm tra); tối đa 4 dòng mỗi hộp thoại |
+| **Ren'Py** | `na-hook extract` (đọc `.rpyc` / `.rpa` / `.rpy` offline, cần Python 3) | – (không cần) | – | ✅ thêm `game/zz_na_hook_vi.rpy` (+ font) | Giữ tag `{b}`, `{w=0.5}`, `[player]` |
+| **Godot** | `/hook godot` (thử nghiệm) | ✖ | ✖ | ✖ | Nên dùng `.translation` / CSV trong `.pck` (GDRE Tools) |
+| **RPG Maker XP/VX/Ace**, **Kirikiri** | tool riêng (Translator++, patch.xp3) | – | – | ✖ | |
 
 `/profile` (MCP `game_profile`) trả thêm `routes` (hướng dịch theo engine + các bước) và `fonts` (độ phủ tiếng Việt).
 
@@ -288,6 +291,63 @@ Spawn bằng Frida → mount (Unreal) → inject → resume; khi tắt game, chu
 **Không cần Frida**: `/native` (MCP `native_build`) sinh project trong `work dir/native/<64|32>bit/`: `nahook_launch.exe` mở game ở trạng thái tạm dừng, nạp `nahook_rt.dll` (MinHook) **từ thư mục làm việc** vào tiến trình rồi cho game chạy. Runtime xử lý Unity (IL2CPP/Mono), Lua, mount ảo Unreal, template; chuỗi chưa dịch ghi vào `untranslated.txt` (nhập lại: `/export translations.json --from untranslated.txt`).
 1. `build.bat` một lần (Visual Studio C++ hoặc MinGW-w64, đúng 32/64-bit của game)
 2. `play.bat` để chơi. Sửa bản dịch → chạy lại `/native` để cập nhật bảng dịch (không cần build lại).
+
+---
+
+## Project Việt hóa & bộ cài cho người chơi
+
+Luồng phát hành: một **thư mục project** riêng giữ dữ liệu trích xuất, bản dịch và bộ cài; thư mục game chỉ được đọc.
+
+### Làm việc từ project
+
+Tạo thư mục project rồi gắn thư mục game một lần:
+
+```powershell
+na-hook project init --game 'D:\Games\Ten Game'
+na-hook project status
+na-hook profile --json
+na-hook inventory --ext json --limit 20
+na-hook extract                                  # tự nhận RPG Maker MV/MZ, Ren'Py, Unity, Unreal
+na-hook extract --source 'Content/Localization/base.json'   # hoặc chỉ định một file nguồn
+```
+
+- Nhiều EXE ứng viên: xem `exe_candidates` rồi chọn bằng `na-hook profile --exe '<đường-dẫn-tương-đối>' --json`. Danh mục tệp: `next_offset` để sang trang, `--refresh` để quét lại.
+- Dịch: `na-hook translate edit` mở trình sửa cục bộ (in ra địa chỉ). Agent dùng `translation_batch` rồi gửi `id` + `revision` cho `translation_apply`.
+- Game có DLC / bản cập nhật: `na-hook project refresh --source '<nguồn-đã-đổi>'` rồi trích xuất lại nguồn đó.
+- `na-hook skill export` in đường dẫn skill riêng của game để nạp lại trong phiên agent sau.
+- Agent (OpenCode, Codex, Claude Code…): cấu hình stdio chạy `na-hook mcp` với `NA_HOOK_WORKDIR` = đường dẫn project. Gọi `project_status` trước để xác nhận đúng game, rồi `game_profile`, `game_inventory`, `project_extract`.
+
+### Đóng gói bộ cài
+
+Kết quả cuối là **một file `release/na-hook-<id>.exe`** (mang icon của game). Người chơi chạy nó, chọn thư mục game, bấm **Cài đặt Việt hóa** hoặc **Gỡ cài đặt**.
+
+| Engine | Lệnh (CLI) | MCP |
+|---|---|---|
+| RPG Maker MV/MZ | `na-hook extract` → dịch → `na-hook patch build [--font vi.ttf]` → `na-hook package` | `project_extract` → `translation_batch`/`translation_apply` → `patch_build` → `release_package` |
+| Ren'Py (cần Python 3) | như trên; bản vá là `game/zz_na_hook_vi.rpy` | như trên |
+| Unreal (cần repak) | `na-hook extract [--aes-key 0x…] [--culture en]` → dịch → `na-hook patch build` → `na-hook package` | `project_extract {aes_key, culture}` → … → `release_package` |
+| Unity / Lua (dịch lúc chạy) | `na-hook proxy template [--dll version]` → `na-hook proxy build --recipe adapter/recipe.json` → thử DLL trên **bản sao** game → `na-hook proxy evidence --file adapter/version.dll --observed "<chữ đã thấy>"` → `na-hook proxy verify --file adapter/version.dll` → `na-hook package --proxy adapter/version.dll` | `proxy_template` → `proxy_build` → (người thử) → `proxy_evidence` → `proxy_verify` → `release_package {proxy}` |
+
+Hai loại có thể đi chung một bộ cài: `package --proxy` cũng đóng gói `release/patch/` nếu có.
+
+**`patch build`**
+- Dựng lại `release/patch/` (cấu trúc giống thư mục game) từ các dòng đã dịch; bỏ dòng `needs_review`.
+- Báo dòng cũ (`stale`, game đã đổi từ lần trích xuất → chạy `extract` lại), tin nhắn RPG Maker quá 4 dòng, và font của game thiếu chữ Việt.
+- `--font`: tệp .ttf/.otf trong project, phải đủ 134 chữ cái tiếng Việt (thiếu là bị từ chối). RPG Maker MV sửa `fonts/gamefont.css`, MZ sửa `System.json`; Ren'Py thay font qua `config.font_replacement_map`.
+- Tệp tự thêm tay: đặt ở `release/patch-extra/` (cùng cấu trúc thư mục game).
+
+**Bộ cài làm gì**
+- Kiểm tra đúng phiên bản game (hash exe); game khác phiên bản thì từ chối.
+- Tệp mới được thêm; tệp có sẵn chỉ bị thay khi còn khớp bản gốc lúc đóng gói. Bản gốc được sao lưu ra `%LOCALAPPDATA%\na-hook\installs` và trả lại khi gỡ.
+- Có nhật ký giao dịch: tắt máy giữa chừng thì lần sau vẫn gỡ / hoàn tác được. Tệp do game tự tạo sau khi cài (ví dụ `.rpyc`) cũng được dọn khi gỡ.
+- Thư mục game cần quyền ghi (Program Files): bộ cài hỏi rồi tự chạy lại với quyền Admin.
+
+**Lưu ý**
+- Khi đóng gói, thư mục game phải đang chứa **bản gốc**: `package` từ chối nếu tệp game giống hệt tệp trong `release/patch` hoặc đã có sẵn tệp do na-hook tạo (dấu hiệu đã thử bản vá trực tiếp vào game).
+- `proxy build` biên dịch DLL native bằng Visual Studio C++ (tự tìm qua vswhere). DLL proxy chuyển tiếp mọi export về DLL thật trong System32 và không ghi log/`untranslated.txt` vào thư mục game trừ khi `nahook.cfg` bật `log=1` / `untranslated=1`.
+- Đường dẫn chuyển tiếp của DLL proxy là đường dẫn tuyệt đối theo thư mục Windows của máy build (thường `C:\Windows`): máy người chơi cài Windows ở chỗ khác sẽ không mở được game với DLL này (gỡ cài đặt là khôi phục).
+- `proxy_evidence` chỉ ghi khi **người** đã thử DLL và xác nhận thấy chữ dịch — agent không được tự điền.
+- Game không có icon nhúng: thêm `--icon <file .ico trong project>`. Xem [cách chạy fixture và kiểm tra bản phát hành](specs/001-game-localization-workflow/quickstart.md).
 
 ---
 
@@ -386,6 +446,8 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 > **Ví dụ Unreal**: *"Dịch game UE5 này"* → `game_profile` → `unreal_extract` → `unreal_import {culture:"en"}` → vòng `translation_batch`/`translation_apply` → `unreal_build` → `frida_spawn` → `unreal_mount` → `frida_resume`.
 >
 > **Ví dụ không cần Frida**: *"Cho tôi bản chơi được không cần Frida"* → `native_build` → bạn chạy `build.bat` rồi `play.bat`.
+>
+> **Ví dụ bộ cài** (project mode, `NA_HOOK_WORKDIR` = project): *"Việt hóa game RPG Maker này và đóng gói bộ cài"* → `project_status` → `project_extract` → vòng `translation_batch`/`translation_apply` → `patch_build` (đọc `stale`, `long_messages`, `game_fonts`) → `release_package` → AI đưa bạn đường dẫn `installer_path`.
 
 ---
 
@@ -394,9 +456,15 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 ```
 bin/na-hook.js, bin/na-hook-mcp.js   # entry CLI / MCP server
 bin/na-hook-helper.js     # entry helper UAC nội bộ (chỉ đọc JSON config, không tương tác)
-src/cli.js                # REPL + lệnh /..., play, work dir (không bao giờ ghi vào thư mục game)
-src/mcp-server.js         # MCP server (stdio, 31 tools)
-src/detect.js, routes.js  # nhận diện engine + hướng dịch theo engine
+src/cli.js                # REPL + lệnh /..., play, project, package (không bao giờ ghi vào thư mục game)
+src/mcp-server.js         # MCP server (stdio, 40 tools)
+src/detect.js, profile.js, routes.js  # nhận diện engine, hồ sơ game, hướng dịch theo engine
+src/project.js, project-translation.js, project-skill.js  # project Việt hóa: gắn game, bản dịch theo id/revision, skill riêng
+src/editor/               # trình sửa bản dịch cục bộ (na-hook translate edit)
+src/rpgmaker.js, renpy.js # RPG Maker MV/MZ, Ren'Py: trích xuất + áp bản dịch vào tệp
+src/patch-build.js        # dựng release/patch (RPG Maker, Ren'Py, Unreal) + kiểm tra font
+src/package-release.js    # manifest + biên dịch bộ cài .exe (csc)
+src/proxy-template.js, release.js  # mẫu DLL proxy (adapter/), bằng chứng thử nghiệm, xác minh DLL + phiên bản game
 src/pe.js, fonts.js       # PE import/export table; cmap TTF/OTF/TTC (font tiếng Việt)
 src/frida-ctrl.js         # Frida: 3 script slot (capture, inject, mount)
 src/inventory.js          # game_inventory: quét 1 lần + cache, manifest ngoài game folder, JSON giới hạn
@@ -407,9 +475,12 @@ src/translate.js          # translations.json: export/merge, CSV/PO/TSV, validat
 src/template-match.js     # template cho chuỗi động (Frida + Node)
 src/unreal.js, locres.js  # Unreal: repak, .locres đọc/ghi (Legacy → Optimized_CityHash64_UTF16), patch pak
 src/native-gen.js         # sinh project runtime native (launcher + DLL)
-src/native/               # nahook_rt.cpp, nahook_launch.cpp, template_match.inc (C++)
+src/native/               # nahook_rt.cpp, nahook_launch.cpp, nahook_proxy.cpp, template_match.inc (C++)
+src/native/installer/     # bộ cài người chơi (C# WinForms): InstallerForm, InstallTransaction, GameIconReader
 src/vendor/minhook/       # MinHook (BSD-2)
 src/py/unity_extract.py   # UnityPy: TextAsset / MonoBehaviour -> chuỗi cần dịch
+src/py/renpy_extract.py   # Ren'Py: đọc .rpyc / .rpa / .rpy (unpickler giới hạn, không chạy code game)
+src/skills/               # skill quy trình cho agent (game-translation-workflow)
 src/hooks/
   unity_text.js           # Unity UI text (IL2CPP + Mono): setters + OnEnable — /hook unity, inject
   unreal_mount.js         # Unreal mount ảo (kernel32/kernelbase file API)
@@ -417,6 +488,8 @@ src/hooks/
   lua.js, unity_mono.js, tag_detect.js, generic.js, unreal.js, godot.js
 test/                     # smoke, translate, inject (Frida/IL2CPP/Mono/kernel32 giả lập), inventory, workflow (+MCP),
                           # unreal (repak giả hoặc thật), unity-extract (Python), native-cpp (C++ vs JS + build MinGW),
+                          # project-*, rpgmaker, renpy, unreal-release, proxy-template, release, installer,
+                          # packaged-release (biên dịch + chạy bộ cài thật), mcp-release (luồng MCP tới bộ cài)
                           # elevated (chạy riêng: node test/elevated.js — protocol/helper/broker/App + UAC launcher giả lập)
 ```
 
@@ -447,9 +520,9 @@ OpenCode / MCP (không admin)
 | `740` / `0x2E4` (start thường) | Game yêu cầu admin → thử lại với `elevated: true` / `--elevated` **sau khi người dùng đồng ý** |
 | `1223` | Người dùng **từ chối UAC** → không có helper nào chạy, không còn config/pipe sót lại; hỏi lại người dùng |
 | `ELEVATED_STARTUP_TIMEOUT` | Helper không kết nối kịp (UAC treo, AV chặn...) → thử lại, kiểm tra prompt UAC |
-| `5` (access denied) | Thiếu privilege hoặc process được bảo vệ — **không** đồng nghĩa cần admin, không gợi ý bypass anti-cheat |
+| `5` (access denied) | Thiếu privilege hoặc process được bảo vệ — **không** đồng nghĩa cần admin |
 
-**Không dùng cho**: game online/anti-cheat, bypass UAC, Windows service/scheduled task, Frida server mở, chạy OpenCode/MCP as Administrator. Cần **cùng tài khoản Windows** qua UAC (nhập credential admin khác chưa được hỗ trợ).
+**Không dùng cho**: bypass UAC, Windows service/scheduled task, Frida server mở, chạy OpenCode/MCP as Administrator. Cần **cùng tài khoản Windows** qua UAC (nhập credential admin khác chưa được hỗ trợ).
 
 **Checklist kiểm chứng thủ công trên Windows** (test Linux chỉ kiểm chứng logic + transport, chưa kiểm chứng UAC thật):
 1. Spawn/attach thường vẫn chạy, không có UAC prompt.
@@ -463,9 +536,10 @@ OpenCode / MCP (không admin)
 
 ## Lưu ý an toàn & giới hạn
 
-- **Không ghi vào thư mục game**: mọi file (bản dịch, dump, pak, project native, log) ở `~/.na-hook/games/<game>` (`NA_HOOK_WORKDIR`); na-hook từ chối ghi vào thư mục game.
-- **Anti-cheat online** (EAC/BattlEye/Vanguard): inject có thể bị chặn/ban — **chỉ dùng cho game offline/single-player**.
-- **Font**: font thiếu chữ tiếng Việt → ô vuông. `/fonts` cho biết font nào thiếu (cả font đóng gói trong asset Unity); thử `--font` (xem Bước 6). Font Unreal chưa được kiểm tra/ghi đè.
+- **Không ghi vào thư mục game**: mọi file (bản dịch, dump, pak, project native, log) ở `~/.na-hook/games/<game>` hoặc thư mục project (`NA_HOOK_WORKDIR`); na-hook từ chối ghi vào thư mục game. Chỉ **bộ cài** ghi vào game, khi người chơi bấm Cài đặt, và gỡ được.
+- **Game online / có anti-cheat** (EAC, BattlEye, Vanguard…): Frida inject, runtime native và DLL proxy có thể bị phát hiện và **khóa tài khoản**. Agent sẽ cảnh báo và hỏi bạn trước khi làm. Đường dịch bằng tệp (bản vá + bộ cài) không đụng vào tiến trình game.
+- **Thử bản vá trên bản sao của game**, không thử trực tiếp vào thư mục game gốc (bộ cài cần thư mục gốc còn nguyên để đóng gói đúng).
+- **Font**: font thiếu chữ tiếng Việt → ô vuông. `/fonts` cho biết font nào thiếu (cả font đóng gói trong asset Unity); thử `--font` (xem Bước 6). RPG Maker / Ren'Py: `patch build --font`. Font Unreal và font Unity trong bộ cài (DLL proxy) chưa được ghi đè.
 - Unity IL2CPP bị làm rối export `il2cpp_*` → hook không tìm được hàm (báo `NONE`).
 - Unreal: pak mã hoá cần khoá AES; game bật kiểm tra chữ ký pak có thể từ chối patch pak.
 - Runtime native: launcher phải cùng kiến trúc với game (project sinh theo 32/64-bit của exe).
@@ -497,9 +571,9 @@ npm update -g na-hook      # cập nhật sau này
 # 1. Sửa code trên main, push lên GitHub
 git add . && git commit -m "feat: ..." && git push origin main
 
-# 2. Tag version mới (semver: v0.4.0, v0.5.0, v1.0.0…)
-git tag v0.4.0
-git push origin v0.4.0
+# 2. Tag version mới (semver, lớn hơn version hiện tại trong package.json)
+git tag vX.Y.Z
+git push origin vX.Y.Z
 
 # → GitHub Actions tự chạy:
 #    - Build na-hook.zip + tạo GitHub Release
@@ -509,49 +583,12 @@ git push origin v0.4.0
 
 > **Workflow:** [`.github/workflows/release.yml`](.github/workflows/release.yml) — push tag `v*.*.*` trigger tự động publish. Không cần cài đặt secret `NPM_TOKEN`, dùng GitHub OIDC + npm Trusted Publishing (native, bảo mật hơn).
 
-### Cách B — GitHub Releases + script cài (đúng kiểu iex/irm bạn hỏi)
+### Cách B — GitHub Releases + script cài (iex/irm)
 
-1. Push repo [`ngocanh0202/na-hook`](https://github.com/ngocanh0202/na-hook) lên GitHub.
-2. Tạo **Release**, đính kèm file `na-hook.zip`.
-3. Chạy:
+Release được workflow tạo khi push tag (kèm `na-hook.zip`). Người dùng chạy:
 ```powershell
 iex (irm https://raw.githubusercontent.com/ngocanh0202/na-hook/main/install.ps1)
 ```
 (macOS/Linux: `curl -fsSL https://raw.githubusercontent.com/ngocanh0202/na-hook/main/install.sh | bash`)
 
 > Script tự tải zip mới nhất từ Release, cài vào thư mục riêng (`%LOCALAPPDATA%\na-hook`, tự kèm frida) và tạo lệnh `na-hook` toàn cục. Chạy lại script = cập nhật.
-### Làm việc từ project Việt hóa
-
-Tạo và mở thư mục project riêng rồi chỉ định thư mục game một lần. Các đầu ra được lưu trong project.
-
-```powershell
-na-hook project init --game 'D:\Games\Ten Game'
-na-hook project status
-na-hook profile --json
-na-hook inventory --ext json --limit 20
-na-hook extract --source 'Content/Localization/base.json'
-```
-
-Nếu có nhiều EXE ứng viên, xem phần `exe_candidates` và dùng `na-hook profile --exe '<đường-dẫn-tương-đối>' --json` để chọn. Dùng `next_offset` để xem trang tiếp theo và `--refresh` khi cần làm mới danh mục.
-
-Để dùng OpenCode hoặc Codex, cấu hình máy chủ stdio chạy `na-hook mcp` và đặt `NA_HOOK_WORKDIR` thành đường dẫn project. Gọi `project_status` để lấy đường dẫn skill khám phá và xác nhận đúng game, rồi dùng `game_profile`, `game_inventory` và `project_extract`. Có thể cho người dùng chỉ định file nguồn khi game có nhiều định dạng.
-
-Chạy `na-hook translate edit` và mở địa chỉ cục bộ được in ra để dịch. Agent có thể dùng `translation_batch` và gửi `id` cùng `revision` cho `translation_apply`. Khi có DLC, dùng `na-hook project refresh --source '<nguồn-đã-đổi>'` rồi trích xuất lại từng nguồn liên quan.
-
-Sau khi có dữ liệu trích xuất, `na-hook skill export` in đường dẫn skill để nạp lại trong phiên agent sau.
-
-### Đóng gói bộ cài Việt hóa cho người chơi
-
-Kết quả cuối là **một file `.exe`** (icon của game): người chơi chọn thư mục game, bấm **Cài đặt Việt hóa** hoặc **Gỡ cài đặt**. Bộ cài kiểm tra đúng phiên bản game (hash exe), chỉ thay file gốc khi file đó khớp bản lúc đóng gói, sao lưu bản gốc ra `%LOCALAPPDATA%\na-hook\installs` và trả lại khi gỡ; gián đoạn giữa chừng vẫn gỡ được. Thư mục game cần quyền ghi (Program Files) thì bộ cài hỏi chạy lại bằng quyền Admin.
-
-| Engine | Lệnh (CLI) | MCP |
-|---|---|---|
-| RPG Maker MV/MZ | `na-hook extract` → dịch → `na-hook patch build [--font vi.ttf]` → `na-hook package` | `project_extract` → `translation_batch`/`translation_apply` → `patch_build` → `release_package` |
-| Ren'Py (cần Python 3) | như trên; patch là `game/zz_na_hook_vi.rpy` | như trên |
-| Unreal (cần repak) | `na-hook extract [--aes-key 0x…] [--culture en]` → dịch → `na-hook patch build` → `na-hook package` | `project_extract {aes_key}` → … → `release_package` |
-| Unity / Lua (dịch lúc chạy) | `na-hook proxy template [--dll version]` → `na-hook proxy build --recipe adapter/recipe.json` → thử DLL trên **bản sao** game → `na-hook proxy evidence --file adapter/version.dll --observed "<chữ đã thấy>"` → `na-hook proxy verify --file adapter/version.dll` → `na-hook package --proxy adapter/version.dll` | `proxy_template` → `proxy_build` → (người thử) → `proxy_evidence` → `proxy_verify` → `release_package {proxy}` |
-
-- `patch build` dựng lại `release/patch/` (mô phỏng thư mục game) từ các dòng đã dịch, bỏ dòng `needs_review`, báo dòng cũ (`stale`) khi game đổi, tin nhắn RPG Maker quá 4 dòng, và font game thiếu chữ Việt. `--font` phải có đủ 134 chữ cái tiếng Việt. File tự thêm tay đặt ở `release/patch-extra/`.
-- `proxy build` biên dịch DLL native bằng Visual Studio C++ (tự tìm qua vswhere). DLL proxy chuyển tiếp mọi export về DLL thật trong System32 và không ghi log/`untranslated.txt` vào thư mục game trừ khi `nahook.cfg` bật `log=1` / `untranslated=1`. Đường dẫn chuyển tiếp là đường dẫn tuyệt đối theo thư mục Windows của máy build (thường `C:\Windows`): máy người chơi cài Windows ở chỗ khác sẽ không mở được game với DLL này (gỡ cài đặt là khôi phục).
-- Gói cài chỉ đúng khi thư mục game đang chứa **bản gốc**: `package` từ chối nếu tệp game giống hệt tệp trong `release/patch` hoặc đã có sẵn tệp do na-hook tạo (dấu hiệu đã thử bản vá trực tiếp vào game).
-- Game không có icon nhúng: thêm `--icon <file .ico trong project>`. Xem [cách chạy fixture và kiểm tra bản phát hành](specs/001-game-localization-workflow/quickstart.md).
