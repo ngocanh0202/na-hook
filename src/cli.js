@@ -230,7 +230,7 @@ class App{
     return {file:path.relative(this.gameDir,filename),...pe.inspectPe(filename)};
   }
 
-  async projectExtract({source}={}){
+  async projectExtract({source,aesKey,culture}={}){
     const project=this.requireProject();
     const filename=this._workOut(project.outputs.translations);
     const profile=await this.getProfile();
@@ -267,8 +267,8 @@ class App{
         {complete:!raw.errors.length && !raw.monobehaviours_without_typetree,adapter:"unity"});
     }else if(!source && profile.engines.includes("Unreal")){
       const raw=projectFiles.withProjectLock(project.root,()=>{
-        this.unrealExtract();
-        return this.unrealImport({raw:true});
+        this.unrealExtract({aesKey:aesKey||process.env.NA_HOOK_AES_KEY||null});
+        return this.unrealImport({raw:true,culture:culture||"en"});
       });
       result=mergeSourceEntries(project,"Content/Paks",raw.map(row=>({locator:row.source_fn,value:row.key})),filename,{adapter:"unreal"});
     }else throw new Error("unsupported extraction source: choose a JSON file inside the game or a supported Unity or Unreal source");
@@ -848,6 +848,11 @@ class App{
   }
   unrealImport({ culture="en", file="translations.json", raw=false }={}){
     const root=path.join(this.workDir,"unreal","extract");
+    if(raw){
+      // remember the source culture for `patch build`
+      const metaFile=path.join(this.workDir,"unreal","extract.json");
+      try{ const meta=JSON.parse(fs.readFileSync(metaFile,"utf8")); meta.culture=culture; fs.writeFileSync(metaFile,JSON.stringify(meta,null,2)); }catch(e){}
+    }
     const out=this._workOut(file);
     const t=new TranslateModule();
     const data=!raw&&fs.existsSync(out)?t.readFile(out):{ metadata:{ tool:"na-hook", created:new Date().toISOString(), language:"", format_version:"1.0", source:"unreal:"+culture }, strings:[] };
@@ -1126,9 +1131,9 @@ async function inventoryCommand(argv){
 }
 
 async function extractCommand(argv){
-  const opts=commandOptions(argv,{values:["source"]});
-  if(opts.source?.length>1 || opts.positional.length) throw new Error("usage: na-hook extract [--source <relative-path>]");
-  console.log(JSON.stringify(await new App().projectExtract({source:opts.source?.[0]}),null,2));
+  const opts=commandOptions(argv,{values:["source","aes-key","culture"]});
+  if(opts.source?.length>1 || opts.positional.length) throw new Error("usage: na-hook extract [--source <relative-path>] [--aes-key <0x...>] [--culture en]");
+  console.log(JSON.stringify(await new App().projectExtract({source:opts.source?.[0],aesKey:opts["aes-key"],culture:opts.culture}),null,2));
   return 0;
 }
 

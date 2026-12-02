@@ -10,6 +10,7 @@ const { TranslateModule } = require("./translate");
 const { patchRoot, generatedPath } = require("./package-release");
 const rpgmaker = require("./rpgmaker");
 const fonts = require("./fonts");
+const unreal = require("./unreal");
 const renpy = require("./renpy");
 
 const FONT_EXT = /\.(ttf|otf|woff2?)$/i;
@@ -112,7 +113,26 @@ function buildRenpy(project, root, bySource, { font } = {}) {
   return report;
 }
 
-const BUILDERS = [buildRpgMaker, buildRenpy];
+// Unreal: translated .locres packed into one patch pak, installed as <Paks>/~mods/zz_na-hook_P.pak
+// (Unreal mounts every pak under Content/Paks; the _P suffix wins over the game's own text).
+function buildUnreal(project, root, bySource) {
+  const paks = unreal.paksDir(project.game_root);
+  if (!paks) return null;
+  const extractRoot = path.join(project.root, "unreal", "extract");
+  if (!fs.existsSync(extractRoot)) return { engine: "Unreal", files: [], applied: 0, note: "run project_extract first (it unpacks the .locres files)" };
+  let meta = {};
+  try { meta = JSON.parse(fs.readFileSync(path.join(project.root, "unreal", "extract.json"), "utf8")); } catch (error) { /* defaults */ }
+  const text = new Map();
+  for (const row of bySource.get("Content/Paks") || []) text.set(row.key, row.value);
+  if (!text.size) return { engine: "Unreal", files: [], applied: 0 };
+  const built = unreal.buildPatch({ workDir: project.root, culture: meta.culture || "en", version: meta.version,
+    translate: source => text.has(source) ? text.get(source) : null });
+  const target = path.relative(project.game_root, paks).split(path.sep).join("/") + "/~mods/" + unreal.PATCH_NAME;
+  return { engine: "Unreal", files: [writePatchFile(root, target, fs.readFileSync(built.pakPath))], applied: built.translated, total: built.total,
+    culture: meta.culture || "en", pak_version: meta.version || "V11" };
+}
+
+const BUILDERS = [buildRpgMaker, buildRenpy, buildUnreal];
 
 /** Rebuild release/patch from the project's translations. */
 function buildPatch(project, options = {}) {
