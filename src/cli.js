@@ -18,11 +18,13 @@ const {flattenMap}=require("./frida-ctrl");
 const inventory=require("./inventory");
 const projectFiles=require("./project");
 const { buildProfile, readProfile }=require("./profile");
-const { mergeJsonSource, mergeSourceEntries, batchProjectTranslations, applyProjectTranslations }=require("./project-translation");
+const { mergeJsonSource, mergeSourceEntries, mergeSources, batchProjectTranslations, applyProjectTranslations }=require("./project-translation");
 const { materializeEditor, startEditor }=require("./editor/server");
 const { exportProjectSkill }=require("./project-skill");
 const { verifyProxy, getVerifiedProxy }=require("./release");
 const { packageRelease }=require("./package-release");
+const { buildPatch }=require("./patch-build");
+const rpgmaker=require("./rpgmaker");
 
 // ---- minimal colour (plain when not a TTY) -------------------------
 const USE_COLOR=process.stdout.isTTY;
@@ -233,7 +235,20 @@ class App{
     const defaultSource="Content/Localization/base.json";
     if(!source && fs.existsSync(this._resolve(defaultSource))) source=defaultSource;
     let result;
-    if(source && path.extname(source).toLowerCase()===".json"){
+    const rpg=rpgmaker.detect(project.game_root);
+    const summarize=(results,extra)=>({...extra,files:results.length,
+      added:results.reduce((n,r)=>n+r.added,0),retained:results.reduce((n,r)=>n+r.retained,0),
+      needs_review:results.reduce((n,r)=>n+r.needs_review,0),revision:results[0]?.revision,translations_path:filename});
+    if(rpg && (!source || source.replace(/\\/g,"/").startsWith(rpg.data+"/"))){
+      // RPG Maker MV/MZ: only player-visible fields and event text (never notes or scripts)
+      let {sources}=rpgmaker.extract(project.game_root);
+      if(source){
+        const wanted=path.relative(project.game_root,this._resolve(source)).split(path.sep).join("/");
+        sources=sources.filter(item=>item.source===wanted);
+        if(!sources.length) throw new Error("not an RPG Maker text data file: "+source);
+      }
+      result=summarize(mergeSources(project,sources,filename,{adapter:"rpgmaker"}),{engine:"RPG Maker "+rpg.kind,source:source||rpg.data});
+    }else if(source && path.extname(source).toLowerCase()===".json"){
       result=mergeJsonSource(project,this._resolve(source),filename);
     }else if(profile.engines.includes("Unity")){
       const raw=projectFiles.withProjectLock(project.root,()=>this.unityExtract({source:source?this._resolve(source):null,raw:true}));
@@ -249,6 +264,12 @@ class App{
       result=mergeSourceEntries(project,"Content/Paks",raw.map(row=>({locator:row.source_fn,value:row.key})),filename,{adapter:"unreal"});
     }else throw new Error("unsupported extraction source: choose a JSON file inside the game or a supported Unity or Unreal source");
     return {...result,editor_path:materializeEditor(project)};
+  }
+
+  /** Rebuild <project>/release/patch (translated game files for the installer). */
+  async patchBuild({font}={}){
+    const project=this.requireProject();
+    return buildPatch(project,{font});
   }
 
   async projectRefresh({sources=[]}={}){
@@ -1102,6 +1123,13 @@ async function extractCommand(argv){
   return 0;
 }
 
+async function patchCommand(argv){
+  const opts=commandOptions(argv.slice(1),{values:["font"]});
+  if(argv[0]!=="build" || opts.positional.length) throw new Error("usage: na-hook patch build [--font <project font file>]");
+  console.log(JSON.stringify(await new App().patchBuild({font:opts.font}),null,2));
+  return 0;
+}
+
 async function releaseCommand(argv){
   const project=new App().requireProject();
   const action=argv[0];
@@ -1127,6 +1155,7 @@ function main(argv){
   if(argv[0]==="inventory") return inventoryCommand(argv.slice(1));
   if(argv[0]==="extract") return extractCommand(argv.slice(1));
   if(["proxy","skill","package"].includes(argv[0])) return releaseCommand(argv);
+  if(argv[0]==="patch") return patchCommand(argv.slice(1));
   if(argv[0]==="translate" && argv[1]==="edit"){
     const project=new App().requireProject();
     return startEditor(project).then(editor=>{ console.log(editor.url); return 0; });

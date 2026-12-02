@@ -15,7 +15,11 @@ const TAG_SOURCES = [
   "\\{[A-Za-z_][A-Za-z0-9_]*\\}",
   "%(?:[0-9]+\\$)?[-+0#]*[0-9]*(?:\\.[0-9]+)?(?:hh|h|ll|l|L|z|j|t)?[diuoxXeEfFgGcsp]",
   "%%",
+  "\\{\\/?[A-Za-z_][A-Za-z0-9_]*=[^{}]*\\}",   // Ren'Py {w=0.5} {color=#f00} {a=url}
+  "\\{\\/[A-Za-z_][A-Za-z0-9_]*\\}",           // Ren'Py closing {/b} {/i}
+  "\\[[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)+(?:![a-z]+)?\\]",   // Ren'Py [player.name] [x!t]
   "\\\\[A-Za-z]{1,2}\\[[0-9A-Za-z_]*\\]",   // RPG Maker style \C[2] \N[1] \V[3]
+  "\\\\[{}.|!><^$G]",                       // RPG Maker \{ \} \. \| \! \> \< \^ \$ \G
   "\\\\[nrt]",
   "\\[\\/?[A-Za-z_][A-Za-z0-9_]*(?:=[^\\]]*)?\\]",
   "<\\/?[A-Za-z][^<>]*>",

@@ -1,0 +1,95 @@
+"use strict";
+// Build <project>/release/patch: translated game files that the installer adds or
+// replaces (see package-release.js). Rebuilt from scratch on every run; files placed
+// by hand in <project>/release/patch-extra are copied in last.
+const fs = require("node:fs");
+const path = require("node:path");
+const { resolveWithin, withProjectLock } = require("./project");
+const { readTranslations } = require("./project-translation");
+const { TranslateModule } = require("./translate");
+const { patchRoot } = require("./package-release");
+const rpgmaker = require("./rpgmaker");
+
+const FONT_EXT = /\.(ttf|otf|woff2?)$/i;
+
+/** Reviewed, non-empty translations grouped by source file: Map(path -> [{locator, key, value}]). */
+function approvedBySource(project) {
+  const data = readTranslations(resolveWithin(project.root, project.outputs.translations));
+  const rows = data.strings.filter(row => row.value && row.source_ref?.path && row.status !== "needs_review" && !row.source_missing);
+  const check = new TranslateModule().validate({ ...data, strings: rows }, { strictTags: true });
+  if (!check.valid) throw new Error("translation validation failed: " + check.errors.slice(0, 20).join(" | "));
+  const map = new Map();
+  for (const row of rows) {
+    const list = map.get(row.source_ref.path) || [];
+    list.push({ locator: row.source_ref.locator, key: row.key, value: row.value });
+    map.set(row.source_ref.path, list);
+  }
+  return map;
+}
+
+function writePatchFile(root, relative, data) {
+  const target = resolveWithin(root, relative);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, data);
+  return relative;
+}
+
+function fontFile(project, font) {
+  if (!font) return null;
+  const file = resolveWithin(project.root, font);
+  if (!FONT_EXT.test(file) || !fs.statSync(file).isFile()) throw new Error("--font must be a .ttf/.otf/.woff/.woff2 file inside the project");
+  return file;
+}
+
+function buildRpgMaker(project, root, bySource, { font } = {}) {
+  const info = rpgmaker.detect(project.game_root);
+  if (!info) return null;
+  const report = { engine: "RPG Maker " + info.kind, files: [], applied: 0, stale: [], long_messages: [] };
+  const docs = new Map();
+  for (const [source, rows] of bySource) {
+    if (!source.startsWith(info.data + "/")) continue;
+    const json = JSON.parse(fs.readFileSync(resolveWithin(project.game_root, source), "utf8").replace(/^﻿/, ""));
+    const result = rpgmaker.applyRows(json, rows);
+    report.applied += result.applied;
+    report.stale.push(...result.stale.map(locator => source + locator));
+    report.long_messages.push(...result.long.map(locator => source + locator));
+    if (result.applied) docs.set(source, json);
+  }
+  const fontPath = fontFile(project, font);
+  if (fontPath) {
+    const name = path.basename(fontPath);
+    report.files.push(writePatchFile(root, info.fonts + "/" + name, fs.readFileSync(fontPath)));
+    if (info.kind === "MV") {
+      const cssFile = path.join(project.game_root, info.css);
+      const original = fs.existsSync(cssFile) ? fs.readFileSync(cssFile, "utf8") : "";
+      report.files.push(writePatchFile(root, info.css, rpgmaker.fontCss(original, name)));
+    } else {
+      const source = info.data + "/System.json";
+      const system = docs.get(source) || JSON.parse(fs.readFileSync(path.join(project.game_root, source), "utf8").replace(/^﻿/, ""));
+      system.advanced = { ...(system.advanced || {}), mainFontFilename: name };
+      docs.set(source, system);
+    }
+    report.font = name;
+  }
+  for (const [source, json] of docs) report.files.push(writePatchFile(root, source, JSON.stringify(json)));
+  return report;
+}
+
+const BUILDERS = [buildRpgMaker];
+
+/** Rebuild release/patch from the project's translations. */
+function buildPatch(project, options = {}) {
+  return withProjectLock(project.root, () => {
+    const root = patchRoot(project);
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.mkdirSync(root, { recursive: true });
+    const bySource = approvedBySource(project);
+    const reports = BUILDERS.map(build => build(project, root, bySource, options)).filter(Boolean);
+    const extra = resolveWithin(project.root, path.join(project.outputs.release, "patch-extra"));
+    if (fs.existsSync(extra)) fs.cpSync(extra, root, { recursive: true });
+    if (!reports.length && !fs.readdirSync(root).length) throw new Error("no patch builder supports this game (RPG Maker MV/MZ, Ren'Py, Unreal, Godot) and release/patch-extra is empty");
+    return { patch_dir: root, engines: reports };
+  });
+}
+
+module.exports = { buildPatch, approvedBySource, BUILDERS };
