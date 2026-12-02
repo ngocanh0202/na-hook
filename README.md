@@ -77,10 +77,10 @@ fg> /help
 |---|---|
 | `/export <file> [--from captures\|untranslated\|<tr.json>] [--lang vi]` | `.json`: tạo/mở rộng file dịch (**merge**, giữ nguyên `value` đã dịch). `.csv` / `.po`: cho người dịch. `.tsv`: bảng dịch của runtime native (cần `--from <tr.json>`); `--from` nhận cả `untranslated.txt` |
 | `/validate <tr.json>` | Kiểm tra placeholder/tag, key trùng, tiến độ dịch |
-| `/inject <tr.json> [utf8\|utf16]` | Validate rồi inject (Frida). Hook capture vẫn chạy song song |
+| `/inject <tr.json> [utf8\|utf16] [--font "<tên font OS>"] [--no-tmp]` | Validate rồi inject (Frida). Hook capture vẫn chạy song song. `--font`: bật (tuỳ chọn) ghi đè font tiếng Việt lúc chạy, xem "Font tiếng Việt" bên dưới |
 | `/translate <tr.json>` | = `/inject <file> utf8` |
 | `/untranslated [n]` | Chuỗi game đã hiển thị trong lúc inject nhưng chưa có bản dịch |
-| `/fonts [dir]` | Kiểm tra font .ttf/.otf/.ttc của game có đủ 134 chữ cái tiếng Việt không |
+| `/fonts [dir] [--refresh]` | Kiểm tra font của game có đủ 134 chữ cái tiếng Việt không: font rời .ttf/.otf/.ttc **và** font đóng gói trong asset Unity (cần Python + UnityPy). `--refresh` quét lại |
 | `/unity_extract [path]` | Unity: đọc text từ asset (UnityPy) → `translations.json` |
 | `/unreal_extract [--aes KEY]` · `/unreal_import [culture]` · `/unreal_build [culture]` · `/unreal_mount` | Unreal: `.locres` → dịch → patch pak → mount ảo |
 | `/native [--exe X] [--tr tr.json]` | Sinh runtime native (launcher + DLL) — chơi không cần Frida |
@@ -153,7 +153,17 @@ fg> /export translations.json --from untranslated
 Hook inject: Unity UI text (`set_text` của `Text`/`TMP_Text`/`TextMesh`/`TextElement`/`GUIContent` + `OnEnable` cho text có sẵn trong prefab, IL2CPP và Mono), `lua_tolstring` (cập nhật cả `*len`), `mono_string_new`, `mono_string_new_len`, `DrawTextW` / `TextOutW` / `ExtTextOutW` (bản `*A` chỉ nhận bản dịch thuần ASCII). Tất cả chỉ trong RAM — thư mục game không bị thêm/sửa file nào.
 
 ### Bước 6 — Kiểm tra trong game
-- Chữ hiện ô vuông → font không có glyph tiếng Việt. Chạy `/fonts` (MCP `font_check`): liệt kê font thiếu chữ nào và cách thay theo engine. na-hook không tự sửa font.
+- Chữ hiện ô vuông → font không có glyph tiếng Việt. Chạy `/fonts` (MCP `font_check`): liệt kê font thiếu chữ nào và cách thay theo engine. Sau đó thử inject lại với `--font` (xem dưới).
+
+#### Font tiếng Việt (tuỳ chọn, chỉ RAM)
+
+**Kiểm tra (`/fonts`, `font_check`)** — kiểm tra offline thuần (không cần Frida, không cần chạy game). Ngoài font rời, còn đọc font đóng gói trong asset Unity: font TTF nhúng và font asset TextMeshPro có số liệu độ phủ thật; font động (chỉ ghi tên font OS) và font bitmap được báo là "không kiểm chứng được offline". Cần Python + UnityPy (không có thì chỉ kiểm tra font rời). Kết quả cache theo thư mục game; `--refresh` (CLI) / `refresh:true` (MCP) để quét lại.
+
+**Ghi đè font lúc chạy** — mặc định **TẮT**. Bật bằng `/inject <tr.json> --font "Segoe UI"` (MCP: `translate_inject` với `font: "Segoe UI"`; font mặc định là Segoe UI). `--no-tmp` (MCP `font_tmp:false`) tắt phần TextMeshPro.
+- **UGUI (`UnityEngine.UI.Text`)**: label đã dịch **có chứa dấu tiếng Việt** được đổi typeface sang font OS đã chọn; cỡ chữ, màu, căn lề, style giữ nguyên. Label dịch chỉ gồm ASCII giữ font gốc. Đây là đánh đổi có chủ đích: hiện đúng tiếng Việt, đổi lại các label đó đổi kiểu chữ. Muốn giống giao diện gốc, trỏ `--font` tới font có tiếng Việt gần với font gốc.
+- **TextMeshPro**: thêm font fallback toàn cục để TMP rơi về font OS khi thiếu glyph, **không** đổi font/style chính.
+- Chỉ trong RAM, không ghi gì vào thư mục game; chạy được cả phiên elevated (font được chuyển qua IPC của helper).
+- **Giới hạn**: chỉ Windows; chỉ áp dụng cho game na-hook inject được (**không** áp dụng cho game anti-tamper/online như Reverse 1999 — các game đó hiển thị bản dịch bằng cách khác, dùng font riêng và không bị ô vuông); runtime native không Frida (`native_build`) **chưa** hỗ trợ ghi đè font (chỉ đường inject Frida).
 - Tràn khung UI → rút gọn bản dịch (xem cảnh báo của `/validate`).
 
 ### Xuất cho team / cộng đồng
@@ -343,9 +353,9 @@ Thủ công:
 | `translation_batch` {translation_file, limit?, offset?, only?} | Lô entry cần dịch (JSON) kèm ngữ cảnh câu trước/sau, tag bắt buộc, thuật ngữ glossary, gợi ý độ dài |
 | `translation_apply` {translation_file, entries, glossary?} | Ghi bản dịch vào file (client không ghi file được vẫn dùng được); entry sai placeholder bị **từ chối** và báo lại; glossary được lưu trong file và kiểm tra trên mọi entry |
 | `translate_get_info` {translation_file} | Alias của `validate_translations` |
-| `translate_inject` {translation_file} | Validate + inject (Frida); gọi lại để nạp bản dịch mới |
+| `translate_inject` {translation_file, font?, font_tmp?} | Validate + inject (Frida); gọi lại để nạp bản dịch mới. `font`: bật ghi đè font tiếng Việt (RAM-only, Windows, game inject được); `font_tmp:false` tắt phần TMP |
 | `translate_list_hooks` {} | Liệt kê hook capture |
-| `font_check` {dir?} | Độ phủ chữ tiếng Việt của font trong thư mục game |
+| `font_check` {dir?, refresh?} | Độ phủ chữ tiếng Việt của font trong thư mục game (font rời + font đóng gói trong asset Unity; cần UnityPy); `refresh:true` quét lại |
 | `unity_extract` {path?, translation_file?} | Unity: đọc TextAsset/MonoBehaviour bằng UnityPy → merge vào `translations.json` |
 | `unreal_extract` {aes_key?} | Unreal: tách `.locres` từ pak (repak) vào thư mục làm việc |
 | `unreal_import` {culture?, translation_file?} | Unreal: `.locres` của một culture → `translations.json` |
@@ -447,7 +457,7 @@ OpenCode / MCP (không admin)
 
 - **Không ghi vào thư mục game**: mọi file (bản dịch, dump, pak, project native, log) ở `~/.na-hook/games/<game>` (`NA_HOOK_WORKDIR`); na-hook từ chối ghi vào thư mục game.
 - **Anti-cheat online** (EAC/BattlEye/Vanguard): inject có thể bị chặn/ban — **chỉ dùng cho game offline/single-player**.
-- **Font**: font thiếu chữ tiếng Việt → ô vuông. `/fonts` cho biết font rời nào thiếu; font nằm trong asset (Unity/Unreal) cần mod riêng.
+- **Font**: font thiếu chữ tiếng Việt → ô vuông. `/fonts` cho biết font nào thiếu (cả font đóng gói trong asset Unity); thử `--font` (xem Bước 6). Font Unreal chưa được kiểm tra/ghi đè.
 - Unity IL2CPP bị làm rối export `il2cpp_*` → hook không tìm được hàm (báo `NONE`).
 - Unreal: pak mã hoá cần khoá AES; game bật kiểm tra chữ ký pak có thể từ chối patch pak.
 - Runtime native: launcher phải cùng kiến trúc với game (project sinh theo 32/64-bit của exe).

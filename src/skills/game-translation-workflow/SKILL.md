@@ -71,7 +71,7 @@ Rules:
 
 0. `font_check`: if fonts lack Vietnamese letters, tell the user before testing (boxes in game) and relay the advice.
 1. `translate_inject {translation_file}` (validates first; refuses on errors)
-2. Ask the user to check in game. Report: boxes instead of letters = font lacks Vietnamese glyphs (na-hook cannot fix fonts); cut-off text = shorten.
+2. Ask the user to check in game. Report: boxes instead of letters = font lacks Vietnamese glyphs: re-run `translate_inject {translation_file, font: "Segoe UI"}` (opt-in; UGUI labels containing diacritics get that OS typeface, TextMeshPro gets a global fallback; `font_tmp: false` skips TMP). RAM-only, Windows, games na-hook can inject into only; not applied by `native_build`. Tell the user UGUI labels change typeface; a Vietnamese-capable font close to the original looks best. Cut-off text = shorten.
 3. `get_captures {source: "untranslated"}` lists strings shown since injection that have no translation.
 4. `export_translations {out_file: "translations.json", source: "untranslated"}`, translate, validate, `translate_inject` again (reloads in place; capture hook keeps running).
 
