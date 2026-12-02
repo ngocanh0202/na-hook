@@ -25,6 +25,7 @@ const { verifyProxy, getVerifiedProxy }=require("./release");
 const { packageRelease }=require("./package-release");
 const { buildPatch }=require("./patch-build");
 const rpgmaker=require("./rpgmaker");
+const renpy=require("./renpy");
 
 // ---- minimal colour (plain when not a TTY) -------------------------
 const USE_COLOR=process.stdout.isTTY;
@@ -248,6 +249,13 @@ class App{
         if(!sources.length) throw new Error("not an RPG Maker text data file: "+source);
       }
       result=summarize(mergeSources(project,sources,filename,{adapter:"rpgmaker"}),{engine:"RPG Maker "+rpg.kind,source:source||rpg.data});
+    }else if(!source && renpy.detect(project.game_root)){
+      // Ren'Py: compiled scripts (.rpyc, loose or in .rpa) read offline by a sandboxed unpickler
+      const raw=projectFiles.withProjectLock(project.root,()=>renpy.extract(this._python(),project.game_root,this._workOut(path.join("renpy","extract.json"))));
+      const sources=renpy.toSources(raw);
+      if(!sources.length) throw new Error("no Ren'Py text found"+(raw.errors.length?": "+raw.errors.slice(0,5).join(" | "):""));
+      result=summarize(mergeSources(project,sources,filename,{adapter:"renpy",complete:!raw.errors.length}),
+        {engine:"Ren'Py",source:"game",scripts:raw.files,errors:raw.errors.slice(0,50)});
     }else if(source && path.extname(source).toLowerCase()===".json"){
       result=mergeJsonSource(project,this._resolve(source),filename);
     }else if(profile.engines.includes("Unity")){

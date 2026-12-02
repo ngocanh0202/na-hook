@@ -4,11 +4,12 @@
 // by hand in <project>/release/patch-extra are copied in last.
 const fs = require("node:fs");
 const path = require("node:path");
-const { resolveWithin, withProjectLock } = require("./project");
+const { resolveWithin, withProjectLock, writeJsonAtomic } = require("./project");
 const { readTranslations } = require("./project-translation");
 const { TranslateModule } = require("./translate");
-const { patchRoot } = require("./package-release");
+const { patchRoot, generatedPath } = require("./package-release");
 const rpgmaker = require("./rpgmaker");
+const renpy = require("./renpy");
 
 const FONT_EXT = /\.(ttf|otf|woff2?)$/i;
 
@@ -75,7 +76,24 @@ function buildRpgMaker(project, root, bySource, { font } = {}) {
   return report;
 }
 
-const BUILDERS = [buildRpgMaker];
+function buildRenpy(project, root, bySource, { font } = {}) {
+  if (!renpy.detect(project.game_root)) return null;
+  const rows = [];
+  for (const [source, list] of bySource) if (source.startsWith("game/")) rows.push(...list);
+  const fontPath = fontFile(project, font);
+  if (!rows.length && !fontPath) return { engine: "Ren'Py", files: [], applied: 0 };
+  const report = { engine: "Ren'Py", files: [], applied: rows.length, generated: renpy.GENERATED };
+  let fontName = null;
+  if (fontPath) {
+    fontName = "na_hook_vi" + path.extname(fontPath).toLowerCase();
+    report.files.push(writePatchFile(root, "game/" + fontName, fs.readFileSync(fontPath)));
+    report.font = fontName;
+  }
+  report.files.push(writePatchFile(root, renpy.SCRIPT, renpy.script(rows, fontName)));
+  return report;
+}
+
+const BUILDERS = [buildRpgMaker, buildRenpy];
 
 /** Rebuild release/patch from the project's translations. */
 function buildPatch(project, options = {}) {
@@ -88,7 +106,9 @@ function buildPatch(project, options = {}) {
     const extra = resolveWithin(project.root, path.join(project.outputs.release, "patch-extra"));
     if (fs.existsSync(extra)) fs.cpSync(extra, root, { recursive: true });
     if (!reports.length && !fs.readdirSync(root).length) throw new Error("no patch builder supports this game (RPG Maker MV/MZ, Ren'Py, Unreal, Godot) and release/patch-extra is empty");
-    return { patch_dir: root, engines: reports };
+    const generated = [...new Set(reports.flatMap(report => report.generated || []))];
+    writeJsonAtomic(generatedPath(project), { schema_version: 1, generated });
+    return { patch_dir: root, engines: reports, generated };
   });
 }
 

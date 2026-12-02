@@ -36,7 +36,8 @@ try {
       { path: "locale/strings.txt", sha256: hash("translated"), resource: "payload.0" },
       { path: "data/System.json", sha256: hash("patched json"), resource: "payload.2", replace_sha256: hash("original json") },
       { path: "extra.txt", sha256: hash("extra"), resource: "payload.1" },
-    ]
+    ],
+    generated: ["locale/strings.cache"],
   }));
   const fixturePath = path.join(scratch, "Harness.cs");
   fs.writeFileSync(fixturePath, [
@@ -98,7 +99,12 @@ try {
   assert.equal(fs.existsSync(installed), false);
   fs.writeFileSync(systemJson, "original json");
 
+  fs.mkdirSync(path.join(game, "locale"));
+  fs.writeFileSync(path.join(game, "locale", "strings.cache"), "stale");
+  fail("install", /exists/i);
+  fs.rmSync(path.join(game, "locale"), { recursive: true });
   assert.equal(success("install"), "installed");
+  fs.writeFileSync(path.join(game, "locale", "strings.cache"), "created by the game");
   assert.equal(fs.readFileSync(systemJson, "utf8"), "patched json");
   assert.equal(success("install"), "already_installed");
   fs.writeFileSync(systemJson, "user edit");

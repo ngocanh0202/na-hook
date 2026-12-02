@@ -17,6 +17,19 @@ const MAX_PATCH_BYTES = 1024 * 1024 * 1024;
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const slash = p => p.split(path.sep).join("/");
 
+/** release/patch.json: files the game creates from patch files (e.g. Ren'Py .rpyc), removed on uninstall. */
+function generatedPath(project) {
+  return resolveWithin(project.root, path.join(project.outputs.release, "patch.json"));
+}
+
+function readGenerated(project) {
+  const file = generatedPath(project);
+  if (!fs.existsSync(file)) return [];
+  const data = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (!Array.isArray(data.generated) || data.generated.some(item => typeof item !== "string")) throw new Error("invalid " + file);
+  return data.generated;
+}
+
 function patchRoot(project) {
   return resolveWithin(project.root, path.join(project.outputs.release, PATCH_DIR));
 }
@@ -86,11 +99,13 @@ function prepareRelease(project, verified, patch = collectPatch(project)) {
     seen.add(key);
   }
   const fingerprint = verified ? verified.fingerprint : gameFingerprint(project);
+  const generated = patch.length ? readGenerated(project).filter(item => !seen.has(item.toLowerCase())) : [];
   if (seen.has(fingerprint.executable.path.toLowerCase())) throw new Error("the release must not replace the game executable");
   const manifest = {
     release_id: randomUUID(),
     fingerprint,
     ...(verified ? { proxy: { sha256: verified.sha256, runtime: verified.runtime } } : {}),
+    ...(generated.length ? { generated } : {}),
     files: entries.map((entry, index) => ({
       path: entry.path, sha256: hash(entry.data), resource: "payload." + index,
       ...(entry.replace_sha256 ? { replace_sha256: entry.replace_sha256 } : {}),
@@ -156,4 +171,4 @@ function packageRelease(project, proxy, { icon } = {}) {
   }
 }
 
-module.exports = { prepareRelease, packageRelease, collectPatch, patchRoot, PATCH_DIR };
+module.exports = { prepareRelease, packageRelease, collectPatch, patchRoot, generatedPath, PATCH_DIR };

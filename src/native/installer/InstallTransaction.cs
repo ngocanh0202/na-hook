@@ -29,6 +29,8 @@ namespace NaHook.Installer
         public string release_id { get; set; }
         public GameFingerprint fingerprint { get; set; }
         public List<PayloadFile> files { get; set; }
+        // Files the game itself creates from payload files (e.g. Ren'Py .rpyc); removed on uninstall.
+        public List<string> generated { get; set; }
 
         public static ReleaseManifest Parse(string json)
         {
@@ -55,6 +57,13 @@ namespace NaHook.Installer
                     !resources.Add(file.resource) ||
                     (file.replace_sha256 != null && !SafePath.ValidHash(file.replace_sha256)))
                     throw new InvalidDataException("Gói cài bị hỏng, tệp không hợp lệ: " + file.path);
+            }
+            if (manifest.generated == null) manifest.generated = new List<string>();
+            for (var i = 0; i < manifest.generated.Count; i++)
+            {
+                manifest.generated[i] = SafePath.NormalizeRelative(manifest.generated[i]);
+                if (!filenames.Add(manifest.generated[i]))
+                    throw new InvalidDataException("Gói cài bị hỏng, đường dẫn trùng nhau: " + manifest.generated[i]);
             }
             foreach (var filename in filenames)
             {
@@ -305,6 +314,9 @@ namespace NaHook.Installer
                         if (!SafePath.Equal(Hash(stream), file.sha256)) throw new InvalidDataException(Text.PayloadMismatch + file.path);
                 }
 
+                foreach (var relative in manifest.generated)
+                    if (SafePath.Attributes(SafePath.Within(root, relative)).HasValue) throw new IOException(Text.DestinationExists + relative);
+
                 journal = new InstallJournal {
                     root = root, release = manifest.release_id, phase = "installing",
                     owned = new List<string>(), directories = new List<string>(), backups = new List<string>()
@@ -346,8 +358,16 @@ namespace NaHook.Installer
                         throw new IOException(Text.InstalledModified + target);
                 }
 
+                foreach (var relative in manifest.generated)
+                    SafePath.CheckDeletePermission(SafePath.Within(root, relative));
+
                 journal.phase = "removing";
                 Save(journal);
+                foreach (var relative in manifest.generated)
+                {
+                    var target = SafePath.Within(root, relative);
+                    if (File.Exists(target)) File.Delete(target);
+                }
                 for (int i = journal.owned.Count - 1; i >= 0; i--)
                 {
                     var relative = journal.owned[i];
