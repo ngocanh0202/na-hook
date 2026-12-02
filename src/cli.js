@@ -24,6 +24,7 @@ const { exportProjectSkill }=require("./project-skill");
 const { verifyProxy, getVerifiedProxy }=require("./release");
 const { packageRelease }=require("./package-release");
 const { buildPatch }=require("./patch-build");
+const { createProxyTemplate, writeEvidence }=require("./proxy-template");
 const rpgmaker=require("./rpgmaker");
 const renpy=require("./renpy");
 
@@ -1142,16 +1143,18 @@ async function releaseCommand(argv){
   const project=new App().requireProject();
   const action=argv[0];
   const sub=argv[1];
-  const opts=commandOptions(argv.slice(action==="package"?1:2),{values:["recipe","file","proxy","icon"]});
+  const opts=commandOptions(argv.slice(action==="package"?1:2),{values:["recipe","file","proxy","icon","dll","observed"]});
   let result;
   if(opts.positional.length) throw new Error("unexpected argument: "+opts.positional[0]);
-  if(action==="proxy" && sub==="build" && opts.recipe) result=await nativeGen.buildProxy(project,opts.recipe);
+  if(action==="proxy" && sub==="template") result=createProxyTemplate(project,{dll:opts.dll});
+  else if(action==="proxy" && sub==="evidence" && opts.file) result=writeEvidence(project,opts.file,opts.observed);
+  else if(action==="proxy" && sub==="build" && opts.recipe) result=await nativeGen.buildProxy(project,opts.recipe);
   else if(action==="proxy" && sub==="verify" && opts.file) result=verifyProxy(project,opts.file);
   else if(action==="skill" && sub==="export"){
     const profile=await new App().getProfile();
     result=exportProjectSkill(project,profile,getVerifiedProxy(project,opts.proxy));
   }else if(action==="package") result=packageRelease(project,opts.proxy,{icon:opts.icon});
-  else throw new Error("use proxy build --recipe, proxy verify --file, skill export, or package [--proxy <dll>] [--icon <ico>]");
+  else throw new Error("use proxy template [--dll version], proxy build --recipe, proxy evidence --file <dll> --observed <text>, proxy verify --file, skill export, or package [--proxy <dll>] [--icon <ico>]");
   console.log(JSON.stringify(result,null,2));
   return 0;
 }

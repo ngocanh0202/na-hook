@@ -135,8 +135,9 @@ static bool hasLetter(const std::string& s) {
   for (unsigned char c : s) if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c >= 0xC3) return true;
   return false;
 }
+static bool g_reportMisses = true;
 static void reportMiss(const std::string& s) {
-  if (!hasLetter(s) || g_outputs.count(s)) return;
+  if (!g_reportMisses || !hasLetter(s) || g_outputs.count(s)) return;
   AcquireSRWLockExclusive(&g_missLock);
   bool fresh = g_missed.size() < 100000 && g_missed.insert(s).second;
   if (fresh) {
@@ -485,7 +486,13 @@ static void loadConfig() {
     if (eq == std::string::npos) continue;
     g_cfg[line.substr(0, eq)] = line.substr(eq + 1);
   }
+#ifdef NAHOOK_PROXY
+  // Proxy build lives in the game folder: write nothing there unless nahook.cfg asks for it.
+  g_log = g_cfg["log"] == "1";
+  g_reportMisses = g_cfg["untranslated"] == "1";
+#else
   g_log = g_cfg["log"] != "0";
+#endif
   if (!g_cfg["unreal_paks_dir"].empty() && !g_cfg["unreal_pak"].empty()) {
     g_paksLower = fullLower(toWide(g_cfg["unreal_paks_dir"]).c_str());
     VFile v; v.real = toWide(g_cfg["unreal_pak"]);

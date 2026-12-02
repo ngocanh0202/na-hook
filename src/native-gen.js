@@ -113,13 +113,35 @@ Do not use on games with anti-cheat.
   return { outDir: out, files, translations, needsBuild };
 }
 
+/** Environment with MSVC (cl.exe) for the given architecture, or null when Visual Studio C++ is missing. */
+function msvcEnv(bits) {
+  if (spawnSync("cl.exe", ["/?"], { stdio: "ignore", windowsHide: true }).status === 0) return process.env;
+  const vswhere = path.join(process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)", "Microsoft Visual Studio", "Installer", "vswhere.exe");
+  if (!fs.existsSync(vswhere)) return null;
+  const found = spawnSync(vswhere, ["-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"],
+    { encoding: "utf8", windowsHide: true });
+  const install = (found.stdout || "").trim().split(/\r?\n/)[0];
+  const vcvars = install && path.join(install, "VC", "Auxiliary", "Build", "vcvarsall.bat");
+  if (!vcvars || !fs.existsSync(vcvars)) return null;
+  const dump = spawnSync("cmd.exe", ["/d", "/s", "/c", `"call "${vcvars}" ${bits === 32 ? "x86" : "x64"} >nul && set"`],
+    { encoding: "utf8", windowsHide: true, windowsVerbatimArguments: true, maxBuffer: 16 * 1024 * 1024 });
+  if (dump.status !== 0) return null;
+  const env = {};
+  for (const line of dump.stdout.split(/\r?\n/)) {
+    const eq = line.indexOf("=");
+    if (eq > 0) env[line.slice(0, eq)] = line.slice(eq + 1);
+  }
+  return env;
+}
+
 function buildProxy(project, recipeFile) {
   if (process.platform !== "win32") throw new Error("adapter compilation requires Windows");
   const recipePath = resolveWithin(project.root, recipeFile);
   const recipe = JSON.parse(fs.readFileSync(recipePath, "utf8"));
   const { source, output, runtime, bits } = recipe;
+  const extra = recipe.extra_sources || [], include = recipe.include || [];
   if (![32, 64].includes(bits) || !["managed", "native"].includes(runtime)) throw new Error("recipe requires runtime (managed or native) and bits (32 or 64)");
-  if ([source, output].some(value => typeof value !== "string" || path.isAbsolute(value))) throw new Error("recipe source and output must be project-relative paths");
+  if ([source, output, ...extra, ...include].some(value => typeof value !== "string" || path.isAbsolute(value))) throw new Error("recipe source, output, extra_sources and include must be project-relative paths");
   const input = resolveWithin(project.root, source);
   const file = resolveWithin(project.root, output);
   if (path.extname(file).toLowerCase() !== ".dll" || !fs.statSync(input).isFile()) throw new Error("recipe requires an adapter source file and DLL output");
@@ -127,19 +149,23 @@ function buildProxy(project, recipeFile) {
   const stage = fs.mkdtempSync(path.join(path.dirname(file), ".adapter-build-"));
   const compiled = path.join(stage, path.basename(file));
   try {
-    let compiler, args;
+    let compiler, args, env = process.env;
     if (runtime === "managed") {
       if (path.extname(input).toLowerCase() !== ".cs") throw new Error("managed adapter source must be a .cs file");
       const directory = process.arch === "x64" || process.arch === "arm64" ? "Framework64" : "Framework";
       compiler = path.join(process.env.SystemRoot || "C:\\Windows", "Microsoft.NET", directory, "v4.0.30319", "csc.exe");
       if (!fs.existsSync(compiler)) throw new Error("Windows .NET Framework compiler csc.exe was not found");
-      args = ["/nologo", "/target:library", `/platform:${bits === 32 ? "x86" : "x64"}`, `/out:${compiled}`, input];
+      args = ["/nologo", "/target:library", `/platform:${bits === 32 ? "x86" : "x64"}`, `/out:${compiled}`, input,
+        ...extra.map(item => resolveWithin(project.root, item))];
     } else {
       if (path.extname(input).toLowerCase() !== ".cpp") throw new Error("native adapter source must be a .cpp file");
       compiler = "cl.exe";
-      args = ["/nologo", "/LD", "/O2", "/EHsc", "/utf-8", "/MT", `/Fe:${compiled}`, input];
+      env = msvcEnv(bits);
+      if (!env) throw new Error("Visual Studio C++ (Desktop development with C++) is required to build a native adapter; install it or open the matching x86/x64 Developer Command Prompt");
+      args = ["/nologo", "/LD", "/O2", "/EHsc", "/utf-8", "/MT", ...include.map(dir => "/I" + resolveWithin(project.root, dir)),
+        `/Fe:${compiled}`, input, ...extra.map(item => resolveWithin(project.root, item))];
     }
-    const result = spawnSync(compiler, args, { cwd: stage, encoding: "utf8", windowsHide: true, timeout: 120000 });
+    const result = spawnSync(compiler, args, { cwd: stage, encoding: "utf8", windowsHide: true, timeout: 300000, env });
     if (result.error?.code === "ENOENT" && runtime === "native") throw new Error("open the matching x86 or x64 MSVC Developer Command Prompt before building the native adapter");
     if (result.status !== 0) throw new Error(`adapter build failed: ${result.error?.message || (result.stdout + result.stderr).trim()}`);
     if (readPeInfo(compiled).bits !== bits) throw new Error(`compiler produced the wrong PE architecture for the ${bits}-bit recipe`);
@@ -158,4 +184,4 @@ function buildProxy(project, recipeFile) {
   }
 }
 
-module.exports = { generate, buildProxy, TSV_NAME, NATIVE_DIR, MINHOOK_DIR };
+module.exports = { generate, buildProxy, msvcEnv, TSV_NAME, NATIVE_DIR, MINHOOK_DIR };

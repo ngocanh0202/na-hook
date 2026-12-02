@@ -9,7 +9,7 @@
   "main": "src/cli.js",
   "scripts": {
     "start": "node bin/na-hook.js",
-    "test": "node test/smoke.js && node test/translate.js && node test/inject.js && node test/inventory.js && node test/workflow.js && node test/unreal.js && node test/fonts.js && node test/unity-extract.js && node test/native-cpp.js && node test/elevated.js && node test/project.js && node test/mcp-contract.js && node test/project-translation.js && node test/project-editor.js && node test/project-refresh.js && node test/project-skill.js && node test/proxy-compatibility.js && node test/release.js && node test/installer.js && node test/packaged-release.js && node test/rpgmaker.js && node test/renpy.js"
+    "test": "node test/smoke.js && node test/translate.js && node test/inject.js && node test/inventory.js && node test/workflow.js && node test/unreal.js && node test/fonts.js && node test/unity-extract.js && node test/native-cpp.js && node test/elevated.js && node test/project.js && node test/mcp-contract.js && node test/project-translation.js && node test/project-editor.js && node test/project-refresh.js && node test/project-skill.js && node test/proxy-compatibility.js && node test/release.js && node test/installer.js && node test/packaged-release.js && node test/rpgmaker.js && node test/renpy.js && node test/proxy-template.js"
   },
   "engines": {
     "node": ">=16"
