@@ -214,7 +214,9 @@ const TOOLS = [
   T("translate_inject",
     "Validate then inject translations into the attached game (Frida, in memory). Can be called again after editing the file to reload. Capture hooks keep running; untranslated strings are collected (get_captures source=untranslated).",
     { translation_file: { type: "string", description: "Path to translations.json (absolute or relative to the na-hook work dir)" },
-      encoding: { type: "string", enum: ["utf8", "utf16"], description: "Kept for compatibility; each hooked API already uses its own encoding" } }, ["translation_file"]),
+      encoding: { type: "string", enum: ["utf8", "utf16"], description: "Kept for compatibility; each hooked API already uses its own encoding" },
+      font: { type: "string", description: "Opt-in Vietnamese font override: OS font name (e.g. \"Segoe UI\"). Omit = off." },
+      font_tmp: { type: "boolean", description: "With font: apply to TextMeshPro assets temporarily (default true)" } }, ["translation_file"]),
   T("translate_list_hooks", "List the capture hook scripts available for load_hook.", {}),
 
   T("font_check",
@@ -328,7 +330,7 @@ async function handleTool(app, name, args){
       if (!Array.isArray(args.entries) && !Array.isArray(args.glossary)) throw new Error("give entries and/or glossary");
       return app.translationApply({ file: app.project ? args.translation_file : need("translation_file"), entries: args.entries || [], glossary: args.glossary || null, revision: args.revision });
     });
-    case "translate_inject": return captureText(() => app.injectFile(need("translation_file"), args.encoding || "utf8"));
+    case "translate_inject": return captureText(() => app.injectFile(need("translation_file"), args.encoding || "utf8", args.font ? { name: args.font, tmp: args.font_tmp !== false } : null));
     case "translate_list_hooks": return captureText(() => {
       const hooks = app.fc.availableHooks();
       console.log(hooks.length + " capture hooks (load_hook): " + hooks.join(", ") + ", auto");

@@ -207,6 +207,17 @@ ok(built.count === 6, "buildInjectScript: counts only entries with a value (6)")
 ok(!/__TRANSLATION_MAP__|__ENC_MODE__/.test(built.js), "buildInjectScript: all placeholders substituted");
 ok(flattenMap(MAP)["Gold: $1"] === "Vàng: $' $& $$ $C$", "flattenMap: keeps $-sequences verbatim");
 let threw = false; try { buildInjectScript({ nope: 1 }); } catch (e) { threw = true; } ok(threw, "buildInjectScript: rejects file without strings[]");
+
+// ---- font option plumbing ---------------------------------------------------
+const { normalizeFontSpec } = require("../src/frida-ctrl");
+ok(normalizeFontSpec() === null && normalizeFontSpec(false) === null, "normalizeFontSpec: off by default");
+ok(JSON.stringify(normalizeFontSpec(true)) === '{"name":"Segoe UI","tmp":true}', "normalizeFontSpec: true -> default font");
+ok(JSON.stringify(normalizeFontSpec("Arial")) === '{"name":"Arial","tmp":true}', "normalizeFontSpec: string name");
+ok(normalizeFontSpec({name:"X",tmp:false}).tmp === false, "normalizeFontSpec: tmp opt-out");
+let t=false; try{normalizeFontSpec({name:""});}catch(e){t=true;} ok(t, "normalizeFontSpec: rejects empty name");
+ok(/var NAHOOK_FONT = null;/.test(buildInjectScript(MAP,"utf8").js), "buildInjectScript: NAHOOK_FONT null by default");
+ok(/var NAHOOK_FONT = \{"name":"Segoe UI","tmp":true\};/.test(buildInjectScript(MAP,"utf8",true).js), "buildInjectScript: NAHOOK_FONT set when requested");
+ok(/var NAHOOK_VI = "[^"]*đ[^"]*";/.test(buildInjectScript(MAP,"utf8").js), "buildInjectScript: NAHOOK_VI letters emitted");
 threw = false; try { buildInjectScript(MAP, "latin1"); } catch (e) { threw = true; } ok(threw, "buildInjectScript: rejects unknown encoding");
 
 // ---- script evaluates and loads the map (C3, C4) ----------------------------
