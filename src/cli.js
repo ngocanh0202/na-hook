@@ -597,17 +597,23 @@ class App{
 
   async cmd_inject(arg){
     const parts=splitArgs(arg);
-    if(!parts.length) throw new Error("usage: /inject <translations.json> [utf8|utf16]");
-    return this.injectFile(parts[0], /^(utf8|utf16)$/i.test(parts[1]||"")?parts[1].toLowerCase():"utf8");
+    if(!parts.length) throw new Error("usage: /inject <translations.json> [utf8|utf16] [--font <name>] [--no-tmp]");
+    let font=null, tmp=true; const rest=[];
+    for(let i=0;i<parts.length;i++){
+      if(parts[i]==="--font"&&parts[i+1]) font=parts[++i];
+      else if(parts[i]==="--no-tmp") tmp=false;
+      else rest.push(parts[i]);
+    }
+    return this.injectFile(rest[0], /^(utf8|utf16)$/i.test(rest[1]||"")?rest[1].toLowerCase():"utf8", font?{name:font,tmp}:null);
   }
 
-  async injectFile(file, encMode="utf8"){
+  async injectFile(file, encMode="utf8", font=null){
     const p=this._work(file);
     if(!fs.existsSync(p)||!fs.statSync(p).isFile()) throw new Error("no file: "+p);
     const t=new TranslateModule();
     const v=t.validate(t.readFile(p));
     if(!v.valid){ for(const e of v.errors.slice(0,20)) console.log(red("  ✗ ")+e); throw new Error(v.errors.length+" validation error(s) — fix them before injecting (see /validate)"); }
-    const usable=await this.fc.injectFromMap(p,encMode);
+    const usable=await this.fc.injectFromMap(p,encMode,font);
     console.log(green("injected "+usable+" translated entries")+dim(" ("+v.stats.untranslated+" untranslated, "+v.warnings.length+" warnings) from "+path.basename(p)));
     console.log(dim("capture hook keeps running; new untranslated strings: /untranslated"));
     for(const [ts,kind,text] of this.fc.lastEvents(6)) console.log("  ["+kind+"] "+text);
@@ -840,7 +846,7 @@ class App{
   }
 
   cmd_fonts(arg){
-    const root=this._resolve(pathArg(arg));
+    const root=this._resolve(pathArg(String(arg||"").replace(/--refresh/g,"")));
     if(!fs.existsSync(root)||!fs.statSync(root).isDirectory()) throw new Error("not a directory: "+root);
     const list=fonts.checkFonts(root);
     if(!list.length) console.log(yellow("no .ttf/.otf/.ttc files under ")+root+yellow(" — fonts are packed in engine assets."));
@@ -848,6 +854,13 @@ class App{
       if(f.error) console.log("  "+red("? ")+f.file+dim("  ("+f.error+")"));
       else console.log("  "+(f.ok?green("✓ "):red("✗ "))+f.file+"  "+f.covered+"/"+f.total+" Vietnamese letters"+(f.ok?"":dim("  missing e.g. ")+f.missing_sample));
     }
+    const packed=fonts.checkPackedFonts(root,{refresh:splitArgs(arg||"").includes("--refresh")});
+    for(const f of packed){
+      const lbl="packed:"+f.source;
+      if(!f.verifiable) console.log("  "+yellow("? ")+lbl+dim("  cannot verify offline"+(f.note?" ("+f.note+")":"")));
+      else console.log("  "+(f.ok?green("✓ "):red("✗ "))+lbl+"  "+f.covered+"/"+f.total+" Vietnamese letters"+(f.ok?"":dim("  missing e.g. ")+f.missing_sample));
+    }
+    for(const n of packed.notes||[]) console.log(dim("  note: "+n));
     console.log(bold("tips:"));
     for(const t of fonts.FONT_ADVICE) console.log(dim("  - ")+t);
   }

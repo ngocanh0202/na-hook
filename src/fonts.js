@@ -4,6 +4,7 @@
 // Missing glyphs are the #1 reason translated text shows boxes (□) in game.
 const fs = require("fs");
 const path = require("path");
+const os = require("os");
 
 // All Vietnamese letters with diacritics, lower + upper case (134 chars).
 const VI_LOWER = "àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ";
@@ -92,10 +93,69 @@ function checkFonts(root, maxDepth = 6) {
   return out;
 }
 
+const cov = has => { const missing = VI_CHARS.filter(c => !has(c.codePointAt(0))); return { covered: VI_CHARS.length - missing.length, total: VI_CHARS.length, missing }; };
+/** Vietnamese coverage of a codepoint list (e.g. a TMP character table). */
+function coverageFromCodepoints(cps) { const set = new Set(cps || []); return cov(cp => set.has(cp)); }
+/** Vietnamese coverage of an in-memory TTF/OTF/TTC buffer. */
+function coverageFromTtf(buf) { const cm = readCmap(buf); return cov(cp => cm.has(cp)); }
+
+/** Classify python scan records. Embedded temp TTFs are read then unlinked. */
+function classifyPackedFonts(records) {
+  const rep = (source, kind, c) => ({ source, kind, verifiable: true, ok: c.covered === c.total, covered: c.covered, total: c.total, missing_sample: c.missing.slice(0, 12).join("") });
+  return (records || []).map(r => {
+    try {
+      if (r.kind === "embedded") {
+        let buf; try { buf = fs.readFileSync(r.ttf_file); } finally { try { fs.unlinkSync(r.ttf_file); } catch (e) {} }
+        return rep(r.source, r.kind, coverageFromTtf(buf));
+      }
+      if (r.kind === "tmp") {
+        if (!r.codepoints || !r.codepoints.length) return { source: r.source, kind: r.kind, verifiable: false, note: r.note || "TMP character table empty/unreadable offline" };
+        return rep(r.source, r.kind, coverageFromCodepoints(r.codepoints));
+      }
+      if (r.kind === "dynamic") return { source: r.source, kind: r.kind, verifiable: false, note: "dynamic OS font" + (r.os_font ? " (" + r.os_font + ")" : "") + ": glyphs come from the system" };
+      return { source: r.source, kind: r.kind, verifiable: false, note: "bitmap/unknown font" };
+    } catch (e) { return { source: r.source, kind: r.kind, verifiable: false, note: "unreadable: " + e.message }; }
+  });
+}
+
+function findPython() {
+  const { spawnSync } = require("child_process");
+  const cands = process.env.NA_HOOK_PYTHON ? [[process.env.NA_HOOK_PYTHON]] : (process.platform === "win32" ? [["py", "-3"], ["python"], ["python3"]] : [["python3"], ["python"]]);
+  for (const c of cands) { const r = spawnSync(c[0], c.slice(1).concat(["-c", "import sys;print(sys.version_info[0])"]), { encoding: "utf8" }); if (r.status === 0 && /3/.test(r.stdout)) return c; }
+  return null;
+}
+
+const packedCache = new Map();
+/** Fonts packed in Unity assets (UnityPy, offline). Returns an array of classified fonts with a `.notes`
+ *  array (python/UnityPy missing, scan errors). Never throws. Cached per game root; refresh:true rescans. */
+function checkPackedFonts(root, { refresh = false } = {}) {
+  const key = process.platform === "win32" ? path.resolve(root).toLowerCase() : path.resolve(root);
+  if (!refresh && packedCache.has(key)) return packedCache.get(key);
+  const done = (list, notes, cache = true) => { list.notes = notes; if (cache) packedCache.set(key, list); return list; };
+  const { spawnSync } = require("child_process");
+  const py = findPython();
+  if (!py) return done([], ["packed fonts skipped: Python 3 not found (set NA_HOOK_PYTHON; pip install UnityPy)"], false);
+  let tmp;
+  try {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nahook-fonts-"));
+    const outJson = path.join(tmp, "fonts.json");
+    const r = spawnSync(py[0], py.slice(1).concat([path.join(__dirname, "py", "unity_extract.py"), root, outJson, "--fonts", "--out-dir", path.join(tmp, "ttf")]), { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: 600000 });
+    if (r.error) return done([], ["packed font scan failed: " + (r.error.code === "ETIMEDOUT" ? "timed out after 10 min" : r.error.message)], false);
+    if (r.status === 3) return done([], ["packed fonts skipped: UnityPy not installed (" + py.join(" ") + " -m pip install UnityPy)"], false);
+    if (r.status === 4) return done([], []);
+    if (r.status !== 0) return done([], ["packed font scan failed: " + (r.stderr || r.stdout || "").trim().slice(0, 300)], false);
+    const res = JSON.parse(fs.readFileSync(outJson, "utf8"));
+    const list = classifyPackedFonts(res.fonts);
+    return done(list, res.errors && res.errors.length ? [res.errors.length + " font object(s) unreadable"] : []);
+  } catch (e) { return done([], ["packed font scan failed: " + e.message], false); }
+  finally { if (tmp) try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) {} }
+}
+
 const FONT_ADVICE = [
   "Loose font files can be replaced by a font with full Vietnamese coverage (e.g. Noto Sans/Serif, Be Vietnam Pro, Roboto) under the SAME file name; keep a backup.",
   "No loose fonts usually means fonts are inside engine assets: Unity -> XUnity.AutoTranslator OverrideFont / TMP font asset; Unreal -> font assets in the .pak; Godot -> FontFile in the .pck; RPG Maker -> fonts/ + gamefont.css / System.json.",
+  "Runtime override (Unity): pass a font name/path (`font` in translate_inject, `--font` in the CLI) to force a Vietnamese-capable font onto UGUI/TextMeshPro text without editing game files.",
   "Bitmap fonts (.fnt + .png atlases) cannot gain glyphs by swapping files; the atlas must be regenerated.",
 ];
 
-module.exports = { checkFont, checkFonts, readCmap, VI_CHARS, FONT_ADVICE };
+module.exports = { checkFont, checkFonts, readCmap, coverageFromCodepoints, coverageFromTtf, classifyPackedFonts, checkPackedFonts, VI_CHARS, FONT_ADVICE };

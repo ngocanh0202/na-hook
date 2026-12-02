@@ -190,6 +190,16 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
   ok(!proto.validateOperation({ op: "spawn" }).ok, "elevated protocol: spawn requires exe");
   ok(!proto.validateOperation({ op: "spawn", exe: "Game.exe", evil: true }).ok, "elevated protocol: unknown field rejected");
   ok(!proto.validateOperation({ op: "injectData", map: { metadata: {} } }).ok, "elevated protocol: injectData requires map.strings[]");
+  {
+    const m = { strings: [{ key: "A", value: "B" }] };
+    const good = proto.validateOperation({ op: "injectData", map: m, font: { name: "Segoe UI", tmp: true } });
+    ok(good.ok && good.params.font && good.params.font.name === "Segoe UI" && good.params.font.tmp === true, "elevated protocol: injectData accepts a well-formed font");
+    ok(proto.validateOperation({ op: "injectData", map: m, font: null }).ok, "elevated protocol: injectData accepts font null");
+    ok(proto.validateOperation({ op: "injectData", map: m }).ok, "elevated protocol: injectData font is optional");
+    ok(!proto.validateOperation({ op: "injectData", map: m, font: 123 }).ok, "elevated protocol: injectData rejects non-object font");
+    ok(!proto.validateOperation({ op: "injectData", map: m, font: { tmp: true } }).ok, "elevated protocol: injectData rejects font without name");
+    ok(!proto.validateOperation({ op: "injectData", map: m, font: { name: "X", tmp: "yes" } }).ok, "elevated protocol: injectData rejects non-boolean font.tmp");
+  }
   ok(proto.ERROR_TARGET_NOT_ALLOWED === "TARGET_NOT_ALLOWED", "elevated protocol: TARGET_NOT_ALLOWED error code exported");
   ok(proto.validateOperation({ op: "spawn", exe: "Some Game.exe", args: [] }, { allowed: ["Some Game.exe"] }).ok, "elevated protocol: spawn exe within allowlist accepted");
   const deniedSpawn = proto.validateOperation({ op: "spawn", exe: "C:\\Windows\\System32\\cmd.exe", args: [] }, { allowed: ["Some Game.exe"] });
@@ -457,6 +467,21 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
     const n = await P.ctrl.injectData(MAP, "utf8");
     ok(n === 5 && !!P.ctl.scripts.inject, "remote injectData: helper loaded the inject script and returned the count");
     ok(P.ctrl.injected && P.ctrl.injected.count === 5 && P.ctrl.injected.enc === "utf8", "remote injectData: broker injected state refreshed");
+
+    // Task 6: font override crosses the elevated IPC
+    {
+      const seen = [];
+      const origInject = P.ctl.injectData.bind(P.ctl);
+      P.ctl.injectData = async (...a) => { seen.push(a); return origInject(...a); };
+      await P.ctrl.injectData(MAP, "utf8", null, { name: "Segoe UI", tmp: true });
+      ok(seen[0] && seen[0][3] && seen[0][3].name === "Segoe UI" && seen[0][3].tmp === true, "remote injectData: font spec reaches the helper controller");
+      await P.ctrl.injectData(MAP, "utf8");
+      ok(seen[1] && (seen[1][3] === null || seen[1][3] === undefined), "remote injectData: no font -> helper receives none (default unchanged)");
+      let badFont = null; try { await P.ctrl.injectData(MAP, "utf8", null, { tmp: true }); } catch (e) { badFont = e; }
+      ok(!!badFont, "remote injectData: malformed font rejected by the controller before sending");
+      ok(seen.length === 2, "remote injectData: malformed font never reaches the helper");
+      P.ctl.injectData = origInject;
+    }
     P.ctl.scripts.inject.emit({ type: "miss", fn: "lua_tolstring", text: "Untranslated line" });
     await sleep(50);
     ok(P.ctrl.misses.some((m) => m[2] === "Untranslated line"), "remote events: untranslated misses forwarded to the broker");

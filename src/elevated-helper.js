@@ -142,7 +142,7 @@ class ElevatedHelper {
       resume: () => [], detach: () => [], stop: () => [], modules: () => [], stopInject: () => [],
       loadHook: (p) => [p.hook],
       hookExports: (p) => [p.names, p.enc, p.argindex],
-      injectData: (p) => [p.map, p.enc],
+      injectData: (p) => [p.map, p.enc, null, p.font || null],
       mountUnreal: (p) => [p.paksDir, p.vfiles],
     };
     try {

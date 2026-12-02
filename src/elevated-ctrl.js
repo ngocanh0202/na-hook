@@ -11,7 +11,7 @@ const path = require("path");
 const net = require("net");
 const crypto = require("crypto");
 const { StringDecoder } = require("string_decoder");
-const { FridaCtrl, flattenMap } = require("./frida-ctrl");
+const { FridaCtrl, flattenMap, normalizeFontSpec } = require("./frida-ctrl");
 const proto = require("./elevated-protocol");
 const helperMod = require("./elevated-helper");
 
@@ -359,9 +359,10 @@ class ElevatedFridaCtrl extends FridaCtrl {
     await this._request({ op: "hookExports", names, enc: enc === "utf16" ? "utf16" : "utf8", argindex: parseInt(argindex, 10) });
   }
 
-  async injectData(mapData, encMode = "utf8", filePath = null) {
+  async injectData(mapData, encMode = "utf8", filePath = null, font = null) {
     if (!this.session) throw new Error("not attached. use /attach or /spawn first.");
     if (encMode !== "utf8" && encMode !== "utf16") throw new Error("encoding must be utf8 or utf16");
+    const fontSpec = normalizeFontSpec(font); // validate before sending; null when off
     const lim = proto.validateMapLimits(mapData); // reject oversized entry lists before flattening
     if (!lim.ok) { const err = new Error(lim.error.message); err.code = lim.error.code; throw err; }
     flattenMap(mapData); // retain the local controller's schema validation and usable-entry semantics
@@ -369,15 +370,15 @@ class ElevatedFridaCtrl extends FridaCtrl {
     // are irrelevant to buildInjectScript, so never allocate an encoded frame containing them.
     const wireMap = { strings: mapData.strings.map((s) => ({ key: s.key, value: s.value })) };
     this.misses = []; this._missSeen = new Set(); // reset ordering mirrors the real controller
-    const count = await this._request({ op: "injectData", map: wireMap, enc: encMode });
+    const count = await this._request({ op: "injectData", map: wireMap, enc: encMode, font: fontSpec });
     this.injected = { file: filePath || null, count, enc: encMode };
     return count;
   }
 
-  async injectFromMap(filePath, encMode = "utf8") {
+  async injectFromMap(filePath, encMode = "utf8", font = null) {
     // The normal process reads the translation file; the elevated helper only ever receives data.
     const mapData = JSON.parse(fs.readFileSync(filePath, "utf8"));
-    return this.injectData(mapData, encMode, filePath);
+    return this.injectData(mapData, encMode, filePath, font);
   }
 
   async mountUnreal(paksDirPath, vfiles) {

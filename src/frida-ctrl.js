@@ -1,5 +1,6 @@
 "use strict";
 const path=require("path"), fs=require("fs");
+const { VI_CHARS }=require("./fonts");
 
 let frida=null, FRIDA_OK=false;
 function loadFrida(){ try{ frida=require("frida"); FRIDA_OK=true; }catch(e){ frida=null; FRIDA_OK=false; } return FRIDA_OK; }
@@ -142,15 +143,25 @@ function flattenMap(mapData){
   return out;
 }
 
+/** Normalize the opt-in font option to null | {name, tmp}. */
+function normalizeFontSpec(font){
+  if(font===undefined||font===null||font===false) return null;
+  if(font===true) return { name:"Segoe UI", tmp:true };
+  const name=typeof font==="string"?font:(font&&font.name), tmp=typeof font==="object"?font.tmp!==false:true;
+  if(typeof name!=="string"||!name.trim()) throw new Error("font name must be a non-empty string");
+  return { name, tmp };
+}
+
 /** Build the Frida JS for runtime injection (pure; exported for tests). */
-function buildInjectScript(mapData, encMode="utf8"){
+function buildInjectScript(mapData, encMode="utf8", font=null){
   if(encMode!=="utf8"&&encMode!=="utf16") throw new Error("encoding must be utf8 or utf16");
+  font=normalizeFontSpec(font);
   const flat=flattenMap(mapData);
   let js=readLib("template-match.js")+"\n"+fs.readFileSync(path.join(HOOK_DIR,"inject_text.js"),"utf8");
   js=substitute(js,"__TRANSLATION_MAP__",JSON.stringify(flat));
   js=substitute(js,"__ENC_MODE__",JSON.stringify(encMode));
   // Unity UI setters (IL2CPP / Mono) share the same map, in inject mode.
-  js+="\nvar NAHOOK_MODE = \"inject\";\n"+fs.readFileSync(path.join(HOOK_DIR,"unity_text.js"),"utf8");
+  js+="\nvar NAHOOK_MODE = \"inject\";\nvar NAHOOK_FONT = "+JSON.stringify(font)+";\nvar NAHOOK_VI = "+JSON.stringify(VI_CHARS.join(""))+";\n"+fs.readFileSync(path.join(HOOK_DIR,"unity_text.js"),"utf8");
   return { js, count:Object.keys(flat).length };
 }
 
@@ -308,17 +319,18 @@ class FridaCtrl{
   }
 
   /** Inject translations from an in-memory map {strings:[{key,value}]} (or parsed file object). encoding: utf8|utf16. filePath optional (diagnostics only). Returns number of usable entries. */
-  async injectData(mapData, encMode="utf8", filePath=null){
-    const { js, count }=buildInjectScript(mapData, encMode);
+  async injectData(mapData, encMode="utf8", filePath=null, font=null){
+    font=normalizeFontSpec(font);
+    const { js, count }=buildInjectScript(mapData, encMode, font);
     await this._loadJs(js,"inject");
     this.injected={ file:filePath||null, count, enc:encMode };
     return count;
   }
 
   /** Inject translations from a translations.json file. Delegates to injectData(). */
-  async injectFromMap(filePath, encMode="utf8"){
+  async injectFromMap(filePath, encMode="utf8", font=null){
     const mapData=JSON.parse(fs.readFileSync(filePath,"utf8"));
-    return this.injectData(mapData, encMode, filePath);
+    return this.injectData(mapData, encMode, filePath, font);
   }
 
   /** Show translation paks to an Unreal game (load before /resume). */
@@ -356,4 +368,4 @@ class FridaCtrl{
   lastEvents(n=20){ return this.events.slice(-n); }
 }
 
-module.exports={FridaCtrl,FRIDA_OK,loadFrida,isFridaOk,buildInjectScript,buildUnityCaptureScript,buildMountScript,flattenMap,connectMessage,describeFridaError,winErrorCodeOf,WIN_ERROR_ACCESS_DENIED,WIN_ERROR_ELEVATION_REQUIRED};
+module.exports={FridaCtrl,FRIDA_OK,loadFrida,isFridaOk,buildInjectScript,normalizeFontSpec,buildUnityCaptureScript,buildMountScript,flattenMap,connectMessage,describeFridaError,winErrorCodeOf,WIN_ERROR_ACCESS_DENIED,WIN_ERROR_ELEVATION_REQUIRED};

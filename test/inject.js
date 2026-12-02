@@ -45,6 +45,7 @@ function makeRuntime(exportNames, impls) {
     readS32() { const { buf, off } = at(this.a); return buf.readInt32LE(off); }
     readU32() { const { buf, off } = at(this.a); return buf.readUInt32LE(off); }
     readU64() { const v = this.readUSize(); return { toNumber: () => v }; }
+    writeS32(v) { const { buf, off } = at(this.a); buf.writeInt32LE(v | 0, off); return this; }
     writeU32(v) { const { buf, off } = at(this.a); buf.writeUInt32LE(v >>> 0, off); return this; }
     writeU16(v) { const { buf, off } = at(this.a); buf.writeUInt16LE(v, off); return this; }
     writeUtf16String(s) { const { buf, off } = at(this.a); buf.write(s + "\0", off, "utf16le"); return this; }
@@ -86,8 +87,9 @@ function fakeUnity(kind, opts) {
   opts = opts || {};
   const classes = opts.classes || {
     "UnityEngine.UI": [["UnityEngine.UI", "Text"]],
-    "Unity.TextMeshPro": [["TMPro", "TMP_Text"], ["TMPro", "TextMeshProUGUI"]],
-    "UnityEngine.TextRenderingModule": [["UnityEngine", "TextMesh"]],
+    "Unity.TextMeshPro": [["TMPro", "TMP_Text"], ["TMPro", "TextMeshProUGUI"], ["TMPro", "TMP_FontAsset"], ["TMPro", "TMP_Settings"]],
+    "UnityEngine.CoreModule": [["UnityEngine", "Object"]],
+    "UnityEngine.TextRenderingModule": [["UnityEngine", "TextMesh"], ["UnityEngine", "Font"]],
   };
   const impls = {}; let rt;
   const M = {};               // methodKey -> code address
@@ -104,11 +106,17 @@ function fakeUnity(kind, opts) {
     const b = Buffer.alloc(16); b.writeBigUInt64LE(BigInt(code.a)); const mi = rt.ptr(rt.alloc(b)); mi.key = key; mi.paramType = paramType || "System.String"; return mi;
   };
   const images = {}; const classPtrs = {}; const methodPtrs = {};
-  const ARGC = { set_text: 1, get_text: 0, OnEnable: 0 };
+  const ARGC = { set_text: 1, get_text: 0, OnEnable: 0, CreateDynamicFontFromOSFont: 2, set_font: 1,
+    CreateFontAsset: 1, get_fallbackFontAssets: 0, set_name: 1, get_name: 0, Add: 1, get_Count: 0, get_Item: 1 };
+  const objFont = {}; let fontPtr = null, fontCreated = 0;
+  // TMP fallback list persists across run()s on the same rt (the game's global list survives a script reload).
+  const fallbackList = [], tmpName = {}; let listPtr = null, listCls = null, nTmp = 0;
   function getMethod(cls, name, argc) {
     const n = name.readUtf8String(), k = cls.readUtf8String().slice(4) + "::" + n;
     if (!(n in ARGC) || ARGC[n] !== argc) return rt.ptr(0);
-    return methodPtrs[k] = methodPtrs[k] || methodInfo(k, (opts.paramTypes || {})[k]);
+    if (opts.noCreateFontAsset && n === "CreateFontAsset") return rt.ptr(0);
+    if (opts.noListAdd && n === "Add") return rt.ptr(0);
+    return methodPtrs[k] = methodPtrs[k] || methodInfo(k, (opts.paramTypes || {})[k] || (n === "CreateFontAsset" ? "UnityEngine.Font" : undefined));
   }
   // Components: object pointer -> current managed text. set_text through
   // runtime_invoke runs the (possibly hooked) setter like the real runtime.
@@ -123,8 +131,18 @@ function fakeUnity(kind, opts) {
       const hook = rt.hooks["@" + M[k].a]; if (hook && hook.onEnter) hook.onEnter.call({}, args);
       objText[o.a] = args[1]; return rt.ptr(0);
     }
+    if (name === "CreateDynamicFontFromOSFont") { fontCreated++; rt.fontCreated = fontCreated; return fontPtr = fontPtr || mk("font"); }
+    if (name === "set_font") { objFont[o.a] = params.readPointer().a; return rt.ptr(0); }
+    if (name === "CreateFontAsset") { const a = mk("tmpasset" + (++nTmp)); rt.tmpCreated = nTmp; return a; }
+    if (name === "get_fallbackFontAssets") return listPtr = listPtr || mk("list");
+    if (name === "set_name") { tmpName[o.a] = rt.readManaged(params.readPointer()); return rt.ptr(0); }
+    if (name === "get_name") return tmpName[o.a] ? rt.managed(tmpName[o.a]) : rt.ptr(0);
+    if (name === "Add") { fallbackList.push(params.readPointer()); return rt.ptr(0); }
+    if (name === "get_Count") { const b = Buffer.alloc(24); b.writeInt32LE(opts.badCount ? 0x7fffffff : fallbackList.length, 16); return rt.ptr(rt.alloc(b)); }
+    if (name === "get_Item") return fallbackList[params.readPointer().readS32()] || rt.ptr(0);
     return rt.ptr(0);
   }
+  const objClass = (o) => (listPtr && o.a === listPtr.a) ? (listCls = listCls || (classPtrs["System.Collections.Generic.List"] = mk("cls:System.Collections.Generic.List"))) : rt.ptr(0);
   if (kind === "il2cpp") {
     Object.assign(impls, {
       il2cpp_domain_get: () => objs.domain || mk("domain"),
@@ -149,6 +167,7 @@ function fakeUnity(kind, opts) {
       il2cpp_string_chars: (s) => s.add(20),
       il2cpp_string_length: (s) => s.add(16).readS32(),
       il2cpp_gchandle_new: () => 1,
+      il2cpp_object_get_class: objClass,
       il2cpp_runtime_invoke: (m, o, params, exc) => runtimeInvoke(m, o, params, exc),
     });
   } else {
@@ -164,6 +183,14 @@ function fakeUnity(kind, opts) {
       mono_string_chars: (s) => s.add(20),
       mono_string_length: (s) => s.add(16).readS32(),
       mono_gchandle_new: () => 1,
+      mono_object_get_class: objClass,
+      mono_method_signature: (m) => m,
+      mono_signature_get_params: (sg, it) => {   // param 0 = declared type, param 1 = int, then end
+        const n = it.readPointer().a, ty = (Object.values(methodPtrs).find((x) => x.a === sg.a) || {}).paramType || "System.String";
+        if (n >= 2) return rt.ptr(0);
+        it.writePointer(rt.ptr(n + 1)); return rt.cstr(n === 0 ? ty : "System.Int32");
+      },
+      mono_type_get_name: (t) => t,
     });
     impls.mono_class_from_name = (img, ns, name) => {
       const asm = img.readUtf8String().slice(4), k = ns.readUtf8String() + "." + name.readUtf8String();
@@ -173,12 +200,15 @@ function fakeUnity(kind, opts) {
     impls.mono_class_get_method_from_name = (cls, name, argc) => getMethod(cls, name, argc);
     impls.mono_runtime_invoke = (m, o, params, exc) => runtimeInvoke(m, o, params, exc);
   }
+  if (opts.noMonoSig) { delete impls.mono_method_signature; delete impls.mono_signature_get_params; delete impls.mono_type_get_name; }
   rt = makeRuntime(opts.exports || [], impls);
   rt.managed = (s) => { const buf = rt.sandbox.Memory.allocUtf16String(s); return newStr(buf, s.length); };
   rt.readManaged = (p) => p.add(20).readUtf16String(p.add(16).readS32());
   rt.setter = (key) => rt.hooks["@" + (M[key] || { a: -1 }).a];
   let nObj = 0;
   rt.component = (text) => { const o = rt.ptr(0x500000 + (++nObj) * 64); objText[o.a] = rt.managed(text); return o; };
+  rt.tmpCreated = 0; rt.tmpFallback = () => fallbackList.map((p) => tmpName[p.a]);
+  rt.fontCreated = 0; rt.fontOf = (o) => objFont[o.a] || 0;
   rt.textOf = (o) => rt.readManaged(objText[o.a]);
   return rt;
 }
@@ -207,6 +237,17 @@ ok(built.count === 6, "buildInjectScript: counts only entries with a value (6)")
 ok(!/__TRANSLATION_MAP__|__ENC_MODE__/.test(built.js), "buildInjectScript: all placeholders substituted");
 ok(flattenMap(MAP)["Gold: $1"] === "Vàng: $' $& $$ $C$", "flattenMap: keeps $-sequences verbatim");
 let threw = false; try { buildInjectScript({ nope: 1 }); } catch (e) { threw = true; } ok(threw, "buildInjectScript: rejects file without strings[]");
+
+// ---- font option plumbing ---------------------------------------------------
+const { normalizeFontSpec } = require("../src/frida-ctrl");
+ok(normalizeFontSpec() === null && normalizeFontSpec(false) === null, "normalizeFontSpec: off by default");
+ok(JSON.stringify(normalizeFontSpec(true)) === '{"name":"Segoe UI","tmp":true}', "normalizeFontSpec: true -> default font");
+ok(JSON.stringify(normalizeFontSpec("Arial")) === '{"name":"Arial","tmp":true}', "normalizeFontSpec: string name");
+ok(normalizeFontSpec({name:"X",tmp:false}).tmp === false, "normalizeFontSpec: tmp opt-out");
+let t=false; try{normalizeFontSpec({name:""});}catch(e){t=true;} ok(t, "normalizeFontSpec: rejects empty name");
+ok(/var NAHOOK_FONT = null;/.test(buildInjectScript(MAP,"utf8").js), "buildInjectScript: NAHOOK_FONT null by default");
+ok(/var NAHOOK_FONT = \{"name":"Segoe UI","tmp":true\};/.test(buildInjectScript(MAP,"utf8",true).js), "buildInjectScript: NAHOOK_FONT set when requested");
+ok(/var NAHOOK_VI = "[^"]*đ[^"]*";/.test(buildInjectScript(MAP,"utf8").js), "buildInjectScript: NAHOOK_VI letters emitted");
 threw = false; try { buildInjectScript(MAP, "latin1"); } catch (e) { threw = true; } ok(threw, "buildInjectScript: rejects unknown encoding");
 
 // ---- script evaluates and loads the map (C3, C4) ----------------------------
@@ -364,6 +405,78 @@ for (const kind of ["il2cpp", "mono"]) {
   const late = fakeUnity("il2cpp", { classes: { "UnityEngine.UI": [["UnityEngine.UI", "Text"]] } });
   run(buildUnityCaptureScript(), late); late.runTimers(15);
   ok(late.setter("UnityEngine.UI.Text::set_text") && !late.setter("TMPro.TMP_Text::set_text"), "unity: partial setup when only UnityEngine.UI is loaded");
+}
+
+{
+  // UGUI font override (opt-in)
+  for (const kind of ["il2cpp", "mono"]) {
+    const uf = fakeUnity(kind);
+    run(buildInjectScript({strings:[{key:"New Game",value:"Trò chơi mới"},{key:"Quit",value:"Quit game"}]},"utf8",true).js, uf);
+    uf.runTimers(20);
+    const c = uf.ptr(0x111); const aF=[c, uf.managed("New Game"), uf.ptr(0)]; call(uf.setter("UnityEngine.UI.Text::set_text"), aF);
+    ok(uf.fontOf(c) && uf.fontCreated === 1, kind+": UGUI diacritic label gets the override font (created once)");
+    const c2 = uf.ptr(0xABC); const a2=[c2, uf.managed("Quit"), uf.ptr(0)]; call(uf.setter("UnityEngine.UI.Text::set_text"), a2);
+    ok(!uf.fontOf(c2), kind+": ASCII-only translation keeps the original font");
+    const c5 = uf.component("New Game"); call(uf.setter("UnityEngine.UI.Text::OnEnable"), [c5]);
+    ok(uf.fontOf(c5) === uf.fontOf(c) && uf.fontCreated === 1, kind+": OnEnable path shares the one font");
+    const uoff = fakeUnity(kind); run(buildInjectScript({strings:[{key:"New Game",value:"Trò chơi mới"}]},"utf8").js, uoff); uoff.runTimers(20);
+    const c3=uoff.component("New Game"); call(uoff.setter("UnityEngine.UI.Text::set_text"),[c3,uoff.managed("New Game"),uoff.ptr(0)]);
+    ok(!uoff.fontOf(c3), kind+": font off by default -> no set_font");
+    const unofont = fakeUnity(kind,{classes:{"UnityEngine.UI":[["UnityEngine.UI","Text"]]}});
+    run(buildInjectScript({strings:[{key:"New Game",value:"Trò chơi mới"}]},"utf8",true).js, unofont); unofont.runTimers(20);
+    const c4=unofont.component("New Game"); let thr=false; try{ const a4=[c4,unofont.managed("New Game"),unofont.ptr(0)]; call(unofont.setter("UnityEngine.UI.Text::set_text"),a4); ok(unofont.readManaged(a4[1])==="Trò chơi mới", kind+": text injected even without Font API"); }catch(e){thr=true;} ok(!thr && !unofont.fontOf(c4), kind+": UGUI override no-ops when Font API missing");
+  }
+}
+
+{
+  // il2cpp: CreateDynamicFontFromOSFont(string[], int) overload must not be used
+  const ua = fakeUnity("il2cpp", { paramTypes: { "UnityEngine.Font::CreateDynamicFontFromOSFont": "System.String[]" } });
+  run(buildInjectScript({strings:[{key:"New Game",value:"Trò chơi mới"}]},"utf8",true).js, ua); ua.runTimers(20);
+  const ca = ua.component("New Game"); const aa = [ca, ua.managed("New Game"), ua.ptr(0)];
+  call(ua.setter("UnityEngine.UI.Text::set_text"), aa);
+  ok(ua.fontCreated === 0 && !ua.fontOf(ca) && ua.readManaged(aa[1]) === "Trò chơi mới", "il2cpp: string[] font overload skipped, text still injected");
+  // mono: same overload gap, closed via mono signature introspection
+  const um = fakeUnity("mono", { paramTypes: { "UnityEngine.Font::CreateDynamicFontFromOSFont": "System.String[]" } });
+  run(buildInjectScript({strings:[{key:"New Game",value:"Trò chơi mới"}]},"utf8",true).js, um); um.runTimers(20);
+  const cm = um.component("New Game"); const am = [cm, um.managed("New Game"), um.ptr(0)];
+  call(um.setter("UnityEngine.UI.Text::set_text"), am);
+  ok(um.fontCreated === 0 && !um.fontOf(cm) && um.readManaged(am[1]) === "Trò chơi mới", "mono: string[] font overload skipped, text still injected");
+  // mono without signature APIs: fail closed for the font, text still injected
+  const un = fakeUnity("mono", { noMonoSig: true });
+  run(buildInjectScript({strings:[{key:"New Game",value:"Trò chơi mới"}]},"utf8",true).js, un); un.runTimers(20);
+  const cn = un.component("New Game"); const an = [cn, un.managed("New Game"), un.ptr(0)];
+  call(un.setter("UnityEngine.UI.Text::set_text"), an);
+  ok(!un.fontCreated && !un.fontOf(cn) && un.readManaged(an[1]) === "Trò chơi mới", "mono: no signature APIs -> font fails closed, text still injected");
+}
+
+{
+  // TextMeshPro global fallback (B2)
+  for (const kind of ["il2cpp", "mono"]) {
+    const J = (o) => buildInjectScript({strings:[{key:"New Game",value:"Trò chơi mới"}]},"utf8",o).js;
+    const ut = fakeUnity(kind);
+    run(J(true), ut); ut.runTimers(20);
+    const ct = ut.component("New Game"); call(ut.setter("TMPro.TMP_Text::set_text"),[ct,ut.managed("New Game"),ut.ptr(0)]);
+    ok(ut.tmpFallback().length === 1 && ut.tmpFallback()[0] === "NAHOOK-VI" && ut.tmpCreated === 1, kind+": TMP fallback asset added once, tagged");
+    run(J(true), ut); ut.runTimers(20);
+    call(ut.setter("TMPro.TMP_Text::set_text"),[ut.component("New Game"),ut.managed("New Game"),ut.ptr(0)]);
+    ok(ut.tmpFallback().length === 1 && ut.tmpCreated === 1, kind+": second inject does not duplicate the fallback");
+    const un = fakeUnity(kind,{noCreateFontAsset:true});
+    run(J(true), un); un.runTimers(20);
+    const a=[un.ptr(0x222),un.managed("New Game"),un.ptr(0)]; call(un.setter("TMPro.TMP_Text::set_text"),a);
+    ok(un.readManaged(a[1])==="Trò chơi mới" && un.tmpFallback().length===0, kind+": TMP override no-ops when CreateFontAsset is missing");
+    const ul = fakeUnity(kind,{noListAdd:true}); run(J(true), ul); ul.runTimers(20);
+    const al=[ul.ptr(0x333),ul.managed("New Game"),ul.ptr(0)]; call(ul.setter("TMPro.TMP_Text::set_text"),al);
+    ok(ul.readManaged(al[1])==="Trò chơi mới" && ul.tmpFallback().length===0 && ul.tmpCreated===0, kind+": TMP no-ops (no asset created) when List.Add is missing");
+    const ub = fakeUnity(kind,{badCount:true}); run(J(true), ub); ub.runTimers(20);
+    const ab=[ub.ptr(0x444),ub.managed("New Game"),ub.ptr(0)]; call(ub.setter("TMPro.TMP_Text::set_text"),ab);
+    ok(ub.readManaged(ab[1])==="Trò chơi mới" && ub.tmpFallback().length===0 && ub.tmpCreated===0, kind+": TMP no-ops on implausible list count (no unbounded loop)");
+    if (kind==="il2cpp") { const uw = fakeUnity(kind,{paramTypes:{"TMPro.TMP_FontAsset::CreateFontAsset":"UnityEngine.Material"}}); run(J(true), uw); uw.runTimers(20);
+      call(uw.setter("TMPro.TMP_Text::set_text"),[uw.component("New Game"),uw.managed("New Game"),uw.ptr(0)]);
+      ok(uw.tmpCreated===0 && uw.tmpFallback().length===0, "il2cpp: wrong CreateFontAsset overload param type -> TMP no-ops"); }
+    const u0 = fakeUnity(kind); run(J({name:"Segoe UI",tmp:false}), u0); u0.runTimers(20);
+    call(u0.setter("TMPro.TMP_Text::set_text"),[u0.component("New Game"),u0.managed("New Game"),u0.ptr(0)]);
+    ok(u0.tmpFallback().length===0 && u0.tmpCreated===0, kind+": tmp:false skips the TMP fallback");
+  }
 }
 
 // ---- Unreal virtual pak mount (kernel32 hooks) --------------------------------

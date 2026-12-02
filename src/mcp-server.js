@@ -214,12 +214,14 @@ const TOOLS = [
   T("translate_inject",
     "Validate then inject translations into the attached game (Frida, in memory). Can be called again after editing the file to reload. Capture hooks keep running; untranslated strings are collected (get_captures source=untranslated).",
     { translation_file: { type: "string", description: "Path to translations.json (absolute or relative to the na-hook work dir)" },
-      encoding: { type: "string", enum: ["utf8", "utf16"], description: "Kept for compatibility; each hooked API already uses its own encoding" } }, ["translation_file"]),
+      encoding: { type: "string", enum: ["utf8", "utf16"], description: "Kept for compatibility; each hooked API already uses its own encoding" },
+      font: { type: "string", description: "Opt-in Vietnamese font override: OS font name (e.g. \"Segoe UI\"). Omit = off." },
+      font_tmp: { type: "boolean", description: "With font: apply to TextMeshPro assets temporarily (default true)" } }, ["translation_file"]),
   T("translate_list_hooks", "List the capture hook scripts available for load_hook.", {}),
 
   T("font_check",
-    "Check .ttf/.otf/.ttc fonts in the game folder for the 134 Vietnamese letters. Missing glyphs = text shows boxes in game. Run before injecting; report problems and the advice to the user.",
-    { dir: { type: "string", description: "Folder to scan (default game dir)" } }),
+    "Check fonts for the 134 Vietnamese letters: loose .ttf/.otf/.ttc files AND fonts packed in Unity assets (embedded TTFs, TextMeshPro font assets; needs Python + UnityPy). Dynamic OS fonts and bitmap fonts are reported as cannot-verify-offline. Missing glyphs = text shows boxes in game. If a font lacks glyphs, the `font` option of translate_inject (CLI --font) overrides it at runtime. Run before injecting; report problems and the advice to the user.",
+    { dir: { type: "string", description: "Folder to scan (default game dir)" }, refresh: { type: "boolean", description: "Rescan packed fonts instead of using the cached result" } }),
 
   T("unity_extract",
     "Unity: read text straight from the asset files with UnityPy (TextAsset JSON/CSV/TSV/lines, MonoBehaviour fields when type trees exist) and merge it into translations.json, so the AI can translate BEFORE anyone plays. Runtime hooks (load_hook unity / translate_inject / native_build) then apply these translations. Needs Python 3 + pip install UnityPy.",
@@ -328,7 +330,7 @@ async function handleTool(app, name, args){
       if (!Array.isArray(args.entries) && !Array.isArray(args.glossary)) throw new Error("give entries and/or glossary");
       return app.translationApply({ file: app.project ? args.translation_file : need("translation_file"), entries: args.entries || [], glossary: args.glossary || null, revision: args.revision });
     });
-    case "translate_inject": return captureText(() => app.injectFile(need("translation_file"), args.encoding || "utf8"));
+    case "translate_inject": return captureText(() => app.injectFile(need("translation_file"), args.encoding || "utf8", args.font ? { name: args.font, tmp: args.font_tmp !== false } : null));
     case "translate_list_hooks": return captureText(() => {
       const hooks = app.fc.availableHooks();
       console.log(hooks.length + " capture hooks (load_hook): " + hooks.join(", ") + ", auto");
@@ -339,7 +341,7 @@ async function handleTool(app, name, args){
     case "unreal_import": return captureText(() => app.unrealImport({ culture: args.culture || "en", file: args.translation_file || "translations.json" }));
     case "unreal_build": return captureText(() => app.unrealBuild({ culture: args.culture || "en", file: args.translation_file || "translations.json" }));
     case "unreal_mount": return captureText(() => app.unrealMount({ pak: args.pak || null }));
-    case "font_check": return captureText(() => app.cmd_fonts(args.dir ? app._resolve(args.dir) : ""));
+    case "font_check": return captureText(() => app.cmd_fonts((args.dir ? app._resolve(args.dir) : "") + (args.refresh ? " --refresh" : "")));
     case "native_build": return captureText(() => app.nativeBuild({ exe: args.exe || null, file: args.translation_file || "translations.json" }));
     default: throw new Error("unknown tool: " + name);
   }
@@ -381,7 +383,7 @@ function runMcpServer(){
           protocolVersion,
           capabilities: { tools: { listChanged: false } },
           serverInfo: SERVER_INFO,
-          instructions: "na-hook: translate offline Windows games. Workflow: 1) game_profile (or game_inventory {dir?} when you need the full file map: bounded JSON + cached snapshot, page with offset/limit and filter with kind/extension/name_contains/min_size/sort; refresh=true only when files changed). 2) frida_spawn (or frida_attach) -> load_hook -> frida_resume; ask the HUMAN to play through menus/dialogue, then get_captures. 3) export_translations out_file=translations.json (merges, never loses values). 4) Loop: translation_batch -> translate (keep every tag/placeholder of `key`, follow the glossary, add new names/terms via translation_apply glossary) -> translation_apply (resend rejected entries). Then validate_translations. Run font_check: missing Vietnamese glyphs = boxes in game. 5) translate_inject; ask the human to check in-game; get_captures source=untranslated -> export_translations source=untranslated -> translate -> translate_inject again. 6) Play without Frida: native_build (human runs build.bat once, then play.bat). Unreal: unreal_extract -> unreal_import -> translate -> unreal_build -> unreal_mount (Frida, before frida_resume) or native_build. Nothing is ever written into the game folder; all files live in the work dir. Fonts without Vietnamese glyphs show boxes: report it, na-hook cannot fix fonts. Never use on games with anti-cheat. Elevation: only when the USER explicitly asks, frida_spawn/frida_attach accept elevated:true — a Windows UAC prompt appears, the elevated helper is locked to that one target and exits with the session, and OpenCode/the MCP server stay unelevated; error 740 on an ordinary start means retry with elevated:true after user approval, 1223 means the user declined UAC. Frida status: " + (isFridaOk() ? "ok" : "NOT INSTALLED (static + translation-file + DLL proxy tools still work)") + ".",
+          instructions: "na-hook: translate offline Windows games. Workflow: 1) game_profile (or game_inventory {dir?} when you need the full file map: bounded JSON + cached snapshot, page with offset/limit and filter with kind/extension/name_contains/min_size/sort; refresh=true only when files changed). 2) frida_spawn (or frida_attach) -> load_hook -> frida_resume; ask the HUMAN to play through menus/dialogue, then get_captures. 3) export_translations out_file=translations.json (merges, never loses values). 4) Loop: translation_batch -> translate (keep every tag/placeholder of `key`, follow the glossary, add new names/terms via translation_apply glossary) -> translation_apply (resend rejected entries). Then validate_translations. Run font_check: missing Vietnamese glyphs = boxes in game. 5) translate_inject; ask the human to check in-game; get_captures source=untranslated -> export_translations source=untranslated -> translate -> translate_inject again. 6) Play without Frida: native_build (human runs build.bat once, then play.bat). Unreal: unreal_extract -> unreal_import -> translate -> unreal_build -> unreal_mount (Frida, before frida_resume) or native_build. Nothing is ever written into the game folder; all files live in the work dir. Fonts without Vietnamese glyphs show boxes: report it, then retry translate_inject with font:\"Segoe UI\" (opt-in, RAM-only, Windows, injectable games only). Never use on games with anti-cheat. Elevation: only when the USER explicitly asks, frida_spawn/frida_attach accept elevated:true — a Windows UAC prompt appears, the elevated helper is locked to that one target and exits with the session, and OpenCode/the MCP server stay unelevated; error 740 on an ordinary start means retry with elevated:true after user approval, 1223 means the user declined UAC. Frida status: " + (isFridaOk() ? "ok" : "NOT INSTALLED (static + translation-file + DLL proxy tools still work)") + ".",
         });
       }
       case "notifications/initialized": return; // notification, no response
