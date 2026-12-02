@@ -228,3 +228,32 @@ Surfaces the new capability in the user-facing docs and the agent workflow skill
 - [ ] **Step 3: Update the MCP `instructions`** — one clause: "Boxes after inject = font lacks Vietnamese; retry translate_inject with font (RAM-only, injectable games only)."
 - [ ] **Step 4: Verify** — `npm test` (no behavior change; confirms nothing broke) and `node bin/na-hook-mcp.js` starts without error.
 - [ ] **Step 5: Commit** — `git add README.md src/skills/game-translation-workflow/SKILL.md src/mcp-server.js && git commit -m "docs(font): document packed font_check + runtime font override"`
+
+---
+
+### Task 6: Elevated-session font plumbing + doc-comment fix
+
+Carries the `font` option across the elevated-helper IPC so an elevated session applies the font override too (found by the Task 1 review), and fixes a misplaced doc comment from Task 1.
+
+**Files:**
+- Modify: `src/elevated-protocol.js` (`OP_FIELDS.injectData` optional `font`; validate its shape in the operation validator)
+- Modify: `src/elevated-ctrl.js` (`injectData`/`injectFromMap` accept `font`, send it in the `injectData` request)
+- Modify: `bin/na-hook-helper.js` (read `font` from the injectData frame, pass it to `buildInjectScript`)
+- Modify: `src/frida-ctrl.js` (move the `/** Build the Frida JS ... */` doc comment back above `buildInjectScript`)
+- Test: `test/elevated.js`
+
+**Interfaces:**
+- Consumes: `normalizeFontSpec`, `buildInjectScript(mapData, encMode, font)` (Task 1).
+- Produces: `ElevatedFridaCtrl.injectData(mapData, encMode, filePath, font)` and `injectFromMap(filePath, encMode, font)` matching the real `FridaCtrl` signatures; the `injectData` IPC frame gains an optional `font` field (null when off).
+
+- [ ] **Step 1: Write failing tests in `test/elevated.js`**
+Assert: (a) `ElevatedFridaCtrl.injectData(map, "utf8", null, {name:"Segoe UI",tmp:true})` sends an `injectData` frame whose `font` equals the normalized spec; (b) with no font argument the frame's `font` is `null` (or absent) — i.e. default unchanged; (c) `elevated-protocol` validation accepts an `injectData` op carrying a well-formed `font` and rejects a malformed one (e.g. `font` with an unexpected type). Mirror the existing fake-transport pattern in `test/elevated.js`.
+
+- [ ] **Step 2: Run to verify they fail** — `node test/elevated.js` → FAIL.
+
+- [ ] **Step 3: Implement**
+Add `font` to `OP_FIELDS.injectData.optional` and validate it in the operation validator (null, or an object `{name:string, tmp?:boolean}`; reuse/mirror `normalizeFontSpec`'s shape). Thread `font` through `ElevatedFridaCtrl.injectData`/`injectFromMap` and into the request frame (omit or null when off). In `bin/na-hook-helper.js`, read `font` from the frame and pass it to `buildInjectScript`. Move the misplaced doc comment in `frida-ctrl.js`.
+
+- [ ] **Step 4: Run tests** — `node test/elevated.js` → PASS; then `npm test`.
+
+- [ ] **Step 5: Commit** — `git add src/elevated-protocol.js src/elevated-ctrl.js bin/na-hook-helper.js src/frida-ctrl.js test/elevated.js && git commit -m "feat(font): carry font override across the elevated-helper IPC"`
