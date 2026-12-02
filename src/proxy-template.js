@@ -82,6 +82,8 @@ function createProxyTemplate(project, { dll } = {}) {
     return {
       adapter_dir: dir, dll: name + ".dll", bits, forwarded: info.exports.length, noname: info.noname.length,
       recipe: ADAPTER_DIR + "/recipe.json",
+      forward_target: (process.env.SystemRoot || "C:\\Windows") + "\\System32\\" + name + ".dll",
+      note: "Exports forward to the absolute path above (this machine's Windows folder). Players whose Windows lives elsewhere (rare: not C:\\Windows) cannot start the game with this DLL; uninstalling restores it.",
       next: [
         "na-hook proxy build --recipe " + ADAPTER_DIR + "/recipe.json   (finds Visual Studio C++ automatically)",
         "copy the game to a scratch folder, put " + name + ".dll + na-hook-translations.tsv next to its exe, play and look for translated text",

@@ -35,6 +35,9 @@ function patchRoot(project) {
 }
 
 /** List the patch files staged for the release: [{path, source, replace_sha256?}]. */
+// Files only na-hook creates (Ren'Py script, Unreal patch pak, bundled font).
+const KNOWN_OUTPUT = /^(zz_na_hook_vi\.rpyc?|zz_na-hook_P\.pak|na_hook_vi\.[a-z0-9]+)$/i;
+
 function collectPatch(project) {
   const root = patchRoot(project);
   if (!fs.existsSync(root)) return [];
@@ -53,7 +56,12 @@ function collectPatch(project) {
       const item = { path: relative, source: full };
       if (fs.existsSync(gameFile)) {
         if (!fs.statSync(gameFile).isFile()) throw new Error("patch file collides with a game folder: " + relative);
+        // The game folder must hold the ORIGINAL files: the installer restores them on uninstall.
+        if (KNOWN_OUTPUT.test(path.basename(relative)))
+          throw new Error("the game folder already contains na-hook output " + relative + " (patch tested in place?): restore the original game files, then package again");
         item.replace_sha256 = hashFile(gameFile);
+        if (item.replace_sha256 === hashFile(full))
+          throw new Error("game file " + relative + " is identical to the patch (patch tested in place?): restore the original game files, then package again");
       }
       out.push(item);
     }

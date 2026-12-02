@@ -131,6 +131,29 @@ try {
   assert.equal(success("status"), "not_installed");
   fail("status", /game|t[eệ]p/i, path.join(scratch, "outside"));
 
+  // An uninstall interrupted after restoring an original and deleting its backup (before the journal
+  // was saved) must still finish: the original is back, so the missing backup is not an error.
+  assert.equal(success("install"), "installed");
+  const findFile = (dir, name) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) { const hit = findFile(full, name); if (hit) return hit; } else if (entry.name === name) return full;
+    }
+    return null;
+  };
+  const journalFile = findFile(journal, "journal.json");
+  const state = JSON.parse(fs.readFileSync(journalFile, "utf8"));
+  assert.equal(state.backups.length, 1);
+  state.owned = state.owned.filter(item => item !== state.backups[0]);
+  fs.writeFileSync(journalFile, JSON.stringify(state));
+  fs.writeFileSync(systemJson, "original json");
+  const backupDir = path.join(path.dirname(journalFile), "backup");
+  for (const file of fs.readdirSync(backupDir)) fs.unlinkSync(path.join(backupDir, file));
+  assert.equal(success("uninstall"), "removed");
+  assert.equal(fs.readFileSync(systemJson, "utf8"), "original json");
+  assert.deepEqual(fs.readdirSync(game).sort(), ["Game.exe", "data", "untouched.txt"]);
+  assert.equal(success("status"), "not_installed");
+
   const installer = path.join(scratch, "fixture-installer.exe");
   const resourceFiles = ["translated", "extra", "patched json"].map((value, index) => {
     const resourceFile = path.join(scratch, "payload." + index);

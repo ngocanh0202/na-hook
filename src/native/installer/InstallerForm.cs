@@ -20,6 +20,8 @@ namespace NaHook.Installer
         private readonly Label status = new Label();
         private bool busy;
         private string pendingAction;
+        // Kept per user; an elevated relaunch (possibly as another admin account) receives the caller's folder.
+        private string stateFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "na-hook", "installs");
 
         [STAThread]
         private static void Main(string[] args)
@@ -35,10 +37,11 @@ namespace NaHook.Installer
                     using (var reader = new StreamReader(stream))
                 {
                     var form = new InstallerForm(assembly, ReleaseManifest.Parse(reader.ReadToEnd()));
-                    // Relaunched with administrator rights: --folder <dir> --action <install|uninstall>
+                    // Relaunched with administrator rights: --folder <dir> --state <dir> --action <install|uninstall>
                     for (var i = 0; i + 1 < args.Length; i += 2)
                     {
                         if (args[i] == "--folder") form.gameFolder.Text = args[i + 1];
+                        else if (args[i] == "--state" && Path.IsPathRooted(args[i + 1])) form.stateFolder = args[i + 1];
                         else if (args[i] == "--action" && (args[i + 1] == "install" || args[i + 1] == "uninstall")) form.pendingAction = args[i + 1];
                     }
                     Application.Run(form);
@@ -153,8 +156,8 @@ namespace NaHook.Installer
             status.Text = "Đang kiểm tra…";
             try
             {
+                var state = stateFolder;
                 var result = await Task.Run(() => {
-                    var state = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "na-hook", "installs");
                     var transaction = new InstallTransaction(folder, manifest, package.GetManifestResourceStream, state);
                     if (action == "install") return transaction.Install();
                     if (action == "uninstall") return transaction.Uninstall();
@@ -210,11 +213,17 @@ namespace NaHook.Installer
             try
             {
                 var start = new ProcessStartInfo(Application.ExecutablePath,
-                    "--folder \"" + folder.TrimEnd('\\') + "\" --action " + action) { UseShellExecute = true, Verb = "runas" };
+                    "--folder " + Quote(folder) + " --state " + Quote(stateFolder) + " --action " + action) { UseShellExecute = true, Verb = "runas" };
                 Process.Start(start);
                 return true;
             }
             catch (Win32Exception) { status.Text = "Đã hủy yêu cầu quyền quản trị."; return false; }
+        }
+
+        // Command-line quoting: a trailing backslash (e.g. "D:\") must be doubled or it escapes the closing quote.
+        internal static string Quote(string value)
+        {
+            return "\"" + (value.EndsWith("\\") ? value + "\\" : value) + "\"";
         }
     }
 }

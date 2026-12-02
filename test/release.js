@@ -57,6 +57,15 @@ try {
   assert.equal(patchOnly.payloads[0].toString(), "translated map");
   const combined = prepareRelease(project, verified);
   assert.deepEqual(combined.manifest.files.map(item => item.path), ["Adapter.dll", "na-hook-translations.tsv", "data/Map001.json", "fonts.css"]);
+  // The game folder must hold the originals: a patch tested in place is refused.
+  fs.writeFileSync(path.join(game, "data", "Map001.json"), "translated map");
+  assert.throws(() => collectPatch(project), /identical to the patch/);
+  fs.writeFileSync(path.join(game, "data", "Map001.json"), "original map");
+  fs.writeFileSync(path.join(patch, "zz_na_hook_vi.rpy"), "init 999 python: pass");
+  fs.writeFileSync(path.join(game, "zz_na_hook_vi.rpy"), "older patch");
+  assert.throws(() => collectPatch(project), /already contains na-hook output/);
+  fs.unlinkSync(path.join(game, "zz_na_hook_vi.rpy"));
+  fs.unlinkSync(path.join(patch, "zz_na_hook_vi.rpy"));
   fs.writeFileSync(path.join(patch, "Game.exe"), "no");
   assert.throws(() => prepareRelease(project, null), /executable/);
   fs.rmSync(patch, { recursive: true });

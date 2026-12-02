@@ -79,16 +79,23 @@ function buildRpgMaker(project, root, bySource, { font } = {}) {
   const fontPath = fontFile(project, font);
   if (fontPath) {
     const name = path.basename(fontPath);
-    report.files.push(writePatchFile(root, info.fonts + "/" + name, fs.readFileSync(fontPath)));
+    const fontData = fs.readFileSync(fontPath);
+    const shipped = path.join(project.game_root, info.fonts, name);
+    // The game already has this exact font: only point the game at it.
+    if (!(fs.existsSync(shipped) && fs.readFileSync(shipped).equals(fontData)))
+      report.files.push(writePatchFile(root, info.fonts + "/" + name, fontData));
     if (info.kind === "MV") {
       const cssFile = path.join(project.game_root, info.css);
       const original = fs.existsSync(cssFile) ? fs.readFileSync(cssFile, "utf8") : "";
-      report.files.push(writePatchFile(root, info.css, rpgmaker.fontCss(original, name)));
+      const css = rpgmaker.fontCss(original, name);
+      if (css !== original) report.files.push(writePatchFile(root, info.css, css));
     } else {
       const source = info.data + "/System.json";
       const system = docs.get(source) || JSON.parse(fs.readFileSync(path.join(project.game_root, source), "utf8").replace(/^﻿/, ""));
-      system.advanced = { ...(system.advanced || {}), mainFontFilename: name };
-      docs.set(source, system);
+      if (docs.has(source) || (system.advanced || {}).mainFontFilename !== name) {
+        system.advanced = { ...(system.advanced || {}), mainFontFilename: name };
+        docs.set(source, system);
+      }
     }
     report.font = name;
   } else report.game_fonts = gameFonts(project, info.fonts);

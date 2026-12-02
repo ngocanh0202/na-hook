@@ -351,11 +351,13 @@ namespace NaHook.Installer
                 foreach (var relative in journal.backups)
                 {
                     var payload = FindPayload(relative);
-                    VerifyHash(BackupPath(relative), payload.replace_sha256, Text.BackupDamaged);
                     var target = SafePath.Within(root, relative);
-                    if (!journal.owned.Contains(relative) && SafePath.Attributes(target).HasValue &&
-                        !SafePath.Equal(HashOf(target), payload.replace_sha256))
+                    var restored = !journal.owned.Contains(relative) && SafePath.Attributes(target).HasValue;
+                    if (restored && !SafePath.Equal(HashOf(target), payload.replace_sha256))
                         throw new IOException(Text.InstalledModified + target);
+                    // A crash after the entry was restored may already have removed the backup.
+                    if (!(restored && !File.Exists(BackupPath(relative))))
+                        VerifyHash(BackupPath(relative), payload.replace_sha256, Text.BackupDamaged);
                 }
 
                 foreach (var relative in manifest.generated)
@@ -393,9 +395,11 @@ namespace NaHook.Installer
                     var target = SafePath.Within(root, payload.path);
                     if (!SafePath.Attributes(target).HasValue) Restore(journal, payload);
                     VerifyHash(target, payload.replace_sha256, Text.InstalledModified);
-                    File.Delete(BackupPath(payload.path));
+                    // Forget the entry first: a crash then leaves only a harmless .bak behind.
                     journal.backups.RemoveAt(i);
                     Save(journal);
+                    var backup = BackupPath(payload.path);
+                    if (File.Exists(backup)) File.Delete(backup);
                 }
                 for (int i = journal.directories.Count - 1; i >= 0; i--)
                 {
