@@ -87,7 +87,8 @@ function fakeUnity(kind, opts) {
   opts = opts || {};
   const classes = opts.classes || {
     "UnityEngine.UI": [["UnityEngine.UI", "Text"]],
-    "Unity.TextMeshPro": [["TMPro", "TMP_Text"], ["TMPro", "TextMeshProUGUI"]],
+    "Unity.TextMeshPro": [["TMPro", "TMP_Text"], ["TMPro", "TextMeshProUGUI"], ["TMPro", "TMP_FontAsset"], ["TMPro", "TMP_Settings"]],
+    "UnityEngine.CoreModule": [["UnityEngine", "Object"]],
     "UnityEngine.TextRenderingModule": [["UnityEngine", "TextMesh"], ["UnityEngine", "Font"]],
   };
   const impls = {}; let rt;
@@ -105,11 +106,15 @@ function fakeUnity(kind, opts) {
     const b = Buffer.alloc(16); b.writeBigUInt64LE(BigInt(code.a)); const mi = rt.ptr(rt.alloc(b)); mi.key = key; mi.paramType = paramType || "System.String"; return mi;
   };
   const images = {}; const classPtrs = {}; const methodPtrs = {};
-  const ARGC = { set_text: 1, get_text: 0, OnEnable: 0, CreateDynamicFontFromOSFont: 2, set_font: 1 };
+  const ARGC = { set_text: 1, get_text: 0, OnEnable: 0, CreateDynamicFontFromOSFont: 2, set_font: 1,
+    CreateFontAsset: 1, get_fallbackFontAssets: 0, set_name: 1, get_name: 0, Add: 1, get_Count: 0, get_Item: 1 };
   const objFont = {}; let fontPtr = null, fontCreated = 0;
+  // TMP fallback list persists across run()s on the same rt (the game's global list survives a script reload).
+  const fallbackList = [], tmpName = {}; let listPtr = null, listCls = null, nTmp = 0;
   function getMethod(cls, name, argc) {
     const n = name.readUtf8String(), k = cls.readUtf8String().slice(4) + "::" + n;
     if (!(n in ARGC) || ARGC[n] !== argc) return rt.ptr(0);
+    if (opts.noCreateFontAsset && n === "CreateFontAsset") return rt.ptr(0);
     return methodPtrs[k] = methodPtrs[k] || methodInfo(k, (opts.paramTypes || {})[k]);
   }
   // Components: object pointer -> current managed text. set_text through
@@ -127,8 +132,16 @@ function fakeUnity(kind, opts) {
     }
     if (name === "CreateDynamicFontFromOSFont") { fontCreated++; rt.fontCreated = fontCreated; return fontPtr = fontPtr || mk("font"); }
     if (name === "set_font") { objFont[o.a] = params.readPointer().a; return rt.ptr(0); }
+    if (name === "CreateFontAsset") { const a = mk("tmpasset" + (++nTmp)); rt.tmpCreated = nTmp; return a; }
+    if (name === "get_fallbackFontAssets") return listPtr = listPtr || mk("list");
+    if (name === "set_name") { tmpName[o.a] = rt.readManaged(params.readPointer()); return rt.ptr(0); }
+    if (name === "get_name") return tmpName[o.a] ? rt.managed(tmpName[o.a]) : rt.ptr(0);
+    if (name === "Add") { fallbackList.push(params.readPointer()); return rt.ptr(0); }
+    if (name === "get_Count") { const b = Buffer.alloc(24); b.writeInt32LE(fallbackList.length, 16); return rt.ptr(rt.alloc(b)); }
+    if (name === "get_Item") return fallbackList[params.readPointer().readS32()] || rt.ptr(0);
     return rt.ptr(0);
   }
+  const objClass = (o) => (listPtr && o.a === listPtr.a) ? (listCls = listCls || (classPtrs["System.Collections.Generic.List"] = mk("cls:System.Collections.Generic.List"))) : rt.ptr(0);
   if (kind === "il2cpp") {
     Object.assign(impls, {
       il2cpp_domain_get: () => objs.domain || mk("domain"),
@@ -153,6 +166,7 @@ function fakeUnity(kind, opts) {
       il2cpp_string_chars: (s) => s.add(20),
       il2cpp_string_length: (s) => s.add(16).readS32(),
       il2cpp_gchandle_new: () => 1,
+      il2cpp_object_get_class: objClass,
       il2cpp_runtime_invoke: (m, o, params, exc) => runtimeInvoke(m, o, params, exc),
     });
   } else {
@@ -168,6 +182,7 @@ function fakeUnity(kind, opts) {
       mono_string_chars: (s) => s.add(20),
       mono_string_length: (s) => s.add(16).readS32(),
       mono_gchandle_new: () => 1,
+      mono_object_get_class: objClass,
     });
     impls.mono_class_from_name = (img, ns, name) => {
       const asm = img.readUtf8String().slice(4), k = ns.readUtf8String() + "." + name.readUtf8String();
@@ -183,6 +198,7 @@ function fakeUnity(kind, opts) {
   rt.setter = (key) => rt.hooks["@" + (M[key] || { a: -1 }).a];
   let nObj = 0;
   rt.component = (text) => { const o = rt.ptr(0x500000 + (++nObj) * 64); objText[o.a] = rt.managed(text); return o; };
+  rt.tmpCreated = 0; rt.tmpFallback = () => fallbackList.map((p) => tmpName[p.a]);
   rt.fontCreated = 0; rt.fontOf = (o) => objFont[o.a] || 0;
   rt.textOf = (o) => rt.readManaged(objText[o.a]);
   return rt;
@@ -410,6 +426,27 @@ for (const kind of ["il2cpp", "mono"]) {
   const ca = ua.component("New Game"); const aa = [ca, ua.managed("New Game"), ua.ptr(0)];
   call(ua.setter("UnityEngine.UI.Text::set_text"), aa);
   ok(ua.fontCreated === 0 && !ua.fontOf(ca) && ua.readManaged(aa[1]) === "Trò chơi mới", "il2cpp: string[] font overload skipped, text still injected");
+}
+
+{
+  // TextMeshPro global fallback (B2)
+  for (const kind of ["il2cpp", "mono"]) {
+    const J = (o) => buildInjectScript({strings:[{key:"New Game",value:"Trò chơi mới"}]},"utf8",o).js;
+    const ut = fakeUnity(kind);
+    run(J(true), ut); ut.runTimers(20);
+    const ct = ut.component("New Game"); call(ut.setter("TMPro.TMP_Text::set_text"),[ct,ut.managed("New Game"),ut.ptr(0)]);
+    ok(ut.tmpFallback().length === 1 && ut.tmpFallback()[0] === "NAHOOK-VI" && ut.tmpCreated === 1, kind+": TMP fallback asset added once, tagged");
+    run(J(true), ut); ut.runTimers(20);
+    call(ut.setter("TMPro.TMP_Text::set_text"),[ut.component("New Game"),ut.managed("New Game"),ut.ptr(0)]);
+    ok(ut.tmpFallback().length === 1 && ut.tmpCreated === 1, kind+": second inject does not duplicate the fallback");
+    const un = fakeUnity(kind,{noCreateFontAsset:true});
+    run(J(true), un); un.runTimers(20);
+    const a=[un.ptr(0x222),un.managed("New Game"),un.ptr(0)]; call(un.setter("TMPro.TMP_Text::set_text"),a);
+    ok(un.readManaged(a[1])==="Trò chơi mới" && un.tmpFallback().length===0, kind+": TMP override no-ops when CreateFontAsset is missing");
+    const u0 = fakeUnity(kind); run(J({name:"Segoe UI",tmp:false}), u0); u0.runTimers(20);
+    call(u0.setter("TMPro.TMP_Text::set_text"),[u0.component("New Game"),u0.managed("New Game"),u0.ptr(0)]);
+    ok(u0.tmpFallback().length===0 && u0.tmpCreated===0, kind+": tmp:false skips the TMP fallback");
+  }
 }
 
 // ---- Unreal virtual pak mount (kernel32 hooks) --------------------------------
