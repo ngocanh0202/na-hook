@@ -115,7 +115,8 @@ function fakeUnity(kind, opts) {
     const n = name.readUtf8String(), k = cls.readUtf8String().slice(4) + "::" + n;
     if (!(n in ARGC) || ARGC[n] !== argc) return rt.ptr(0);
     if (opts.noCreateFontAsset && n === "CreateFontAsset") return rt.ptr(0);
-    return methodPtrs[k] = methodPtrs[k] || methodInfo(k, (opts.paramTypes || {})[k]);
+    if (opts.noListAdd && n === "Add") return rt.ptr(0);
+    return methodPtrs[k] = methodPtrs[k] || methodInfo(k, (opts.paramTypes || {})[k] || (n === "CreateFontAsset" ? "UnityEngine.Font" : undefined));
   }
   // Components: object pointer -> current managed text. set_text through
   // runtime_invoke runs the (possibly hooked) setter like the real runtime.
@@ -137,7 +138,7 @@ function fakeUnity(kind, opts) {
     if (name === "set_name") { tmpName[o.a] = rt.readManaged(params.readPointer()); return rt.ptr(0); }
     if (name === "get_name") return tmpName[o.a] ? rt.managed(tmpName[o.a]) : rt.ptr(0);
     if (name === "Add") { fallbackList.push(params.readPointer()); return rt.ptr(0); }
-    if (name === "get_Count") { const b = Buffer.alloc(24); b.writeInt32LE(fallbackList.length, 16); return rt.ptr(rt.alloc(b)); }
+    if (name === "get_Count") { const b = Buffer.alloc(24); b.writeInt32LE(opts.badCount ? 0x7fffffff : fallbackList.length, 16); return rt.ptr(rt.alloc(b)); }
     if (name === "get_Item") return fallbackList[params.readPointer().readS32()] || rt.ptr(0);
     return rt.ptr(0);
   }
@@ -443,6 +444,15 @@ for (const kind of ["il2cpp", "mono"]) {
     run(J(true), un); un.runTimers(20);
     const a=[un.ptr(0x222),un.managed("New Game"),un.ptr(0)]; call(un.setter("TMPro.TMP_Text::set_text"),a);
     ok(un.readManaged(a[1])==="Trò chơi mới" && un.tmpFallback().length===0, kind+": TMP override no-ops when CreateFontAsset is missing");
+    const ul = fakeUnity(kind,{noListAdd:true}); run(J(true), ul); ul.runTimers(20);
+    const al=[ul.ptr(0x333),ul.managed("New Game"),ul.ptr(0)]; call(ul.setter("TMPro.TMP_Text::set_text"),al);
+    ok(ul.readManaged(al[1])==="Trò chơi mới" && ul.tmpFallback().length===0 && ul.tmpCreated===0, kind+": TMP no-ops (no asset created) when List.Add is missing");
+    const ub = fakeUnity(kind,{badCount:true}); run(J(true), ub); ub.runTimers(20);
+    const ab=[ub.ptr(0x444),ub.managed("New Game"),ub.ptr(0)]; call(ub.setter("TMPro.TMP_Text::set_text"),ab);
+    ok(ub.readManaged(ab[1])==="Trò chơi mới" && ub.tmpFallback().length===0 && ub.tmpCreated===0, kind+": TMP no-ops on implausible list count (no unbounded loop)");
+    if (kind==="il2cpp") { const uw = fakeUnity(kind,{paramTypes:{"TMPro.TMP_FontAsset::CreateFontAsset":"UnityEngine.Material"}}); run(J(true), uw); uw.runTimers(20);
+      call(uw.setter("TMPro.TMP_Text::set_text"),[uw.component("New Game"),uw.managed("New Game"),uw.ptr(0)]);
+      ok(uw.tmpCreated===0 && uw.tmpFallback().length===0, "il2cpp: wrong CreateFontAsset overload param type -> TMP no-ops"); }
     const u0 = fakeUnity(kind); run(J({name:"Segoe UI",tmp:false}), u0); u0.runTimers(20);
     call(u0.setter("TMPro.TMP_Text::set_text"),[u0.component("New Game"),u0.managed("New Game"),u0.ptr(0)]);
     ok(u0.tmpFallback().length===0 && u0.tmpCreated===0, kind+": tmp:false skips the TMP fallback");

@@ -205,6 +205,10 @@
       var createM = meth(klass(tmpAsm, "TMPro", "TMP_FontAsset"), "CreateFontAsset", 1);
       var listM = meth(klass(tmpAsm, "TMPro", "TMP_Settings"), "get_fallbackFontAssets", 0);
       var setNameM = meth(objC, "set_name", 1), getNameM = meth(objC, "get_name", 0);
+      if (createM && rt === "il2cpp" && api.paramType && api.typeName) {   // only the CreateFontAsset(Font) overload is safe
+        var pt = null; try { var tp = api.paramType(createM, 0); pt = tp.isNull() ? null : api.typeName(tp).readUtf8String(); } catch (e) {}
+        if (pt !== "UnityEngine.Font") createM = null;
+      }
       if (!createM || !listM || !setNameM || !getNameM) { tmpState = "unavailable"; return info("TMP fallback unavailable (TMP API not found)"); }
       step = "list";
       var list = invoke(listM, ptr(0), null);
@@ -216,6 +220,7 @@
       var cb = invoke(cntM, list, null);
       if (!cb || cb.isNull()) { tmpState = "unavailable"; return; }
       var n = cb.add(Process.pointerSize * 2).readS32(), idx = Memory.alloc(4);
+      if (!(n >= 0 && n <= 4096)) { tmpState = "unavailable"; return info("TMP fallback unavailable (implausible list count)"); }
       for (var i = 0; i < n; i++) {
         idx.writeS32(i);
         var it = invoke(itemM, list, [idx]);
