@@ -1,6 +1,6 @@
 {
   "name": "na-hook",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "description": "Game translation toolkit + MCP server: detect engine, capture text with Frida, build/validate translations, inject at runtime or via a generated DLL proxy.",
   "bin": {
     "na-hook": "bin/na-hook.js",
