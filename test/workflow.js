@@ -289,8 +289,8 @@ function fakeSession() {
     ok(JSON.parse(mergeMcpConfig("", { type: "opencode", configPath: "o" }, ["na-hook", "mcp"]).text).mcp["na-hook"].command.join(" ") === "na-hook mcp", "mcp-config: opencode format");
     ok(normalizeMcpCommand(["na-hook"]).join(" ") === "na-hook mcp" && normalizeMcpCommand(["node", "x/na-hook-mcp.js"]).length === 2, "mcp-config: 'mcp' appended only when needed");
     const h = path.join(root, "home"); fs.mkdirSync(path.join(h, ".cursor"), { recursive: true }); fs.mkdirSync(path.join(h, ".config", "opencode"), { recursive: true });
-    const ids = detectMcpClients(h, { APPDATA: path.join(h, "none") }, "win32").map((c) => c.id + ":" + path.relative(h, c.configPath).split(path.sep).join("/"));
-    ok(ids.join() === "opencode:.config/opencode/opencode.json,cursor:.cursor/mcp.json", "mcp-config: opencode/cursor global config paths");
+    const ids = detectMcpClients(h, { APPDATA: path.join(h, "none"), LOCALAPPDATA: path.join(h, "none") }, "win32").map((c) => c.id + ":" + path.relative(h, c.configPath).split(path.sep).join("/"));
+    ok(ids.join() === "cursor:.cursor/mcp.json,opencode:.config/opencode/opencode.json", "mcp-config: opencode/cursor global config paths");
   }
 
   // ---- MCP end-to-end ----

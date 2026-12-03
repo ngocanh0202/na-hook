@@ -1,35 +1,133 @@
 # na-hook — Game Translation Toolkit (npm / npx)
 
-CLI và MCP server cho **dịch game Windows**. na-hook lưu kết quả khảo sát và bản dịch trong thư mục làm việc riêng và **không bao giờ tự ghi vào thư mục game**: khi thử, bản dịch được áp trong RAM; khi phát hành, na-hook đóng gói **một file `.exe` cài đặt** để người chơi tự chọn thư mục game và bấm **Cài đặt Việt hóa** (gỡ được, trả lại tệp gốc).
+CLI và MCP server cho **dịch game Windows**. na-hook lưu kết quả khảo sát và bản dịch trong thư mục làm việc riêng và **không bao giờ tự ghi vào thư mục game**: khi thử, bản dịch được áp trong RAM; khi phát hành, na-hook đóng gói **một file `.exe` cài đặt bản dịch**: người chơi chạy nó một lần, chọn thư mục game, bấm **Cài đặt Việt hóa** (gỡ được, trả lại tệp gốc). File này **không phải launcher**: sau khi cài, vẫn vào thư mục game và mở game bằng exe gốc như bình thường.
+
+## Bắt đầu nhanh
+
+| Bước | Làm gì | Lệnh |
+|---|---|---|
+| 1 | Cài na-hook | `npm i -g na-hook` |
+| 2 | Kết nối AI agent (MCP + skill) | `na-hook setup --agent <agent>` |
+| 3 | Khởi tạo dự án cho một game | `na-hook project init --game "<thư mục game>"` (hoặc để agent tự gọi `project_init`) |
+| 4 | Giao việc cho agent | "Dùng na-hook dịch game tại `<thư mục game>` sang tiếng Việt" |
+
+### Bước 1 — Cài đặt
+
+Cần **Node.js 16+**; Frida, inject và bộ cài chỉ chạy trên **Windows**.
+
+```powershell
+npm i -g na-hook          # khuyến nghị: lệnh "na-hook" có sẵn ở mọi nơi
+na-hook --version         # kiểm tra (in số phiên bản)
+```
+
+Không muốn cài global: thay `na-hook` bằng `npx -y na-hook` ở mọi lệnh bên dưới.
+
+#### Cập nhật na-hook
+
+```powershell
+npm view na-hook version          # phiên bản mới nhất trên npm
+na-hook --version                 # phiên bản đang cài
+npm i -g na-hook@latest           # cập nhật
+na-hook skills install --global   # chép lại skill mới cho agent (skill là bản sao, không tự cập nhật)
+```
+
+- **Đóng agent trước khi cập nhật** (Claude Code, Codex, VS Code…): MCP server `na-hook` đang chạy giữ file, Windows có thể báo lỗi `EBUSY` / `EPERM`. Cập nhật xong mở lại agent để nạp phiên bản mới.
+- **Cấu hình MCP không cần làm lại**: đường dẫn `…\npm\node_modules\na-hook\bin\na-hook-mcp.js` không đổi khi cập nhật. Chỉ chạy lại `na-hook setup --agent <agent>` nếu đổi cách cài (global ↔ npx ↔ thư mục code) hoặc đổi bản Node.
+- **Skill trong từng dự án**: chạy lại `na-hook skills install .` trong thư mục dự án (skill do `project init` chép vào là bản cũ).
+- **Dùng qua npx**: `npx -y na-hook@latest …` luôn lấy bản mới nhất (`npx` có cache, thêm `@latest` để chắc chắn).
+- **Plugin Claude Code**: `/plugin marketplace update na-hook` rồi cài lại plugin trong `/plugin`. Plugin ưu tiên bản `na-hook` cài global, nên `npm i -g na-hook@latest` cũng cập nhật luôn MCP của plugin.
+- **Cài bằng script** (`install.ps1`, xem [Cách B](#cách-b--github-releases--script-cài-iexirm)): chạy lại đúng lệnh cài để lấy bản mới.
+- Dự án, bản dịch và quyết định duyệt nằm trong thư mục dự án, **không bị ảnh hưởng** khi cập nhật.
+
+> `frida` là dependency nên tự được cài theo. Nếu thiếu, REPL sẽ **hỏi** trước khi cài (không tự cài khi chạy qua pipe/MCP; tắt hẳn bằng `NA_HOOK_NO_AUTOINSTALL=1`). Muốn bảng import trong `/pe`, thêm: `npm i -g pe-library`. Các phần cần thêm tuỳ engine: Python 3 (Ren'Py), Python + `pip install UnityPy` (Unity assets), `repak` (Unreal), Visual Studio C++ (DLL proxy).
+
+### Bước 2 — Kết nối AI agent
+
+Một lệnh đăng ký MCP server **và** cài bộ skill. Agent tự chạy lệnh này được (không cần terminal tương tác).
+
+```powershell
+na-hook mcp-config --list                 # xem agent nào có trên máy
+na-hook setup --agent claude-code         # claude-code | codex | claude-desktop | vscode | cursor | opencode | gemini | windsurf | all
+```
+
+Sau đó **khởi động lại agent** (hoặc mở phiên mới). Chi tiết từng agent: [Cấu hình cho client](#cấu-hình-cho-client).
+
+**Claude Code — có thể cài dạng plugin thay cho `setup`** (MCP + skill trong một gói):
+
+```
+/plugin marketplace add ngocanh0202/na-hook
+/plugin install na-hook@na-hook
+```
+
+Plugin chạy MCP qua `bin/na-hook-plugin-mcp.js`: ưu tiên bản `na-hook` đã cài global (có Frida), không có thì tải qua `npx`; nếu cả hai đều không được thì chạy bản trong plugin (đủ công cụ trích xuất/dịch/đóng gói, chỉ thiếu Frida).
+
+### Bước 3 — Khởi tạo dự án
+
+Mỗi game có **một thư mục dự án riêng, nằm ngoài thư mục game**. Dự án giữ bản dịch, quyết định duyệt, bản vá và bộ cài; thư mục game chỉ được đọc.
+
+```powershell
+mkdir 'D:\VietHoa\Ten Game'; cd 'D:\VietHoa\Ten Game'
+na-hook project init --game 'D:\Games\Ten Game'          # thêm --exe '<exe tương đối>' nếu game có nhiều exe
+na-hook setup --project .                                # (tuỳ chọn) cấu hình MCP cấp dự án cho agent mở trong thư mục này
+```
+
+`project init` tạo `na-hook.project.json` và **tự cài skill** vào `.claude\skills` (Claude Code) + `.agents\skills` (Codex, opencode, Gemini CLI…) của dự án; bỏ qua bằng `--no-skills`. Khi làm qua agent, tool MCP `project_init {game_dir}` làm việc tương tự (mặc định dự án ở `~\.na-hook\projects\<tên game>`). Mở lại dự án ở phiên sau: chạy agent trong thư mục dự án, hoặc đặt `NA_HOOK_WORKDIR=<thư mục dự án>` trong cấu hình MCP.
+
+Cài skill bằng tay vào một thư mục bất kỳ:
+
+```powershell
+na-hook skills install 'D:\VietHoa\Ten Game'   # → <dir>\.claude\skills + <dir>\.agents\skills
+na-hook skills install --global                 # → ~\.claude\skills, ~\.agents\skills, ~\.codex\skills
+na-hook skills install . --target claude        # chỉ Claude Code
+na-hook skills list
+```
+
+### Bước 4 — Giao việc cho agent: bộ skill dùng theo thứ tự nào
+
+Chỉ cần nói:
+
+> Dùng na-hook dịch game tại `D:\Games\Ten Game` sang tiếng Việt.
+
+Agent nạp skill **điểm vào** rồi đi lần lượt các skill sau. Bộ skill nằm ở `src/skills/` (chuẩn `SKILL.md`, agent nào hỗ trợ skill cũng đọc được):
+
+| Thứ tự | Skill | Dùng khi | Tool chính | Xong thì sang |
+|---|---|---|---|---|
+| 0 | `na-hook-setup` | Agent chưa có tool na-hook / MCP lỗi | `na-hook setup`, `mcp-config` | 1 |
+| 1 | `game-translation-workflow` | **Điểm vào**: "dịch / Việt hóa game tại …". Đặt quy tắc **offline trước, Frida sau** và dẫn cả quy trình | `project_status`, `project_init` | 2 |
+| 2 | `game-discovery` | Nhận diện engine, chọn exe, tìm nơi chứa chữ | `game_profile`, `game_inventory` | 3 |
+| 3 | `game-text-extraction` | **Trích xuất chữ từ file game** theo engine: RPG Maker, Ren'Py, Unity (UnityPy, StreamingAssets), Unreal (pak + khoá AES), JSON, Lua/native; Godot/Kirikiri qua tool ngoài | `project_extract`, `extract_strings` | dịch (trong skill 1), rồi 5 |
+| 4 | `game-runtime-capture` | **Chỉ khi** bước 3 đã thử hết mà không có chữ **và bạn đồng ý**, hoặc bạn yêu cầu Frida; cũng dùng để thử bản dịch trong game | `frida_spawn`, `load_hook`, `translate_inject`, `native_build` | dịch, rồi 5 |
+| 5 | `game-translation-review-release` | Người duyệt bản dịch, dựng bản vá, đóng gói bộ cài | `translation_editor`, `patch_build`, `release_package` | xong |
+
+Giữa bước 3/4 và bước 5 là vòng dịch của skill 1: `translation_batch` → dịch → `translation_apply` → `validate_translations` → `font_check`. Agent không tự duyệt thay bạn; bạn duyệt trong `translation_editor` (hoặc file `.html` gửi người khác) trước khi đóng gói.
+
+Toàn bộ quy trình qua CLI (không dùng agent): [Project Việt hóa & bộ cài cho người chơi](#project-việt-hóa--bộ-cài-cho-người-chơi).
+
+---
+
+## Tính năng
 
 - **Nhận diện engine/runtime** (Unity Mono/IL2CPP, Unreal UE4/UE5, Godot, RPG Maker, Ren'Py, Kirikiri, Lua, 32/64-bit) + **hướng dịch khuyến nghị** theo engine
-- **Unity (Mono + IL2CPP)**: hook `Text` / `TMP_Text` / `TextMesh` / `TextElement` / `GUIContent` + `OnEnable` (text trong prefab) qua API `mono_*` / `il2cpp_*`; đọc thẳng TextAsset/MonoBehaviour bằng **UnityPy** để dịch trước khi chơi
+- **Engine dịch bằng tệp, không cần Frida**: RPG Maker MV/MZ (`data/*.json`), Ren'Py (`.rpyc` / `.rpa` / `.rpy`, đọc offline), Unity assets (UnityPy), Unreal (`.locres`, hỗ trợ khoá AES) → `patch_build` dựng bản vá trong project
+- **Unity (Mono + IL2CPP)**: đọc thẳng TextAsset/MonoBehaviour bằng **UnityPy** để dịch trước khi chơi; chữ còn thiếu thì hook `Text` / `TMP_Text` / `TextMesh` / `TextElement` / `GUIContent` + `OnEnable` qua API `mono_*` / `il2cpp_*`
 - **Unreal (UE4 + UE5)**: tách `.locres` từ pak (repak) → `translations.json` → `.locres` đã dịch → patch pak trong thư mục làm việc → **mount ảo** (engine "thấy" pak trong `Content/Paks` nhưng file thật nằm ngoài)
 - **Lua / native**: `lua_tolstring`, `mono_string_new*`, GDI `*W`, export tùy ý
 - **Dịch**: `translations.json` (merge, không mất bản dịch cũ), template cho chuỗi động (`Score: %d` → `Score: 120`), glossary, validate (placeholder sai = lỗi), dịch theo lô cho AI (`translation_batch` / `translation_apply`), CSV / PO
 - **Áp bản dịch**: Frida (`translate_inject`, `na-hook play`) hoặc **runtime native** không cần Frida (`native_build`: launcher + DLL MinHook, nạp DLL từ thư mục làm việc vào tiến trình game)
-- **Engine dịch bằng tệp, không cần Frida**: RPG Maker MV/MZ (`data/*.json`), Ren'Py (`.rpyc` / `.rpa` / `.rpy`, đọc offline), Unreal (`.locres`, hỗ trợ khoá AES) → `patch_build` dựng bản vá trong project
-- **Bộ cài cho người chơi** (`release_package`): một file `.exe` chọn thư mục game → Cài đặt / Gỡ cài đặt; kiểm tra đúng phiên bản game, sao lưu và khôi phục tệp gốc. Unity / Lua đi kèm DLL proxy (`proxy_template` → `proxy_build`)
+- **Bộ cài cho người chơi** (`release_package`): một file `.exe` chỉ để **cài bản dịch vào game** (chọn thư mục game → Cài đặt / Gỡ cài đặt), không dùng để mở game; kiểm tra đúng phiên bản game, sao lưu và khôi phục tệp gốc. Unity / Lua đi kèm DLL proxy (`proxy_template` → `proxy_build`) được chép cạnh exe game, tự nạp khi mở game bằng exe gốc
 - **Kiểm tra font** tiếng Việt (đọc `cmap` TTF/OTF/TTC; font đưa vào bản vá phải đủ 134 chữ cái tiếng Việt)
-- **MCP Server** (stdio, 40 tools): Claude, opencode, Codex, Cursor, Hermes… điều khiển toàn bộ quy trình, từ khảo sát đến đóng gói bộ cài
-- **Game inventory** (`game_inventory` MCP tool + `/inventory` REPL): quét game một lần → manifest toàn bộ file (ngoài game folder) → JSON giới hạn + lọc/paging trên snapshot đã cache; dùng để có bức tranh file đầy đủ cho AI agent
+- **MCP Server** (stdio, 45 tools) + **bộ skill** + **plugin Claude Code**: Claude Code, Codex, Claude Desktop, VS Code, Cursor, opencode, Gemini CLI, Windsurf… điều khiển toàn bộ quy trình; skill bắt agent **trích xuất chữ từ file game trước**, Frida chỉ là phương án cuối
+- **Game inventory** (`game_inventory` MCP tool + `/inventory` REPL): quét game một lần → manifest toàn bộ file (ngoài game folder) → JSON giới hạn + lọc/paging trên snapshot đã cache
 
-## Cài đặt & chạy
+---
+
+## Chạy CLI / REPL trực tiếp
 
 ```bash
-# Cách 1: dùng thử ngay qua npx (tải + chạy, không cần cài global)
-npx na-hook
-npx na-hook run "C:\Games\Reverse 1999"
-
-# Cách 2: cài global rồi gọi thẳng lệnh
-npm i -g na-hook
-na-hook                 # dùng thư mục hiện tại (cwd)
-na-hook run "C:\Games\Reverse 1999"   # hoặc: na-hook "C:\Games\Reverse 1999"
+npx na-hook                                # dùng thử, thư mục hiện tại
+na-hook                                    # đã cài global: thư mục hiện tại (cwd)
+na-hook run "C:\Games\Reverse 1999"        # hoặc: na-hook "C:\Games\Reverse 1999"
 ```
-
-> `frida` là dependency nên tự được cài theo. Nếu thiếu, REPL sẽ **hỏi** trước khi cài (không tự cài khi chạy qua pipe/MCP; tắt hẳn bằng `NA_HOOK_NO_AUTOINSTALL=1`). Muốn bảng import trong `/pe`, thêm: `npm i -g pe-library`.
-
-### Hai kiểu gọi
 
 | Lệnh | Ý nghĩa |
 |---|---|
@@ -37,6 +135,8 @@ na-hook run "C:\Games\Reverse 1999"   # hoặc: na-hook "C:\Games\Reverse 1999"
 | `na-hook run "C:\Games\Reverse 1999"` | Trỏ vào **thư mục khác** |
 | `na-hook "C:\Games\Reverse 1999"` | Tương đương `run` (positional) |
 | `na-hook mcp` | Chạy **MCP server** (stdio) cho AI agent |
+| `na-hook setup` / `mcp-config` / `skills install` | Kết nối AI agent (xem [Bắt đầu nhanh](#bắt-đầu-nhanh)) |
+| `na-hook project init / status / refresh` | Dự án Việt hóa (xem [Bước 3](#bước-3--khởi-tạo-dự-án)) |
 
 Mở app sẽ tự `/scan` thư mục đó, in engine/arch/runtime, rồi vào REPL:
 
@@ -303,10 +403,10 @@ Luồng phát hành: một **thư mục project** riêng giữ dữ liệu tríc
 
 ### Làm việc từ project
 
-Tạo thư mục project rồi gắn thư mục game một lần:
+Tạo thư mục project rồi gắn thư mục game một lần (xem thêm [Bước 3](#bước-3--khởi-tạo-dự-án)):
 
 ```powershell
-na-hook project init --game 'D:\Games\Ten Game'
+na-hook project init --game 'D:\Games\Ten Game'   # cũng cài skill agent vào .claude/skills + .agents/skills (--no-skills để bỏ)
 na-hook project status
 na-hook profile --json
 na-hook inventory --ext json --limit 20
@@ -319,7 +419,7 @@ na-hook extract --source 'Content/Localization/base.json'   # hoặc chỉ đị
 - Chữ bắt bằng Frida (Unity, Lua…): `/project_captures` (MCP `project_import_captures`) đưa vào bản dịch của project, có `id` để duyệt và đóng gói vào DLL proxy.
 - Game có DLC / bản cập nhật: `na-hook project refresh --source '<nguồn-đã-đổi>'` rồi trích xuất lại nguồn đó.
 - `na-hook skill export` in đường dẫn skill riêng của game để nạp lại trong phiên agent sau.
-- Agent (OpenCode, Codex, Claude Code…): cấu hình stdio chạy `na-hook mcp` với `NA_HOOK_WORKDIR` = đường dẫn project. Gọi `project_status` trước để xác nhận đúng game, rồi `game_profile`, `game_inventory`, `project_extract`.
+- Agent (OpenCode, Codex, Claude Code…): `na-hook setup --project .` (chạy trong thư mục project) ghi cấu hình MCP cấp project (`.mcp.json`, `.vscode/mcp.json`, `.cursor/mcp.json`, `opencode.json`, `.codex/config.toml`, `.gemini/settings.json`) + skill. Hoặc đặt `NA_HOOK_WORKDIR` = đường dẫn project trong cấu hình MCP. Agent gọi `project_status` trước để xác nhận đúng game, rồi `game_profile`, `game_inventory`, `project_extract`.
 
 ### Duyệt bản dịch
 
@@ -335,7 +435,14 @@ Khi nhập lại: bản dịch được kiểm tra placeholder như `translation
 
 ### Đóng gói bộ cài
 
-Kết quả cuối là **một file `release/na-hook-<id>.exe`** (mang icon của game). Người chơi chạy nó, chọn thư mục game, bấm **Cài đặt Việt hóa** hoặc **Gỡ cài đặt**.
+Kết quả cuối là **một file `release/na-hook-<id>.exe`**: đây là **bộ cài bản dịch**, không phải launcher thay cho game (chỉ mượn icon của game cho dễ nhận).
+
+Người chơi dùng như sau:
+1. Chạy `na-hook-<id>.exe` → chọn (hoặc nhập) **đường dẫn thư mục game** → bấm **Cài đặt Việt hóa**. Bộ cài chép bản vá / DLL proxy vào thư mục game rồi đóng lại.
+2. **Chơi game như bình thường**: vào thư mục game và mở bằng exe gốc của game (hoặc Steam / shortcut cũ). Bản dịch đã nằm trong game.
+3. Muốn trả lại bản gốc: chạy lại bộ cài, chọn cùng thư mục, bấm **Gỡ cài đặt**.
+
+(Khác với `play.bat` của `native_build` / `na-hook play`: hai cái đó là launcher dùng khi **thử** bản dịch trên máy người dịch, không phát hành cho người chơi.)
 
 | Engine | Lệnh (CLI) | MCP |
 |---|---|---|
@@ -379,24 +486,58 @@ na-hook mcp                    # chạy MCP server (stdio)
 
 ### Cấu hình cho client
 
-Tự động (khuyến nghị):
-```bash
-na-hook mcp-config                    # chọn agent đã cài (opencode / Claude Code / Claude Desktop / Cursor)
-na-hook mcp-config --agent cursor     # không hỏi
-na-hook mcp-config --print            # chỉ in đoạn JSON để tự dán
-na-hook mcp-config --cmd node "D:\tools\na-hook\bin\na-hook-mcp.js"
+Tự động (khuyến nghị) — chạy được cả trong terminal lẫn do agent tự gọi:
+
+```powershell
+na-hook mcp-config --list                       # agent phát hiện trên máy + lệnh MCP sẽ ghi (--json cho agent)
+na-hook mcp-config                              # terminal: chọn từ danh sách; trong agent: tự nhận agent đang gọi
+na-hook mcp-config --agent codex                # một agent, không hỏi
+na-hook mcp-config --agent claude-code,vscode   # nhiều agent
+na-hook mcp-config --agent all                  # mọi agent phát hiện được
+na-hook mcp-config --project .                  # cấu hình cấp project cho mọi agent có (thêm --agent để chọn)
+na-hook mcp-config --agent cursor --dry-run     # xem sẽ ghi gì, không ghi
+na-hook mcp-config --agent codex --print        # chỉ in đoạn cấu hình để tự dán
+na-hook mcp-config --agent cursor --cmd node "D:\tools\na-hook\bin\na-hook-mcp.js"
 ```
-Mặc định lệnh được ghi là `node <đường dẫn tuyệt đối tới bin/na-hook-mcp.js>` (chạy được cả khi client không tìm thấy shim `na-hook.cmd`). File config cũ được backup thành `*.na-hook.bak`; file không phải JSON thuần (có comment / JSONC) sẽ **không bị sửa**, na-hook chỉ in đoạn cần dán.
+
+| `--agent` | File cấu hình (user) | Cấp project (`--project`) |
+|---|---|---|
+| `claude-code` | qua `claude mcp add --scope user` (an toàn khi Claude Code đang chạy); không có CLI thì sửa `~/.claude.json` | `.mcp.json` |
+| `codex` | qua `codex mcp add`; không có CLI thì sửa `~/.codex/config.toml` (`[mcp_servers.na-hook]`) | `.codex/config.toml` |
+| `claude-desktop` | `%APPDATA%\Claude\claude_desktop_config.json` — cả bản Microsoft Store (`%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude`) | — |
+| `vscode` | `%APPDATA%\Code\User\mcp.json` (khóa `servers`) | `.vscode/mcp.json` |
+| `cursor` | `~/.cursor/mcp.json` | `.cursor/mcp.json` |
+| `opencode` | `~/.config/opencode/opencode.json` | `opencode.json` |
+| `gemini` | `~/.gemini/settings.json` | `.gemini/settings.json` |
+| `windsurf` | `~/.codeium/windsurf/mcp_config.json` | — |
+
+- Lệnh ghi vào cấu hình mặc định là `node <đường dẫn tuyệt đối tới bin/na-hook-mcp.js>` (không phụ thuộc shim `na-hook.cmd` trong PATH). Chạy qua `npx` thì ghi `cmd /c npx -y na-hook mcp` trên Windows (npx là file `.cmd`, client không chạy thẳng được).
+- File cũ được backup thành `*.na-hook.bak`; file có comment (JSONC) **không bị sửa**, chỉ in đoạn cần dán. Thoát mã `2` + gợi ý `--agent` khi không có terminal để hỏi; `--json` cho kết quả máy đọc được.
+- Sửa xong phải **khởi động lại agent** (hoặc mở phiên mới).
+
+**Lỗi thường gặp trước đây** (đã sửa): agent tự chạy `na-hook mcp-config` thì bị từ chối vì không có terminal; Codex / VS Code / Claude Desktop bản Store không được nhận; Claude Code đang chạy ghi đè lại `~/.claude.json` làm mất cấu hình vừa thêm.
 
 Thủ công:
 
-**Claude Desktop / Claude Code** (`claude_desktop_config.json` hoặc `.mcp.json`):
+**Claude Desktop / Cursor / Gemini / Windsurf** (`mcpServers`):
 ```json
-{ "mcpServers": { "na-hook": { "command": "na-hook", "args": ["mcp"] } } }
+{ "mcpServers": { "na-hook": { "command": "node", "args": ["<đường-dẫn>/bin/na-hook-mcp.js"] } } }
 ```
-(Claude Code CLI: `claude mcp add na-hook -- na-hook mcp` — nếu chưa cài global thì dùng `"command": "node", "args": ["<đường-dẫn>/bin/na-hook-mcp.js"]`)
+**Claude Code CLI**: `claude mcp add --scope user na-hook -- node "<đường-dẫn>/bin/na-hook-mcp.js"`
 
-**opencode** (`.opencode/opencode.json`):
+**Codex** (`~/.codex/config.toml`) — hoặc `codex mcp add na-hook -- node "<đường-dẫn>/bin/na-hook-mcp.js"`:
+```toml
+[mcp_servers.na-hook]
+command = "node"
+args = ["<đường-dẫn>/bin/na-hook-mcp.js"]
+```
+
+**VS Code** (`mcp.json`):
+```json
+{ "servers": { "na-hook": { "type": "stdio", "command": "node", "args": ["<đường-dẫn>/bin/na-hook-mcp.js"] } } }
+```
+
+**opencode** (`opencode.json`):
 ```json
 { "mcp": { "na-hook": { "type": "local", "command": ["na-hook", "mcp"], "enabled": true } } }
 ```
@@ -450,7 +591,7 @@ Thủ công:
 | `proxy_build` {recipe} | Biên dịch adapter (native: Visual Studio C++; managed: csc) |
 | `proxy_evidence` {file, observed} | Ghi bằng chứng người chơi thử đã thấy chữ dịch (chỉ sau khi người dùng xác nhận) |
 | `proxy_verify` {file} | Đối chiếu DLL với bằng chứng + phiên bản game, chọn để đóng gói |
-| `release_package` {proxy?, icon?, require_approved?} | Tạo bộ cài `release/na-hook-<id>.exe` (chọn thư mục game, Cài đặt / Gỡ cài đặt) |
+| `release_package` {proxy?, icon?, require_approved?} | Tạo bộ cài `release/na-hook-<id>.exe` (chọn thư mục game, Cài đặt / Gỡ cài đặt; không phải launcher, người chơi vẫn mở game bằng exe gốc) |
 
 ### Game inventory (`game_inventory`)
 
@@ -478,8 +619,11 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 
 ```
 bin/na-hook.js, bin/na-hook-mcp.js   # entry CLI / MCP server
+bin/na-hook-plugin-mcp.js # entry MCP của plugin Claude Code (ưu tiên na-hook cài global → npx → bản trong plugin)
+.claude-plugin/           # plugin.json + marketplace.json (plugin Claude Code: MCP + skill)
 bin/na-hook-helper.js     # entry helper UAC nội bộ (chỉ đọc JSON config, không tương tác)
-src/cli.js                # REPL + lệnh /..., play, project, package (không bao giờ ghi vào thư mục game)
+src/cli.js                # REPL + lệnh /..., play, project, package, setup (không bao giờ ghi vào thư mục game)
+src/agent-setup.js        # mcp-config / skills install: nhận diện agent, ghi JSON/TOML, gọi claude/codex CLI, copy skill
 src/mcp-server.js         # MCP server (stdio, 45 tools)
 src/detect.js, profile.js, routes.js  # nhận diện engine, hồ sơ game, hướng dịch theo engine
 src/project.js, project-translation.js, project-skill.js  # project Việt hóa: gắn game, bản dịch theo id/revision, skill riêng
@@ -504,13 +648,14 @@ src/native/installer/     # bộ cài người chơi (C# WinForms): InstallerFor
 src/vendor/minhook/       # MinHook (BSD-2)
 src/py/unity_extract.py   # UnityPy: TextAsset / MonoBehaviour -> chuỗi cần dịch
 src/py/renpy_extract.py   # Ren'Py: đọc .rpyc / .rpa / .rpy (unpickler giới hạn, không chạy code game)
-src/skills/               # skill quy trình cho agent (game-translation-workflow)
+src/skills/               # bộ skill cho agent: game-translation-workflow (điểm vào), game-discovery, game-text-extraction,
+                          # game-runtime-capture, game-translation-review-release, na-hook-setup
 src/hooks/
   unity_text.js           # Unity UI text (IL2CPP + Mono): setters + OnEnable — /hook unity, inject
   unreal_mount.js         # Unreal mount ảo (kernel32/kernelbase file API)
   inject_text.js          # inject: Lua, mono_string_new*, GDI *W (+ unity_text)
   lua.js, unity_mono.js, tag_detect.js, generic.js, unreal.js, godot.js
-test/                     # smoke, translate, inject (Frida/IL2CPP/Mono/kernel32 giả lập), inventory, workflow (+MCP),
+test/                     # agent-setup (mcp-config/skills/plugin), smoke, translate, inject (Frida/IL2CPP/Mono/kernel32 giả lập), inventory, workflow (+MCP),
                           # unreal (repak giả hoặc thật), unity-extract (Python), native-cpp (C++ vs JS + build MinGW),
                           # project-*, rpgmaker, renpy, unreal-release, proxy-template, release, installer,
                           # packaged-release (biên dịch + chạy bộ cài thật), mcp-release (luồng MCP tới bộ cài)

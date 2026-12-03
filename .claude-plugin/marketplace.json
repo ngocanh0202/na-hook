@@ -1,0 +1,12 @@
+{
+  "name": "na-hook",
+  "owner": { "name": "ngocanh0202" },
+  "metadata": { "description": "na-hook game translation toolkit for AI agents" },
+  "plugins": [
+    {
+      "name": "na-hook",
+      "source": "./",
+      "description": "na-hook MCP server + skills: translate offline Windows games, extracting text from the game files before any Frida capture."
+    }
+  ]
+}

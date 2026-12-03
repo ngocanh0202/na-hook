@@ -1,0 +1,29 @@
+{
+  "name": "na-hook",
+  "version": "0.9.1",
+  "description": "Translate (Việt hóa) offline Windows games with na-hook: offline-first text extraction, translate loop, human review and a one-file installer. Bundles the na-hook MCP server and its skills.",
+  "author": {
+    "name": "ngocanh0202"
+  },
+  "homepage": "https://github.com/ngocanh0202/na-hook",
+  "repository": "https://github.com/ngocanh0202/na-hook",
+  "license": "MIT",
+  "keywords": [
+    "game",
+    "translation",
+    "localization",
+    "vietnamese",
+    "mcp"
+  ],
+  "skills": [
+    "./src/skills/"
+  ],
+  "mcpServers": {
+    "na-hook": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/bin/na-hook-plugin-mcp.js"
+      ]
+    }
+  }
+}

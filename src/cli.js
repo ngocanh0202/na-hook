@@ -28,6 +28,7 @@ const { buildPatch }=require("./patch-build");
 const { createProxyTemplate, writeEvidence }=require("./proxy-template");
 const rpgmaker=require("./rpgmaker");
 const renpy=require("./renpy");
+const agentSetup=require("./agent-setup");
 
 // ---- minimal colour (plain when not a TTY) -------------------------
 const USE_COLOR=process.stdout.isTTY;
@@ -119,10 +120,10 @@ function human(n){
 function buildAdvice(p){
   const a=[];
   if((p.runtimes||[]).includes("Lua")){
-    a.push("Lua runtime detected -> /spawn <main_exe> (or /attach <process name>), then /hook lua, then /resume. Play the game, then /log and /export translations.json. To play without Frida later: /native (launcher + runtime DLL, nothing added to the game folder).");
+    a.push("Lua runtime detected. First look for the text in data files (inventory + /strings on .lua/.luac/.json/.txt; JSON -> na-hook extract --source <file>). Only if it is not in readable files -> /spawn <main_exe> (or /attach <process name>), then /hook lua, then /resume. Play the game, then /log and /export translations.json. To play without Frida later: /native (launcher + runtime DLL, nothing added to the game folder).");
   }
   if((p.engines||[]).includes("Unity") && typeof p.il2cpp==="boolean"){
-    a.push("Unity "+(p.il2cpp?"IL2CPP":"Mono")+" detected -> /spawn <main_exe>, /hook unity, /resume (hooks Text/TMP_Text/TextMesh/TextElement/GUIContent setters through the "+(p.il2cpp?"il2cpp":"mono")+" API; capture + in-memory translation, nothing written to the game folder).");
+    a.push("Unity "+(p.il2cpp?"IL2CPP":"Mono")+" detected. First extract offline: na-hook extract (project_extract: TextAsset/MonoBehaviour via UnityPy, or --source <StreamingAssets .json>). For text still missing (UI built in code) -> /spawn <main_exe>, /hook unity, /resume (hooks Text/TMP_Text/TextMesh/TextElement/GUIContent setters through the "+(p.il2cpp?"il2cpp":"mono")+" API; capture + in-memory translation, nothing written to the game folder).");
   }
   if((p.engines||[]).includes("Unreal")){
     a.push("Unreal Engine detected. Frida hooks are experimental (shipping builds rarely export FString/FText). Prefer localization files (Content/Paks *.locres via UE4SS/FModel); /hook unreal is a last resort.");
@@ -224,8 +225,10 @@ class App{
     this.lastScan=null;
     this.inventoryCache=null;
     const persistent=process.env.NA_HOOK_WORKDIR&&path.resolve(process.env.NA_HOOK_WORKDIR)===project.root;
+    let agentSkills=null;
+    try{ agentSkills=agentSetup.installSkills({dir:project.root}).roots; }catch(e){ agentSkills={error:e.message}; }
     return { created, project_root:project.root, game_root:project.game_root, selected_exe:project.selected_exe||null,
-      translations_path:this._work(project.outputs.translations),
+      translations_path:this._work(project.outputs.translations), agent_skills:agentSkills,
       note:persistent?null:"This session is bound to the project. To reopen it automatically later, set NA_HOOK_WORKDIR="+project.root+" in the MCP config (or start in that folder), or call project_init with project_dir again." };
   }
 
@@ -1107,122 +1110,143 @@ function parseArgs(argv){
   return {help:true,bad:first};
 }
 
-// ---- MCP auto-config -------------------------------------------------
-// Never destroys a user's config: files that are not plain JSON (comments,
-// YAML) are left untouched and a snippet is printed instead; every write keeps
-// a .na-hook.bak copy of the previous file.
+// ---- agent setup: MCP config + skills (see src/agent-setup.js) --------
 
-function detectMcpClients(home=os.homedir(), env=process.env, platform=process.platform){
-  const clients=[];
-  const exists=p=>{ try{ return fs.existsSync(p); }catch(e){ return false; } };
-  const add=(id,name,configPath,type,format)=>clients.push({id,name,configPath,type,format:format||"json"});
-  // opencode: global config lives in ~/.config/opencode (all platforms)
-  const ocDir=path.join(home,".config","opencode");
-  const oc=[path.join(ocDir,"opencode.json"),path.join(ocDir,"opencode.jsonc"),path.join(home,".opencode","opencode.json")].find(exists);
-  if(oc) add("opencode","opencode",oc,"opencode",/\.jsonc$/.test(oc)?"jsonc":"json");
-  else if(exists(ocDir)) add("opencode","opencode",path.join(ocDir,"opencode.json"),"opencode");
-  // Claude Code (CLI): user-scope servers in ~/.claude.json
-  if(exists(path.join(home,".claude.json"))) add("claude-code","Claude Code (CLI)",path.join(home,".claude.json"),"mcpServers");
-  // Claude Desktop
-  const cdDir=platform==="win32"?path.join(env.APPDATA||path.join(home,"AppData","Roaming"),"Claude")
-    :platform==="darwin"?path.join(home,"Library","Application Support","Claude"):path.join(home,".config","Claude");
-  if(exists(cdDir)) add("claude-desktop","Claude Desktop",path.join(cdDir,"claude_desktop_config.json"),"mcpServers");
-  // Cursor: global ~/.cursor/mcp.json
-  const cuDir=path.join(home,".cursor");
-  if(exists(cuDir)) add("cursor","Cursor",path.join(cuDir,"mcp.json"),"mcpServers");
-  return clients;
+function flagValues(args,name){
+  const out=[];
+  for(let i=0;i<args.length;i++) if(args[i]===name&&args[i+1]&&!args[i+1].startsWith("--")) out.push(args[++i]);
+  return out;
+}
+const quoteArg=s=>/\s/.test(s)?'"'+s+'"':s;
+function projectDirArg(args){
+  const i=args.indexOf("--project");
+  if(i<0) return null;
+  return path.resolve(args[i+1]&&!args[i+1].startsWith("--")?args[i+1]:process.cwd());
 }
 
-/** Command that starts the MCP server, as [command, ...args]. */
-function defaultMcpCommand(){
-  const bin=path.join(__dirname,"..","bin","na-hook-mcp.js");
-  if(/[\\/]_npx[\\/]/.test(__dirname)) return ["npx","-y","na-hook","mcp"];   // temp npx dir: don't pin it
-  return [process.execPath,path.resolve(bin)];
-}
-function normalizeMcpCommand(parts){
-  const last=parts[parts.length-1]||"";
-  return (/na-hook-mcp(\.js)?$/i.test(last)||last==="mcp")?parts:parts.concat("mcp");
-}
-
-/**
- * Merge the na-hook server into a client's config text.
- * Returns { ok:true, text, existed } or { ok:false, error, snippet }.
- */
-function mergeMcpConfig(existingText, client, cmdParts){
-  const entry=client.type==="opencode"
-    ? {mcp:{"na-hook":{type:"local",command:cmdParts,enabled:true}}}
-    : {mcpServers:{"na-hook":{command:cmdParts[0],args:cmdParts.slice(1)}}};
-  const snippet=JSON.stringify(entry,null,2);
-  let existing={};
-  const raw=String(existingText||"").replace(/^\uFEFF/,"");
-  if(raw.trim()){
-    try{ existing=JSON.parse(raw); }
-    catch(e){ return {ok:false,error:"cannot parse "+client.configPath+" as plain JSON ("+e.message+"); it may contain comments. Not modified.",snippet}; }
-    if(!existing||typeof existing!=="object"||Array.isArray(existing)) return {ok:false,error:client.configPath+" is not a JSON object. Not modified.",snippet};
-  }
-  const key=Object.keys(entry)[0];
-  const merged=Object.assign({},existing);
-  merged[key]=Object.assign({},(existing[key]&&typeof existing[key]==="object")?existing[key]:{},entry[key]);
-  return {ok:true,text:JSON.stringify(merged,null,2)+"\n",existed:!!(existing[key]&&existing[key]["na-hook"])};
-}
-
-/** na-hook mcp-config [--agent <id>] [--cmd <command...>] [--print] */
-async function cmdMcpConfig(argv){
-  const args=splitArgs((argv||[]).map(a=>/\s/.test(a)?'"'+a+'"':a).join(" "));
-  let agent=null, cmdParts=null, printOnly=false;
-  for(let i=0;i<args.length;i++){
-    if(args[i]==="--agent"&&args[i+1]) agent=args[++i];
-    else if(args[i]==="--print") printOnly=true;
-    else if(args[i]==="--cmd"){ cmdParts=args.slice(i+1); break; }
-  }
-  cmdParts=normalizeMcpCommand(cmdParts&&cmdParts.length?cmdParts:defaultMcpCommand());
-  const clients=detectMcpClients();
-  if(printOnly||!clients.length){
-    if(!clients.length) console.log(yellow("Không phát hiện AI agent nào (opencode, Claude Code, Claude Desktop, Cursor). Thêm thủ công:"));
-    console.log(JSON.stringify({mcpServers:{"na-hook":{command:cmdParts[0],args:cmdParts.slice(1)}}},null,2));
+/** na-hook mcp-config [--agent <id|a,b|all>] [--project [dir]] [--list] [--json] [--print] [--dry-run] [--no-cli] [--cmd <command...>] */
+async function cmdMcpConfig(argv,{quietSkillsHint=false}={}){
+  const raw=argv||[];
+  const cmdAt=raw.indexOf("--cmd");
+  const args=cmdAt>=0?raw.slice(0,cmdAt):raw;
+  const has=f=>args.includes(f);
+  const json=has("--json"), dryRun=has("--dry-run");
+  let agent=flagValues(args,"--agent").join(",")||null;
+  const projectDir=projectDirArg(args);
+  let cmdParts=cmdAt>=0?raw.slice(cmdAt+1):null;
+  cmdParts=agentSetup.normalizeMcpCommand(cmdParts&&cmdParts.length?cmdParts:agentSetup.defaultMcpCommand());
+  const table=agentSetup.agentTable();
+  const known=table.map(a=>a.id);
+  const detected=agentSetup.detectMcpClients();
+  if(has("--list")){
+    const list={detected:detected.map(c=>({id:c.id,name:c.name,config:c.configPath})),known,calling_agent:agentSetup.callingAgent(),command:cmdParts};
+    if(json) console.log(JSON.stringify(list,null,2));
+    else{
+      console.log(bold("AI agent trên máy này:"));
+      detected.forEach(c=>console.log("  "+cyan(c.id.padEnd(15))+c.name+"  "+dim(c.configPath)));
+      if(!detected.length) console.log(dim("  (không phát hiện agent nào)"));
+      console.log(dim("Hỗ trợ: "+known.join(", ")));
+    }
     return 0;
   }
-  let client=null;
-  if(agent){
-    client=clients.find(c=>c.id===agent);
-    if(!client){ console.log(red("không tìm thấy agent: ")+agent+dim("  (có: "+clients.map(c=>c.id).join(", ")+")")); return 1; }
-  } else {
-    if(!process.stdin.isTTY){ console.log(red("cần --agent <"+clients.map(c=>c.id).join("|")+"> khi không chạy trong terminal")); return 1; }
+  if(has("--print")){
+    const type=(agent&&table.find(a=>a.id===agent)?.type)||"mcpServers";
+    console.log(type==="toml"?agentSetup.tomlSection(cmdParts):agentSetup.mergeMcpConfig("",{type,configPath:""},cmdParts).text);
+    return 0;
+  }
+  if(!agent){
+    const caller=agentSetup.callingAgent();
+    if(caller){ agent=caller; if(!json) console.log(dim("Đang chạy trong "+caller+" -> cấu hình cho "+caller+" (dùng --agent để chọn khác).")); }
+    else if(projectDir) agent="all";
+  }
+  if(!agent){
+    if(!detected.length){
+      console.log(yellow("Không phát hiện AI agent nào. Chọn rõ: na-hook mcp-config --agent <"+known.join("|")+">  hoặc thêm thủ công:"));
+      console.log(agentSetup.mergeMcpConfig("",{type:"mcpServers",configPath:""},cmdParts).text);
+      return 0;
+    }
+    if(!process.stdin.isTTY){
+      const hint={error:"no --agent given and no terminal to ask",detected:detected.map(c=>c.id),
+        usage:"na-hook mcp-config --agent <"+detected.map(c=>c.id).join("|")+"|all>"};
+      console.log(json?JSON.stringify(hint,null,2):red("Cần chọn agent: ")+hint.usage+dim("\n(đã phát hiện: "+hint.detected.join(", ")+")"));
+      return 2;
+    }
     console.log(bold("\nPhát hiện các AI agent sau:"));
-    clients.forEach((c,i)=>console.log(`  ${i+1}. ${c.name}  ${dim("("+c.configPath+")")}`));
-    console.log(`  ${clients.length+1}. ${dim("Bỏ qua (config thủ công)")}`);
+    detected.forEach((c,i)=>console.log(`  ${i+1}. ${c.name}  ${dim("("+c.configPath+")")}`));
+    console.log(`  ${detected.length+1}. Tất cả`);
+    console.log(`  ${detected.length+2}. ${dim("Bỏ qua (config thủ công)")}`);
     const rl=readline.createInterface({input:process.stdin,output:process.stdout});
-    const answer=await new Promise(res=>rl.question(cyan("\nChọn agent để config (1-"+(clients.length+1)+"): "),res));
+    const answer=await new Promise(res=>rl.question(cyan("\nChọn agent để config (1-"+(detected.length+2)+"): "),res));
     rl.close();
-    client=clients[parseInt(answer,10)-1];
-    if(!client){ console.log(dim("Đã bỏ qua.")); return 0; }
+    const n=parseInt(answer,10);
+    if(n===detected.length+1) agent="all";
+    else if(detected[n-1]) agent=detected[n-1].id;
+    else{ console.log(dim("Đã bỏ qua.")); return 0; }
   }
-  let text="";
-  try{ text=fs.existsSync(client.configPath)?fs.readFileSync(client.configPath,"utf8"):""; }catch(e){ console.log(red("không đọc được: ")+e.message); return 1; }
-  const r=client.format==="jsonc"&&text.trim()?{ok:false,error:client.configPath+" is JSONC (may contain comments). Not modified.",snippet:mergeMcpConfig("",client,cmdParts).text}:mergeMcpConfig(text,client,cmdParts);
-  if(!r.ok){
-    console.log(yellow(r.error));
-    console.log(dim("Thêm đoạn này vào file thủ công:"));
-    console.log(r.snippet);
-    return 1;
+  let clients;
+  try{ clients=agentSetup.selectClients(agent,{projectDir}); }
+  catch(e){ console.log(json?JSON.stringify({error:e.message}):red(e.message)); return 1; }
+  if(!clients.length){ console.log(json?JSON.stringify({error:"no agent detected"}):yellow("Không có agent nào để cấu hình.")); return 1; }
+  const results=clients.map(c=>agentSetup.configureClient(c,cmdParts,{scope:projectDir?"project":"user",dryRun,useCli:!has("--no-cli")}));
+  if(json) console.log(JSON.stringify({command:cmdParts,scope:projectDir?"project":"user",results},null,2));
+  else{
+    for(const r of results){
+      if(r.ok) console.log(green("\u2713 "+(r.how==="dry-run"?"(dry-run) sẽ ghi":r.existed?"Đã cập nhật":"Đã thêm")+" na-hook -> "+r.name+": ")+r.path
+        +dim(r.how!=="file"&&r.how!=="dry-run"?"  (qua "+r.how+")":r.backup?"  (backup: .na-hook.bak)":""));
+      else{ console.log(yellow("\u2717 "+r.name+": "+r.error)); if(r.snippet){ console.log(dim("Thêm thủ công:")); console.log(r.snippet); } }
+    }
+    console.log(dim("lệnh MCP: ")+cmdParts.map(quoteArg).join(" "));
+    if(results.some(r=>r.ok)) console.log(dim("Khởi động lại agent (hoặc mở phiên mới) để nạp MCP server."));
+    if(!quietSkillsHint) console.log(dim("Cài skill cho agent: ")+"na-hook skills install "+(projectDir?quoteArg(projectDir):"--global"));
   }
-  fs.mkdirSync(path.dirname(client.configPath),{recursive:true});
-  if(text) fs.writeFileSync(client.configPath+".na-hook.bak",text,"utf8");
-  fs.writeFileSync(client.configPath,r.text,"utf8");
-  console.log(green("\u2713 "+(r.existed?"Đã cập nhật":"Đã thêm")+" na-hook vào: ")+client.configPath+(text?dim("  (backup: .na-hook.bak)"):""));
-  console.log(dim("lệnh: ")+cmdParts.join(" "));
-  console.log(dim("Khởi động lại ")+client.name+dim(" để nạp MCP server."));
+  return results.every(r=>r.ok)?0:1;
+}
+
+/** na-hook skills install [dir] [--global] [--target claude,agents] [--json] | skills list */
+async function skillsCommand(argv){
+  const sub=argv[0];
+  const opts=commandOptions(argv.slice(1),{switches:["global","json","dry-run"],values:["target"]});
+  if(sub==="list"){
+    const skills=agentSetup.bundledSkills();
+    console.log(opts.json?JSON.stringify({skills,source:agentSetup.SKILLS_DIR},null,2):skills.map(s=>"  "+s).join("\n")+dim("\n(nguồn: "+agentSetup.SKILLS_DIR+")"));
+    return 0;
+  }
+  if(sub!=="install"||opts.positional.length>1) throw new Error("usage: na-hook skills install [dir] [--global] [--target claude,agents] | na-hook skills list");
+  const targets=String(opts.target||"").split(",").map(t=>t.trim()).filter(Boolean);
+  const r=agentSetup.installSkills({dir:opts.positional[0]||null,global:opts.global===true,targets:targets.length?targets:undefined,dryRun:opts["dry-run"]===true});
+  if(opts.json) console.log(JSON.stringify(r,null,2));
+  else printSkills(r);
   return 0;
+}
+function printSkills(r){
+  console.log(green("\u2713 Đã cài "+r.skills.length+" skill na-hook: ")+r.skills.join(", "));
+  r.roots.forEach(root=>console.log("  "+root));
+  console.log(dim("Agent đọc skill khi mở phiên mới (Claude Code: .claude/skills; Codex/opencode/Gemini CLI: .agents/skills)."));
+}
+
+/** na-hook setup [--agent ...] [--project [dir]] : MCP config + skills in one step. */
+async function setupCommand(argv){
+  const code=await cmdMcpConfig(argv,{quietSkillsHint:true});
+  if(code===2) return code;   // no agent chosen yet: nothing installed
+  const projectDir=projectDirArg(argv);
+  const r=agentSetup.installSkills(projectDir?{dir:projectDir}:{global:true});
+  if(argv.includes("--json")) console.log(JSON.stringify({skills:r},null,2));
+  else printSkills(r);
+  return code;
 }
 
 async function projectCommand(argv){
   const sub=argv[1];
-  const options=commandOptions(argv.slice(2),{switches:["json"],values:["game","exe","source"]});
+  const options=commandOptions(argv.slice(2),{switches:["json","no-skills"],values:["game","exe","source"]});
   if(sub==="init"){
-    if(!options.game) throw new Error("usage: na-hook project init --game <directory> [--exe <relative exe>]");
+    if(!options.game) throw new Error("usage: na-hook project init --game <directory> [--exe <relative exe>] [--no-skills]");
     const saved=projectFiles.initProject(process.cwd(),options.game,{exe:options.exe});
     console.log("Project: "+saved.root);
     console.log("Game: "+saved.game_root);
+    if(!options["no-skills"]){
+      const r=agentSetup.installSkills({dir:saved.root});
+      console.log("Agent skills: "+r.roots.join(", "));
+    }
     return 0;
   }
   const app=new App();
@@ -1296,8 +1320,11 @@ async function releaseCommand(argv){
 }
 
 function main(argv){
+  if(argv[0]==="--version"||argv[0]==="-v"||argv[0]==="version"){ console.log(require("../package.json").version); return 0; }
   if(argv[0]==="mcp"){ mcp.runMcpServer(); return 0; }
   if(argv[0]==="mcp-config"){ return cmdMcpConfig(argv.slice(1)); }
+  if(argv[0]==="skills") return skillsCommand(argv.slice(1));
+  if(argv[0]==="setup") return setupCommand(argv.slice(1));
   if(argv[0]==="project") return projectCommand(argv);
   if(argv[0]==="inventory") return inventoryCommand(argv.slice(1));
   if(argv[0]==="extract") return extractCommand(argv.slice(1));
@@ -1320,8 +1347,12 @@ function main(argv){
     console.log('  na-hook run "C:\\Games\\X"      # a specific directory');
     console.log('  na-hook "C:\\Games\\X"          # same (positional)');
     console.log('  na-hook play "C:\\Games\\X" [--exe Game.exe] [--tr translations.json]  # play translated (Frida, RAM only)');
+    console.log("  na-hook --version               # installed version (update: npm i -g na-hook@latest)");
     console.log("  na-hook mcp                     # run MCP server (stdio) for AI agents");
-    console.log("  na-hook mcp-config [--agent <id>] [--print] [--cmd <cmd...>]  # add na-hook to an AI agent's MCP config");
+    console.log("  na-hook setup [--agent <id|all>] [--project [dir]]  # MCP config + skills for your AI agent(s) in one step");
+    console.log("  na-hook mcp-config [--agent <id|a,b|all>] [--project [dir]] [--list] [--print] [--dry-run] [--json] [--cmd <cmd...>]");
+    console.log("      agents: claude-code, claude-desktop, codex, vscode, cursor, opencode, gemini, windsurf");
+    console.log("  na-hook skills install [dir] [--global] [--target claude,agents] | skills list  # copy the agent skills");
     console.log('  na-hook profile [dir] [--exe <file>] [--json] # one-shot game profile');
     console.log('  na-hook project init --game <dir>  # initialize from a separate project directory');
     console.log('  na-hook project status [--json] | na-hook inventory | na-hook extract');
@@ -1339,4 +1370,5 @@ function main(argv){
   return 0;
 }
 
+const {detectMcpClients,mergeMcpConfig,normalizeMcpCommand}=agentSetup;
 module.exports={main,App,splitArgs,detectMcpClients,mergeMcpConfig,normalizeMcpCommand};

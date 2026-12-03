@@ -5,24 +5,28 @@
 
 const ROUTES = {
   "Unity-IL2CPP": {
-    route: "frida",
+    route: "files_then_frida",
     frida: "good: load_hook unity hooks UI text setters through the exported il2cpp_* API (fails only if the game strips/obfuscates those exports)",
     tools: ["na-hook load_hook unity + translate_inject (RAM only, game folder untouched)", "Alternative that ADDS files to the game folder: XUnity.AutoTranslator (BepInEx 6 IL2CPP)"],
-    steps: ["frida_spawn -> load_hook unity -> frida_resume; play through menus/dialogue", "export_translations -> translation_batch / translation_apply -> translate_inject", "Fonts live in assets: if Vietnamese shows boxes, a font override is needed (XUnity OverrideFont / TMP font asset) — not possible without adding files",
+    steps: ["FIRST offline: project_extract reads TextAsset/MonoBehaviour (I2 Localization, dialogue tables) with UnityPy, or source=<StreamingAssets .json>; no Frida, no human playing needed",
+      "Only text still missing after extraction (UI built in code): with the user's consent, frida_spawn -> load_hook unity -> frida_resume; play through menus/dialogue -> project_import_captures",
+      "translation_batch / translation_apply -> translate_inject to test in game", "Fonts live in assets: if Vietnamese shows boxes, a font override is needed (XUnity OverrideFont / TMP font asset) — not possible without adding files",
       "Installer for players: proxy_template -> proxy_build -> human tests the DLL in a copy of the game -> proxy_evidence -> proxy_verify -> release_package proxy=adapter/<dll>"],
   },
   "Unity-Mono": {
-    route: "frida",
+    route: "files_then_frida",
     frida: "good: load_hook unity hooks UI text setters through the mono_* API",
     tools: ["na-hook load_hook unity + translate_inject (RAM only, game folder untouched)", "Alternative that ADDS files to the game folder: XUnity.AutoTranslator (BepInEx 5)"],
-    steps: ["frida_spawn -> load_hook unity -> frida_resume; play through menus/dialogue", "export_translations -> translation_batch / translation_apply -> translate_inject", "Fonts live in assets: if Vietnamese shows boxes, a font override is needed (XUnity OverrideFont / TMP font asset)",
+    steps: ["FIRST offline: project_extract reads TextAsset/MonoBehaviour (I2 Localization, dialogue tables) with UnityPy, or source=<StreamingAssets .json>; no Frida, no human playing needed",
+      "Only text still missing after extraction (UI built in code): with the user's consent, frida_spawn -> load_hook unity -> frida_resume; play through menus/dialogue -> project_import_captures",
+      "translation_batch / translation_apply -> translate_inject to test in game", "Fonts live in assets: if Vietnamese shows boxes, a font override is needed (XUnity OverrideFont / TMP font asset)",
       "Installer for players: proxy_template -> proxy_build -> human tests the DLL in a copy of the game -> proxy_evidence -> proxy_verify -> release_package proxy=adapter/<dll>"],
   },
   "Unity": {
     route: "files",
     frida: "scripting backend unknown",
     tools: ["na-hook game_profile", "na-hook game_inventory"],
-    steps: ["Confirm IL2CPP or Mono from the game layout before selecting runtime tools", "Check for supported localization data sources"],
+    steps: ["FIRST offline: project_extract (UnityPy reads TextAsset/MonoBehaviour) or source=<StreamingAssets .json>", "Confirm IL2CPP or Mono from the game layout before selecting runtime tools (only for text still missing)"],
   },
   "Unreal": {
     route: "files",
@@ -71,17 +75,18 @@ const ROUTES = {
     steps: ["Extract scenario .ks/.scn files, translate, repack as patch.xp3"],
   },
   "Lua": {
-    route: "frida_or_native",
+    route: "files_then_frida",
     frida: "good when Lua is a separate DLL or exports lua_* (load_hook lua)",
     tools: ["na-hook Frida inject", "na-hook native runtime (native_build: launcher + DLL, no Frida, game folder untouched)"],
-    steps: ["Capture with load_hook lua, export/translate/validate, translate_inject", "For play without Frida: native_build -> build.bat -> play.bat", "Fonts: run font_check; Lua games often ship their own TTF",
+    steps: ["FIRST offline: game_inventory + extract_strings on .lua/.luac/.txt/.json/.dat data files; plain JSON text -> project_extract source=<file>",
+      "Only if the text is not in readable files, with the user's consent: capture with load_hook lua, export/translate/validate, translate_inject", "For play without Frida: native_build -> build.bat -> play.bat", "Fonts: run font_check; Lua games often ship their own TTF",
       "Installer for players: proxy_template -> proxy_build -> human test -> proxy_evidence -> proxy_verify -> release_package proxy=adapter/<dll>"],
   },
   "Native": {
-    route: "frida",
+    route: "files_then_frida",
     frida: "depends: try hook_exports on text/localization exports, or GDI *W hooks",
     tools: ["na-hook pe_info / extract_strings / hook_exports"],
-    steps: ["pe_info on the exe, look for text/localization exports", "extract_strings on big data files to find plain-text tables (translate those directly if found)"],
+    steps: ["FIRST offline: game_inventory (sort size) + extract_strings on big data files to find plain-text tables; JSON -> project_extract source=<file>", "Only if no readable text, with the user's consent: pe_info on the exe, look for text/localization exports -> hook_exports"],
   },
 };
 

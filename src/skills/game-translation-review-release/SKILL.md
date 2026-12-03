@@ -1,0 +1,32 @@
+---
+name: game-translation-review-release
+description: Use when a na-hook game translation needs human review (translation editor, review HTML file, CSV/PO for translators, translation_import) or a release for players (patch_build, proxy DLL, release_package installer).
+---
+
+# Human review and release (na-hook)
+
+## Review — the agent translates, a human decides
+
+Never approve or request changes yourself, and never claim the user approved something they did not.
+
+- User on this machine: `translation_editor` → give them the URL. They filter, search, edit, press **Duyệt** (approve) or **Cần sửa** (request changes, with a note).
+- Reviewer elsewhere without na-hook: `translation_review_export {only: "unreviewed"}` → give the user `html_path` to send. The reviewer presses **Tải file kết quả** and sends back a `.json` → `translation_import {file}`.
+- Translator in a spreadsheet or Poedit: `export_translations {out_file: "tr.csv", source: "translations.json"}` (or `.po`) → they fill `value` (CSV also has `review`, `note`) → `translation_import {file}`.
+- Report `translation_import` results: `rejected` (placeholder broken), `conflicts` (source or value changed since export; nothing overwritten), `fuzzy_skipped`, `unknown`.
+- Then `translation_batch {only: "changes_requested"}` → read `review.note` → fix → `translation_apply`. A new value sends the row back to "waiting for review".
+
+## Release for players (project mode, Windows)
+
+File-based engines (RPG Maker MV/MZ, Ren'Py, Unreal, extracted Unity data):
+1. `patch_build` → `release/patch` (translated files mirroring the game folder). Rows with "changes requested" are always left out; `require_approved: true` ships only approved rows — ask the user which they want. Read the report:
+   - `stale`: the game changed since extraction → `project_extract` again.
+   - `long_messages`: RPG Maker messages longer than 4 lines.
+   - `review`: approved / pending / changes_requested counts.
+   - `game_fonts.advice`: fonts lack Vietnamese letters → ask the user for a .ttf/.otf with Vietnamese, put it in the project, `patch_build {font}`.
+2. `release_package` → `release/na-hook-<id>.exe`.
+
+Runtime-translated engines (Unity UI text, Lua): `proxy_template` (default version.dll) → `proxy_build {recipe: "adapter/recipe.json"}` (Visual Studio C++) → ask the HUMAN to copy the game to a scratch folder, put the DLL + `na-hook-translations.tsv` next to the exe, play and tell you a translated line they saw → `proxy_evidence {file, observed}` with THEIR words → `proxy_verify {file}` → `release_package {proxy: "adapter/<dll>"}`.
+
+Both kinds can ship together. Give the user `installer_path` and explain it correctly: it is an **installer for the translation, not a launcher**. Players run it once, choose (or type) the game folder path and press **Cài đặt Việt hóa**; it copies the patch / proxy DLL into the game folder and exits. They then play by launching the game's own exe (or Steam / their usual shortcut) as before. **Gỡ cài đặt** (run the installer again, same folder) restores every original file. The installer refuses a different game version (exe hash). Never describe it as "run this to play"; `play.bat` (native_build) and `na-hook play` are only for testing on the translator's machine.
+
+After a verified release, `skill export` (CLI `na-hook skill export`) writes a per-game skill into `<project>/skills/` so a later session can resume with the known route.
