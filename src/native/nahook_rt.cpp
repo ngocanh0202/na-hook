@@ -407,11 +407,24 @@ typedef BOOL (WINAPI *t_FindNextFileW)(HANDLE, LPWIN32_FIND_DATAW);
 typedef BOOL (WINAPI *t_FindClose)(HANDLE);
 static t_CreateFileW o_CreateFileW; static t_GetFileAttributesW o_GetFileAttributesW; static t_GetFileAttributesExW o_GetFileAttributesExW;
 static t_FindFirstFileW o_FindFirstFileW; static t_FindFirstFileExW o_FindFirstFileExW; static t_FindNextFileW o_FindNextFileW; static t_FindClose o_FindClose;
+static std::wstring g_reverseLoginSource;
+static std::wstring g_reverseLoginSidecar;
 
 static SRWLOCK g_findLock = SRWLOCK_INIT;
 static std::map<HANDLE, std::vector<const VFile*>> g_find;
 
 static HANDLE WINAPI d_CreateFileW(LPCWSTR p, DWORD a, DWORD s, LPSECURITY_ATTRIBUTES sa, DWORD c, DWORD f, HANDLE t) {
+  const DWORD writeAccess = GENERIC_WRITE | GENERIC_ALL | DELETE | WRITE_DAC | WRITE_OWNER |
+    FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES;
+  if (p && !g_reverseLoginSource.empty() && c == OPEN_EXISTING && !(a & writeAccess) &&
+      !(f & FILE_FLAG_DELETE_ON_CLOSE) && fullLower(p) == g_reverseLoginSource) {
+    HANDLE handle = o_CreateFileW(g_reverseLoginSidecar.c_str(), a, s, sa, c, f, t);
+    if (handle != INVALID_HANDLE_VALUE) {
+      logf("reverse1999-login: opened translated login table");
+      return handle;
+    }
+    logf("reverse1999-login: translated table open failed (%lu); using original", GetLastError());
+  }
   const VFile* v = vfileFor(p);
   return o_CreateFileW(v ? v->real.c_str() : p, a, s, sa, c, f, t);
 }
@@ -508,6 +521,27 @@ static bool want(const char* feature) {
   return h.empty() || h.find(feature) != std::string::npos;
 }
 
+static void installReverseLogin() {
+  wchar_t executable[32768];
+  DWORD n = GetModuleFileNameW(nullptr, executable, ARRAYSIZE(executable));
+  if (!n || n >= ARRAYSIZE(executable)) return;
+  const std::wstring exe(executable, n);
+  const size_t split = exe.find_last_of(L"\\/");
+  if (split == std::wstring::npos || lower(exe.substr(split + 1)) != L"reverse1999.exe") return;
+  const std::wstring stream = exe.substr(0, split) + L"\\reverse1999_Data\\StreamingAssets\\";
+  g_reverseLoginSidecar = stream + L"EN_Language_vi.json";
+  const DWORD attributes = GetFileAttributesW(g_reverseLoginSidecar.c_str());
+  if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) return;
+  g_reverseLoginSource = fullLower((stream + L"EN_Language.json").c_str());
+  if (!hookApi("CreateFileW", (LPVOID)&d_CreateFileW, &o_CreateFileW)) {
+    g_reverseLoginSource.clear();
+    logf("reverse1999-login: could not create file hook");
+    return;
+  }
+  const MH_STATUS status = MH_EnableHook(MH_ALL_HOOKS);
+  logf("reverse1999-login: file hook enable status %d", static_cast<int>(status));
+}
+
 // ------------------------------------------------------------- worker ----
 static DWORD WINAPI worker(LPVOID) {
   bool luaDone = !want("lua"), unityDone = !want("unity"), unityResolved = false;
@@ -545,6 +579,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
   // File hooks must exist before the game's main thread runs (paks mount at startup):
   // the launcher keeps the process suspended until this DllMain returns.
   if (want("unreal")) installMount();
+  if (g_cfg["hooks"] == "reverse1999-login") installReverseLogin();
   HANDLE t = CreateThread(nullptr, 0, worker, nullptr, 0, nullptr);
   if (t) CloseHandle(t);
   return TRUE;

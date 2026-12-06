@@ -30,6 +30,8 @@ Run the checklist for the engine `game_profile` reported. Record each attempt (c
 
 ## Reading the result
 
+For Reverse:1999, follow `game-translation-review-release` for the verified Unity/Lua proxy and TSV workflow. The login sidecar and locale JSON are development outputs.
+
 - `added` > 0 → continue with the translate loop (skill **game-translation-workflow**, step 4).
 - `errors` / `complete: false` → report them; try the next candidate source before giving up.
 - `unsupported extraction source` → the source type is not supported: try another candidate from discovery.

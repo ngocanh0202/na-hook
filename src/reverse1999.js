@@ -44,4 +44,31 @@ function readLanguageEntries(filename) {
   return entries;
 }
 
-module.exports = { languageTableName, readLanguageEntries };
+const LOGIN_SOURCE = "reverse1999_Data/StreamingAssets/EN_Language.json";
+const LOGIN_SIDECAR = "reverse1999_Data/StreamingAssets/EN_Language_vi.json";
+const LOCALE_PAYLOAD = "na-hook-reverse1999-locales.json";
+const LOCALE_SOURCE = /^reverse1999_Data\/StreamingAssets\/(?:Windows|PersistentRoot)\/configs\/language\//i;
+
+function isLocaleSource(source) {
+  return LOCALE_SOURCE.test(source) && Boolean(languageTableName(source));
+}
+
+function buildLoginSidecar(filename, rows) {
+  const source = fs.readFileSync(filename, "utf8");
+  const data = JSON.parse(Buffer.from(source, "base64").toString("utf8").replace(/^\uFEFF/, ""));
+  if (!data || Array.isArray(data) || typeof data !== "object") throw new Error("invalid Reverse:1999 login language table");
+  let applied = 0;
+  const stale = [];
+  for (const { locator, key, value } of rows) {
+    const id = /^\/(\d+)$/.exec(locator)?.[1];
+    if (!id || !Object.prototype.hasOwnProperty.call(data, id) || data[id] !== key) {
+      stale.push(locator);
+      continue;
+    }
+    data[id] = value;
+    applied++;
+  }
+  return { applied, stale, payload: Buffer.from(JSON.stringify(data), "utf8").toString("base64") };
+}
+
+module.exports = { languageTableName, readLanguageEntries, LOGIN_SOURCE, LOGIN_SIDECAR, buildLoginSidecar, LOCALE_PAYLOAD, isLocaleSource };

@@ -17,6 +17,17 @@ Never approve or request changes yourself, and never claim the user approved som
 
 ## Release for players (project mode, Windows)
 
+### Reverse:1999 PC Global
+
+- Keep the original `EN_Language.json` and `json_language_*.json.dat` files. On PC Global 3.9.1, replacing the original login table failed to change the tested intro label. Replacing the main locale tables caused the startup locale loader to receive empty data.
+- Extract and translate by source ID. For translated login rows, `patch_build` generates `reverse1999_Data/StreamingAssets/EN_Language_vi.json` as base64 JSON. It preserves untouched entries and checks the original value before substituting a translation.
+- For translated locale rows, `patch_build` generates `na-hook-reverse1999-locales.json` with translations keyed by source table and `language_<id>`. The file is a development payload. Packaging requires a verified adapter that supports this format.
+- The verified PC Global 3.9.1 intro workflow uses the na-hook `version.dll` proxy and `na-hook-translations.tsv`. The Unity IL2CPP and Lua runtime hooks were active when a human observed `Start` rendered as `Vào game`. Redirecting the login JSON opened the sidecar but did not change the intro.
+- Use a clean release project for this runtime route. Build `proxy_template {dll: "version"}` and `proxy_build`, then export the selected translations as `proxy_tsv`. Test the DLL and TSV alone on a full game copy with the original tables. Record the observed text with `proxy_evidence` and `proxy_verify`. Run `release_package {proxy: ...}` and check install and rollback. Keep development payloads from `patch_build` out of that release.
+- Verify more UI and story lines individually, including font coverage and duplicate source strings with different translations. The intro test covers four exact runtime keys. The locale JSON, Unity bundles and font integration still require separate runtime support and tests.
+
+### Other supported games
+
 File-based patches use the RPG Maker MV/MZ, Ren'Py or Unreal builders. Unity extraction produces translation rows. For an offline Unity release, supply rebuilt game files in `release/patch-extra`.
 1. `patch_build` → `release/patch` (translated files mirroring the game folder). Rows with "changes requested" are always left out; `require_approved: true` ships only approved rows — ask the user which they want. Read the report:
    - `stale`: the game changed since extraction → `project_extract` again.

@@ -27,6 +27,23 @@ try {
   const [encodedRow] = JSON.parse(fs.readFileSync(encodedDestination, "utf8")).strings;
   assert.equal(encodedRow.key, "Café");
   assert.equal(encodedRow.source_ref.locator, "/101");
+  const loginSource = "reverse1999_Data/StreamingAssets/EN_Language.json";
+  const loginFile = path.join(game, loginSource);
+  fs.mkdirSync(path.dirname(loginFile), { recursive: true });
+  const originalLogin = Buffer.from(JSON.stringify({ 801: "Start ", 107: "Confirm" })).toString("base64");
+  fs.writeFileSync(loginFile, originalLogin);
+  mergeJsonSource(project, loginFile, file);
+  const login = read();
+  login.strings.find(row => row.source_ref?.locator === "/801").value = "Bắt đầu ";
+  fs.writeFileSync(file, JSON.stringify(login));
+  const { buildPatch } = require("../src/patch-build");
+  const { prepareRelease } = require("../src/package-release");
+  const patch = buildPatch(project);
+  const sidecar = path.join(patch.patch_dir, loginSource.replace(".json", "_vi.json"));
+  assert.deepEqual(JSON.parse(Buffer.from(fs.readFileSync(sidecar, "utf8"), "base64")), { 801: "Bắt đầu ", 107: "Confirm" });
+  assert.equal(fs.readFileSync(loginFile, "utf8"), originalLogin);
+  assert.throws(() => prepareRelease(project), /verified.*adapter/i);
+  fs.unlinkSync(file);
   const language = "reverse1999_Data/StreamingAssets/PersistentRoot/configs/language/json_language_en.json.dat";
   const languagePath = path.join(game, language);
   fs.mkdirSync(path.dirname(languagePath), { recursive: true });
@@ -46,6 +63,14 @@ try {
   writeLanguage([["language_100003", "Next line."], ["language_100001", "A line of dialogue."]]);
   assert.equal(extractLanguage().retained, 2);
   assert.deepEqual(read().strings.map(row => row.id), firstExtract.map(row => row.id));
+  const story = read();
+  const storyRow = story.strings.find(row => row.source_ref.locator === "/language_100001");
+  storyRow.value = "Một câu thoại.";
+  fs.writeFileSync(file, JSON.stringify(story));
+  const storyPatch = buildPatch(project);
+  const storyPayload = JSON.parse(fs.readFileSync(path.join(storyPatch.patch_dir, "na-hook-reverse1999-locales.json"), "utf8"));
+  assert.deepEqual(storyPayload.tables, [{ source: language, entries: { language_100001: "Một câu thoại." } }]);
+  assert.throws(() => prepareRelease(project), /story payload.*adapter/i);
   fs.writeFileSync(file, JSON.stringify({
     metadata: { language: "vi" },
     glossary: [{ term: "Start", translation: "Bắt đầu" }],

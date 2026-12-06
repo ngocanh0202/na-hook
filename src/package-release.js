@@ -96,6 +96,14 @@ function proxyPayloads(project, verified, { requireApproved = false } = {}) {
  * patch: result of collectPatch (defaults to the project's release/patch folder).
  */
 function prepareRelease(project, verified, patch = collectPatch(project), { requireApproved = false } = {}) {
+  const reverse1999 = require("./reverse1999");
+  const loginSidecar = reverse1999.LOGIN_SIDECAR.toLowerCase();
+  if (patch.some(item => item.path.toLowerCase() === reverse1999.LOCALE_PAYLOAD)) {
+    throw new Error("Reverse:1999 story payload requires an adapter that supports and verifies this format before packaging");
+  }
+  if (!verified && patch.some(item => item.path.replace(/\\/g, "/").toLowerCase() === loginSidecar)) {
+    throw new Error("Reverse:1999 login sidecar requires a verified compatible adapter before packaging");
+  }
   const entries = verified ? proxyPayloads(project, verified, { requireApproved }) : [];
   for (const item of patch) entries.push({ path: item.path, data: fs.readFileSync(item.source), replace_sha256: item.replace_sha256 });
   if (!entries.length) throw new Error("nothing to package: verify a DLL adapter (--proxy) or build engine patch files into " + path.join(project.outputs.release, PATCH_DIR));

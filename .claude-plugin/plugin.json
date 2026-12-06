@@ -1,6 +1,6 @@
 {
   "name": "na-hook",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Translate (Việt hóa) offline Windows games with na-hook: offline-first text extraction, translate loop, human review and a one-file installer. Bundles the na-hook MCP server and its skills.",
   "author": {
     "name": "ngocanh0202"
