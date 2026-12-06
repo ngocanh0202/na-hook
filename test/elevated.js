@@ -22,6 +22,8 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
   const e740hex = describeFridaError(new Error("spawn failed: 0x2E4"), { operation: "spawn", exe: "My Game.exe" });
   ok(e740hex.elevated === true, "describeFridaError: hex windows error 0x2E4 -> elevation required");
   ok(/0x2E4/i.test(e740hex.message), "describeFridaError: error 740 -> hex code surfaced in message");
+  const spawnError = describeFridaError(new Error("Unable to spawn executable at 'My Game.exe': 0x000002e4"), { operation: "spawn" });
+  ok(spawnError.diagnostic.os_code === 740, "describeFridaError: Frida spawn message preserves Windows error 740");
 
   const e5 = describeFridaError(Object.assign(new Error("Access is denied"), { code: 5 }), { operation: "inject", target: "4242" });
   ok(/access denied/i.test(e5.message), "describeFridaError: error 5 -> reports access denied");

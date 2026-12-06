@@ -156,7 +156,7 @@ const TOOLS = [
       dir: { type: "string", description: "Game directory (default: the bound or current game)" },
       exe: { type: "string", description: "Explicit target executable within the game directory" },
     }),
-  T("project_extract", "Extract supported static localization data into the configured project: RPG Maker MV/MZ data/*.json (player-visible text only), Ren'Py scripts (.rpyc/.rpa/.rpy, needs Python 3), Unity assets (UnityPy), Unreal .locres from paks (repak), or one JSON file.", {
+  T("project_extract", "Extract supported static localization data into the configured project: RPG Maker MV/MZ data/*.json (player-visible text only), Ren'Py scripts (.rpyc/.rpa/.rpy, needs Python 3), Unity assets (UnityPy), Unreal .locres from paks (repak), Reverse:1999 language tables (explicit json_language_*.json.dat source), or one JSON file.", {
     source: { type: "string", description: "Optional source path relative to the bound game" },
     aes_key: { type: "string", description: "Unreal: AES key of encrypted paks (0x...)" },
     culture: { type: "string", description: "Unreal: source culture of the .locres (default en)" },

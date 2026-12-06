@@ -22,6 +22,12 @@ Run the checklist for the engine `game_profile` reported. Record each attempt (c
 | Kirikiri (`.xp3`), RPG Maker XP/VX/Ace (`Game.rgss*a`) | External unpackers (GARbro / KrkrExtract, RGSS decrypter) into a folder outside the game, then translate the scripts with the user's tool of choice. Explain the steps; do not run unknown downloaded tools yourself. |
 | Lua / native / unknown | `game_inventory {min_size: 100000, sort: "size"}` → `extract_strings {file}` on the big data files and on `.lua` / `.luac` / `.txt` / `.dat`. Readable sentences = a plain text table: if it is JSON, `project_extract {source}`; otherwise show the user where the text is. Only unreadable/encrypted data with no known format counts as "offline exhausted". |
 
+## Reverse:1999 (PC Global)
+
+- For the main English locale table, call `project_extract` with `source: "reverse1999_Data/StreamingAssets/PersistentRoot/configs/language/json_language_en.json.dat"`. If needed, call it again with `json_language_server_en.json.dat` in the same directory. The reader was verified against PC Global 3.9.1 and uses Node.js only. Use `Windows/configs/language` under `StreamingAssets` if the files are there.
+- These tables contain a mix of dialogue, UI and other text. Rows keep their original `language_<id>` in `source_ref.locator`. The locale tables do not provide story order. Chapter and dialogue references live in separate `datacfg_*.dat` tables, such as `json_episode`, `json_chapter_map_element_dialog` and `json_hero_story_plot`.
+- Extract `reverse1999_Data/StreamingAssets/EN_Language.json` separately for login/account text. This file is base64-encoded JSON and uses the regular JSON source route.
+
 ## Reading the result
 
 - `added` > 0 → continue with the translate loop (skill **game-translation-workflow**, step 4).

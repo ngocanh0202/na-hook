@@ -35,7 +35,7 @@ If you notice yourself reaching for Frida "because the engine is Unity/Lua", sto
    - `translation_apply {entries, glossary, revision}`; resend only rejected entries.
    - Every few batches: `translation_batch {only: "flagged"}`. At the end: `validate_translations`, `font_check`.
 5. **Human review** (skill **game-translation-review-release**): `translation_editor` URL or `translation_review_export` file. Never approve on the user's behalf.
-6. **Release** (same skill): `patch_build` → `release_package` → give the user `installer_path` — an installer that copies the translation into the game folder the player selects; the game is still started from its own exe.
+6. **Release** (same skill): use `patch_build` then `release_package` for supported file-based patches. For Unity, supply prepared files in `release/patch-extra` or follow the review-and-release skill's verified proxy workflow. Give the user `installer_path` once packaged.
 
 ## Online games / anti-cheat
 

@@ -28,6 +28,7 @@ const { buildPatch }=require("./patch-build");
 const { createProxyTemplate, writeEvidence }=require("./proxy-template");
 const rpgmaker=require("./rpgmaker");
 const renpy=require("./renpy");
+const reverse1999=require("./reverse1999");
 const agentSetup=require("./agent-setup");
 
 // ---- minimal colour (plain when not a TTY) -------------------------
@@ -377,6 +378,10 @@ class App{
         {engine:"Ren'Py",source:"game",scripts:raw.files,errors:raw.errors.slice(0,50)});
     }else if(source && path.extname(source).toLowerCase()===".json"){
       result=mergeJsonSource(project,this._resolve(source),filename);
+    }else if(source && reverse1999.languageTableName(source)){
+      const input=projectFiles.resolveWithin(project.game_root,this._resolve(source));
+      const sourcePath=path.relative(project.game_root,input).split(path.sep).join("/");
+      result=mergeSourceEntries(project,sourcePath,reverse1999.readLanguageEntries(input),filename,{adapter:"reverse1999"});
     }else if(profile.engines.includes("Unity")){
       const raw=projectFiles.withProjectLock(project.root,()=>this.unityExtract({source:source?this._resolve(source):null,raw:true}));
       const sourcePath=source?path.relative(this.gameDir,this._resolve(source)).split(path.sep).join("/") : ".";

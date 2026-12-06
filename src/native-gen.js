@@ -123,9 +123,11 @@ function msvcEnv(bits) {
   const install = (found.stdout || "").trim().split(/\r?\n/)[0];
   const vcvars = install && path.join(install, "VC", "Auxiliary", "Build", "vcvarsall.bat");
   if (!vcvars || !fs.existsSync(vcvars)) return null;
-  const dump = spawnSync("cmd.exe", ["/d", "/s", "/c", `"call "${vcvars}" ${bits === 32 ? "x86" : "x64"} >nul && set"`],
+  const cmd = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "cmd.exe");
+  const dump = spawnSync(cmd, ["/d", "/s", "/c", `"call "${vcvars}" ${bits === 32 ? "x86" : "x64"} >nul && set"`],
     { encoding: "utf8", windowsHide: true, windowsVerbatimArguments: true, maxBuffer: 16 * 1024 * 1024 });
-  if (dump.status !== 0) return null;
+  if (dump.error) throw new Error("could not start Windows Command Processor for MSVC: " + dump.error.message);
+  if (dump.status !== 0) throw new Error("vcvarsall.bat failed to initialize MSVC: " + (dump.stderr.trim() || "exit code " + dump.status));
   const env = {};
   for (const line of dump.stdout.split(/\r?\n/)) {
     const eq = line.indexOf("=");

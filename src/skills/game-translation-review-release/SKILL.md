@@ -17,7 +17,7 @@ Never approve or request changes yourself, and never claim the user approved som
 
 ## Release for players (project mode, Windows)
 
-File-based engines (RPG Maker MV/MZ, Ren'Py, Unreal, extracted Unity data):
+File-based patches use the RPG Maker MV/MZ, Ren'Py or Unreal builders. Unity extraction produces translation rows. For an offline Unity release, supply rebuilt game files in `release/patch-extra`.
 1. `patch_build` → `release/patch` (translated files mirroring the game folder). Rows with "changes requested" are always left out; `require_approved: true` ships only approved rows — ask the user which they want. Read the report:
    - `stale`: the game changed since extraction → `project_extract` again.
    - `long_messages`: RPG Maker messages longer than 4 lines.

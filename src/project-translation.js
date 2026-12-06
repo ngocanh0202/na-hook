@@ -43,7 +43,19 @@ function readTranslations(filename) {
 
 function sourceEntries(filename) {
   if (fs.statSync(filename).size > 64 * 1024 * 1024) throw new Error("JSON source exceeds the 64 MiB extraction limit");
-  const root = JSON.parse(fs.readFileSync(filename, "utf8").replace(/^\uFEFF/, ""));
+  const text = fs.readFileSync(filename, "utf8").replace(/^\uFEFF/, "");
+  let root;
+  try {
+    root = JSON.parse(text);
+  } catch (error) {
+    const encoded = text.replace(/\s/g, "");
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) throw error;
+    const bytes = Buffer.from(encoded, "base64");
+    if (bytes.toString("base64") !== encoded && bytes.toString("base64").replace(/=+$/, "") !== encoded) throw error;
+    const decoded = bytes.toString("utf8");
+    if (!Buffer.from(decoded, "utf8").equals(bytes) || !/^\s*[\[{]/.test(decoded)) throw error;
+    root = JSON.parse(decoded.replace(/^\uFEFF/, ""));
+  }
   const pending = [[root, ""]];
   const result = [];
   while (pending.length) {

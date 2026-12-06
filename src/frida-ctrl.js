@@ -35,7 +35,8 @@ function winErrorCodeOf(error) {
   }
   const raw = String(error?.message || error || "");
   const explicit = /\b(?:error(?:\s+code)?|winerror)\s*[:=]?\s*(0x[0-9a-f]+|\d+)\b/i.exec(raw);
-  const hexFailure = /\bfailed\s*:\s*(0x[0-9a-f]+)\b/i.exec(raw);
+  const hexFailure = /\bfailed\s*:\s*(0x[0-9a-f]+)\b/i.exec(raw) ||
+    /^Unable to spawn executable[^\r\n]*:\s*(0x[0-9a-f]+)\s*$/i.exec(raw);
   const code = Number((explicit || hexFailure)?.[1]);
   return Number.isInteger(code) && code > 0 ? code : null;
 }

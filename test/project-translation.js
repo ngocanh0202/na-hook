@@ -4,6 +4,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+const { createCipheriv } = require("node:crypto");
 const { initProject, withProjectLock } = require("../src/project");
 const { batchProjectTranslations, applyProjectTranslations, mergeJsonSource } = require("../src/project-translation");
 
@@ -18,6 +20,32 @@ try {
   const file = path.join(output, project.outputs.translations);
   const read = () => JSON.parse(fs.readFileSync(file, "utf8"));
   const source = path.join(game, "ui.json");
+  const encodedSource = path.join(game, "EN_Language.json");
+  const encodedDestination = path.join(output, "encoded.json");
+  fs.writeFileSync(encodedSource, Buffer.from(JSON.stringify({ 101: "Café" }), "utf8").toString("base64"));
+  assert.equal(mergeJsonSource(project, encodedSource, encodedDestination).added, 1);
+  const [encodedRow] = JSON.parse(fs.readFileSync(encodedDestination, "utf8")).strings;
+  assert.equal(encodedRow.key, "Café");
+  assert.equal(encodedRow.source_ref.locator, "/101");
+  const language = "reverse1999_Data/StreamingAssets/PersistentRoot/configs/language/json_language_en.json.dat";
+  const languagePath = path.join(game, language);
+  fs.mkdirSync(path.dirname(languagePath), { recursive: true });
+  function writeLanguage(rows) {
+    const cipher = createCipheriv("aes-256-cbc", Buffer.from("@_#*&Reverse2806                "), Buffer.from("!_#@2022_Skyfly)"));
+    fs.writeFileSync(languagePath, Buffer.concat([
+      Buffer.alloc(48), cipher.update(JSON.stringify(["language_en", rows])), cipher.final(),
+    ]));
+  }
+  const extractLanguage = () => JSON.parse(execFileSync(process.execPath, [
+    path.resolve(__dirname, "../bin/na-hook.js"), "extract", "--source", language,
+  ], { encoding: "utf8", env: { ...process.env, NA_HOOK_WORKDIR: output } }));
+  writeLanguage([["language_100001", "A line of dialogue."], ["language_100002", ""], ["language_100003", "Next line."]]);
+  assert.equal(extractLanguage().added, 2);
+  const firstExtract = read().strings;
+  assert.equal(firstExtract[0].source_ref.locator, "/language_100001");
+  writeLanguage([["language_100003", "Next line."], ["language_100001", "A line of dialogue."]]);
+  assert.equal(extractLanguage().retained, 2);
+  assert.deepEqual(read().strings.map(row => row.id), firstExtract.map(row => row.id));
   fs.writeFileSync(file, JSON.stringify({
     metadata: { language: "vi" },
     glossary: [{ term: "Start", translation: "Bắt đầu" }],
