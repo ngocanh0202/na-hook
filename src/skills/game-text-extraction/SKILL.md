@@ -30,6 +30,13 @@ Run the checklist for the engine `game_profile` reported. Record each attempt (c
 
 ## Reading the result
 
+### Order and group Reverse:1999 translations
+
+1. Translate verified UI first. Start with the login/account JSON. Use `json_language_prefab` and `json_language_coder` references to identify other UI candidates and check their context before grouping them.
+2. For story, join `language_<id>` references from `json_chapter` and `json_episode` to the English locale table. Keep chapter and episode IDs with their text. Use verified chapter/episode relationships and in-game order. Follow scene/dialogue links only where the source establishes them. The numeric language IDs alone do not establish chapter membership or dialogue order.
+3. Keep main story, event story and character story separate when the data identifies them. Track unlinked dialogue separately with its original ID and source. Mention gaps in the chapter report and continue translating the known rows.
+4. Keep one project translation store so a shared language ID retains its translation across chapters. Record UI and chapter batches in the project progress notes. If the user requests separate deliverables, export per-section translation files or reports that retain IDs. The verified runtime reads one TSV and looks up original text, so report duplicate English strings with conflicting Vietnamese values before packaging. Chapter grouping does not create separate installable patches.
+
 For Reverse:1999, follow `game-translation-review-release` for the verified Unity/Lua proxy and TSV workflow. The login sidecar and locale JSON are development outputs.
 
 - `added` > 0 → continue with the translate loop (skill **game-translation-workflow**, step 4).
