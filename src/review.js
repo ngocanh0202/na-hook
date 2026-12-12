@@ -197,11 +197,13 @@ function importIntoFile(filename, entries) {
 const clip = (text, max = 300) => text == null ? null : String(text).length > max ? String(text).slice(0, max) + "…" : String(text);
 
 /** Entries for the review page: every row matching `only` / `query`, with context for the reviewer. */
-function reviewItems(data, { only = "all", query } = {}) {
+function reviewItems(data, { only = "all", query, source } = {}) {
   const translator = new TranslateModule();
   const items = [];
   for (let offset = 0; ;) {
-    const page = translator.batch(data, { offset, limit: 500, only, query });
+    const page = translator.batch(data, { offset, limit: 500, only, query,
+      sinceRevision: only === "update_delta" ? data.metadata?.update_revision ?? Infinity : undefined,
+      match: row => source == null || row.source_ref?.path === source });
     for (const item of page.items) {
       const row = data.strings[item.index];
       items.push({
@@ -221,7 +223,7 @@ function reviewItems(data, { only = "all", query } = {}) {
 }
 
 /** One HTML file with the editor UI inlined and the entries embedded (works from file://). */
-function buildReviewHtml(data, { title, projectId, only = "all", query } = {}) {
+function buildReviewHtml(data, { title, projectId, only = "all", query, source } = {}) {
   const payload = {
     title: title || "Duyệt bản Việt hóa",
     project_id: projectId || null,
@@ -230,7 +232,7 @@ function buildReviewHtml(data, { title, projectId, only = "all", query } = {}) {
     exported_at: new Date().toISOString(),
     filter: only,
     tag_re: TAG_RE_SRC,
-    items: reviewItems(data, { only, query }),
+    items: reviewItems(data, { only, query, source }),
   };
   const json = JSON.stringify(payload).replace(/</g, "\\u003c");   // data block, not JS: only </script matters
   const script = fs.readFileSync(path.join(EDITOR_DIR, "editor.js"), "utf8");

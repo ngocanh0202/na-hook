@@ -1,6 +1,7 @@
 "use strict";
 // Translation I/O module for na-hook game translation workflow.
 // JSON (working format) / CSV / PO / proxy-TSV export, tag extraction, validation.
+const multipartStore = require("./translation-store");
 const fs = require("fs");
 const path = require("path");
 
@@ -60,9 +61,7 @@ class TranslateModule {
 
   /** Read and sanity-check a translation file. Returns the parsed object. */
   readFile(jsonPath) {
-    const raw = fs.readFileSync(jsonPath, "utf8").replace(/^﻿/, "");
-    let data;
-    try { data = JSON.parse(raw); } catch (e) { throw new Error("Invalid JSON: " + e.message); }
+    const data = multipartStore.readStore(jsonPath);
     if (!data || !Array.isArray(data.strings)) throw new Error("Missing strings array in translation map");
     return data;
   }
@@ -245,6 +244,8 @@ class TranslateModule {
     const state = e => (e.review && e.review.state) || null;
     const idx = [];
     list.forEach((e, i) => {
+      if (opts.match && !opts.match(e)) return;
+      if (opts.sinceRevision != null && !(e.source_revision === opts.sinceRevision)) return;
       if (only === "untranslated" && (e.value || e.source_missing)) return;
       if (only === "flagged" && !flagged.has(i) && e.status !== "needs_review" && !e.source_missing) return;
       if (only === "needs_review" && e.status !== "needs_review") return;

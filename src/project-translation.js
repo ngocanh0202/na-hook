@@ -2,9 +2,10 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const multipartStore = require("./translation-store");
 const { createHash } = require("node:crypto");
 const { TranslateModule } = require("./translate");
-const { resolveWithin, withProjectLock, writeJsonAtomic } = require("./project");
+const { resolveWithin, withProjectLock } = require("./project");
 
 const digest = text => createHash("sha256").update(text).digest("hex");
 
@@ -21,9 +22,10 @@ function translationPath(project, file) {
   return resolveWithin(project.root, file ?? project.outputs.translations);
 }
 
-function readTranslations(filename) {
+function readTranslations(filename, entry) {
   try {
-    const data = JSON.parse(fs.readFileSync(filename, "utf8").replace(/^\uFEFF/, ""));
+    const data = multipartStore.readStore(filename, entry);
+    if (data === null) return { metadata: { tool: "na-hook", language: "vi" }, glossary: [], strings: [] };
     if (!Array.isArray(data?.strings)) throw new Error("translation data requires a strings array");
     if (data.strings.some(row => !row || typeof row.key !== "string" || (row.value != null && typeof row.value !== "string"))) {
       throw new Error("translation entries require a string key and value");
@@ -84,22 +86,23 @@ function mergeSourceEntries(project, source, entries, destination, options = {})
 }
 
 /** Merge several extracted sources ([{source, entries}]) in one locked read/write. */
-function mergeSources(project, sources, destination, { complete = true, adapter = "json" } = {}) {
+function mergeSources(project, sources, destination, { complete = true, adapter = "json", update } = {}) {
   destination = translationPath(project, destination);
   return withProjectLock(project.root, () => {
     const translator = new TranslateModule();
     const data = readTranslations(destination);
     data.metadata ||= {};
     const revision = revisionOf(data) + 1;
+    if (update && update.expectedRevision !== revision - 1) throw new Error("project changed since update preview; retry");
     const byId = new Map(data.strings.filter(entry => entry.id).map(entry => [entry.id, entry]));
     const legacy = new Map(data.strings.filter(entry => !entry.id).map(entry => [entry.key, entry]));
     const results = [];
-    if (sources.length === 1 && !sources[0].entries.length && !data.strings.some(row => row.source_ref?.path === sources[0].source)) {
+    if (!update && sources.length === 1 && !sources[0].entries.length && !data.strings.some(row => row.source_ref?.path === sources[0].source)) {
       throw new Error("no localizable strings in " + sources[0].source);
     }
     for (const { source, entries, complete: sourceComplete = complete } of sources) {
       const observed = new Set();
-      let added = 0, retained = 0, needsReview = 0;
+      let added = 0, retained = 0, needsReview = 0, missing = 0;
       for (const { value, locator, context } of entries) {
         const id = digest(source + "\0" + locator);
         observed.add(id);
@@ -130,16 +133,24 @@ function mergeSources(project, sources, destination, { complete = true, adapter 
       for (const row of sourceComplete ? data.strings : []) {
         if (row.source_ref?.path !== source || observed.has(row.id) || row.source_missing) continue;
         row.source_missing = true;
+        missing++;
         row.source_revision = revision;
       }
-      results.push({ source, added, retained, needs_review: needsReview, revision, translations_path: destination });
+      results.push({ source, added, retained, needs_review: needsReview, ...(update ? { missing } : {}), revision, translations_path: destination });
     }
     data.metadata.revision = revision;
     data.metadata.updated = new Date().toISOString();
     data.metadata.extraction = sources.length === 1
       ? { source: sources[0].source, project_id: project.project_id, count: sources[0].entries.length }
       : { sources: sources.length, project_id: project.project_id, count: sources.reduce((n, item) => n + item.entries.length, 0) };
-    writeJsonAtomic(destination, data);
+    if (update) {
+      data.metadata.extraction_updates = {
+        ...data.metadata.extraction_updates,
+        [update.locale]: { sources: update.baseline, revision },
+      };
+      data.metadata.update_revision = revision;
+    }
+    multipartStore.writeStore(destination, data);
     return results;
   });
 }
@@ -176,38 +187,81 @@ function rowIssues(translator, row, glossary) {
   return check.errors.concat(check.warnings).map(message => message.startsWith(prefix) ? message.slice(prefix.length) : message);
 }
 
-function batchProjectTranslations(project, { offset = 0, limit = 50, only = "untranslated", query, file } = {}) {
+function batchProjectTranslations(project, {
+  offset = 0, limit = 50, only = "untranslated", query, file, source, locator, id, cursor,
+} = {}) {
   if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("offset must be a non-negative integer");
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new Error("limit must be an integer from 1 to 500");
   if (!BATCH_FILTERS.includes(only)) throw new Error("only must be one of: " + BATCH_FILTERS.join(", "));
   if (query != null && typeof query !== "string") throw new Error("query must be a string");
-  const data = readTranslations(translationPath(project, file));
+  for (const [label, value] of Object.entries({ source, locator, id, cursor })) {
+    if (value != null && typeof value !== "string") throw new Error(label + " must be a string");
+  }
+  const filename = translationPath(project, file);
+  const entry = multipartStore.readEntry(filename);
+  const multipart = multipartStore.openMultipart(filename, entry);
+  const data = multipart ? { ...multipart.entry.header, strings: multipart.rows } : readTranslations(filename, entry);
+  const revision = revisionOf(data);
+  const filters = digest(JSON.stringify([project.project_id, filename, only, query, source, locator, id]));
+  if (cursor) {
+    let decoded;
+    try { decoded = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")); }
+    catch { throw new Error("invalid translation cursor"); }
+    if (decoded?.revision !== revision || decoded.filters !== filters || !Number.isSafeInteger(decoded.offset) || decoded.offset < 0) {
+      throw new Error("stale or incompatible translation cursor");
+    }
+    offset = decoded.offset;
+  }
   const translator = new TranslateModule();
-  const page = translator.batch(data, { offset, limit, only, query });
-  return {
-    ...page,
-    revision: revisionOf(data),
-    review: reviewSummary(data.strings),
-    next_offset: offset + page.items.length < page.matched ? offset + page.items.length : null,
-    items: page.items.map(item => {
-      const row = data.strings[item.index];
-      return {
-        ...item,
-        id: rowId(row),
-        status: row.status || (row.value ? "translated" : "untranslated"),
-        source_ref: row.source_ref || null,
-        origin: row.origin || null,
-        source_text_hash: row.source_text_hash || digest(row.key),
-        source_missing: Boolean(row.source_missing),
-        ...(row.source_context !== undefined ? { source_context: row.source_context } : {}),
-        previous_translation: row.previous_translation || null,
-        issues: rowIssues(translator, row, data.glossary),
-      };
-    }),
+  const page = translator.batch(data, { offset, limit, only, query,
+    sinceRevision: only === "update_delta" ? data.metadata?.update_revision ?? Infinity : undefined,
+    match: row => (source == null || row.source_ref?.path === source) &&
+      (locator == null || row.source_ref?.locator === locator) && (id == null || rowId(row) === id),
+  });
+  const items = page.items.map(item => {
+    const row = multipart ? multipart.rowAt(item.index) : data.strings[item.index];
+    return {
+      ...item, source_fn: row.source_fn || "",
+      id: rowId(row),
+      status: row.status || (row.value ? "translated" : "untranslated"),
+      source_ref: row.source_ref || null,
+      origin: row.origin || null,
+      source_text_hash: row.source_text_hash || digest(row.key),
+      source_missing: Boolean(row.source_missing),
+      ...(row.source_context !== undefined ? { source_context: row.source_context } : {}),
+      previous_translation: row.previous_translation || null,
+      issues: rowIssues(translator, row, data.glossary),
+    };
+  });
+  const review = reviewSummary(data.strings);
+  const response = count => {
+    const next = offset + count < page.matched ? offset + count : null;
+    return {
+      ...page, revision, review, items: items.slice(0, count), next_offset: next,
+      ...(multipart || cursor ? { next_cursor: next === null ? null : Buffer.from(JSON.stringify({
+        revision, filters, offset: next,
+      })).toString("base64url") } : {}),
+    };
   };
+  let result = response(items.length);
+  if (multipart && Buffer.byteLength(JSON.stringify(result)) > 160_000) {
+    let low = 1;
+    let high = items.length - 1;
+    result = null;
+    while (low <= high) {
+      const count = Math.floor((low + high) / 2);
+      const candidate = response(count);
+      if (Buffer.byteLength(JSON.stringify(candidate)) <= 160_000) {
+        result = candidate;
+        low = count + 1;
+      } else high = count - 1;
+    }
+    if (!result) throw new Error("translation row exceeds the batch response byte budget; use a portable export");
+  }
+  return result;
 }
 
-const BATCH_FILTERS = ["untranslated", "all", "flagged", "needs_review", "unreviewed", "changes_requested", "approved"];
+const BATCH_FILTERS = ["untranslated", "all", "flagged", "needs_review", "unreviewed", "changes_requested", "approved", "update_delta"];
 
 /** Validate a review decision: null clears it; otherwise { state, note?, by? }. */
 function normalizeReview(review) {
@@ -239,7 +293,9 @@ function applyProjectTranslations(project, { entries = [], glossary, revision, f
   }
   if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0)) throw new Error("revision must be a non-negative integer");
   return withProjectLock(project.root, () => {
-    const data = readTranslations(filename);
+    const entry = multipartStore.readEntry(filename);
+    const multipart = multipartStore.openMultipart(filename, entry);
+    const data = multipart ? { ...multipart.entry.header, strings: multipart.rows } : readTranslations(filename, entry);
     const current = revisionOf(data);
     const result = { applied: 0, rejected: [], conflicts: [], warnings: [], unknown: [], revision: current };
     const idIndexes = new Map(), keyIndexes = new Map();
@@ -267,7 +323,7 @@ function applyProjectTranslations(project, { entries = [], glossary, revision, f
       }
       const index = byId ? idIndexes.get(edit.id)
         : Number.isInteger(edit?.index) && data.strings[edit.index] ? edit.index : keyIndexes.get(edit?.key);
-      const row = data.strings[index];
+      const row = multipart ? multipart.rowAt(index) : data.strings[index];
       if (!row) {
         const target = edit?.id ?? edit?.key ?? `#${edit?.index}`;
         result.unknown.push(target);
@@ -322,7 +378,10 @@ function applyProjectTranslations(project, { entries = [], glossary, revision, f
         if (review) row.review = { ...review, at: new Date().toISOString() };
         else delete row.review;
       } else if (valueChanged) delete row.review;
-      changed ||= before !== JSON.stringify([row.value, row.status, row.review || null]);
+      if (before !== JSON.stringify([row.value, row.status, row.review || null])) {
+        changed = true;
+        if (multipart) multipart.markDirty(index);
+      }
       result.applied++;
       for (const warning of validation.warnings) result.warnings.push(`#${index} ${warning}`);
     }
@@ -331,7 +390,10 @@ function applyProjectTranslations(project, { entries = [], glossary, revision, f
       data.metadata.revision = ++result.revision;
       data.metadata.updated = new Date().toISOString();
       fs.mkdirSync(path.dirname(filename), { recursive: true });
-      writeJsonAtomic(filename, data);
+      if (multipart) {
+        const { strings, ...header } = data;
+        multipartStore.commitEdits(filename, multipart, header);
+      } else multipartStore.writeStore(filename, data);
     }
     return result;
   });
@@ -364,7 +426,7 @@ function mergeCaptures(project, items, destination) {
       data.metadata.revision = revision;
       data.metadata.updated = new Date().toISOString();
       fs.mkdirSync(path.dirname(destination), { recursive: true });
-      writeJsonAtomic(destination, data);
+      multipartStore.writeStore(destination, data);
     }
     return { added, skipped, total: data.strings.length, revision: added ? revision : revision - 1, translations_path: destination };
   });
@@ -394,5 +456,5 @@ function importProjectTranslations(project, entries, { file } = {}) {
   return { ...result, skipped };
 }
 
-module.exports = { readTranslations, mergeJsonSource, mergeSourceEntries, mergeSources, batchProjectTranslations, applyProjectTranslations,
+module.exports = { readTranslations, sourceEntries, mergeJsonSource, mergeSourceEntries, mergeSources, batchProjectTranslations, applyProjectTranslations,
   mergeCaptures, importProjectTranslations, isReleasable, reviewSummary, normalizeReview, rowIssues, revisionOf, rowId, REVIEW_STATES, BATCH_FILTERS };

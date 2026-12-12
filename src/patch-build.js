@@ -7,12 +7,12 @@ const path = require("node:path");
 const { resolveWithin, withProjectLock, writeJsonAtomic } = require("./project");
 const { readTranslations, isReleasable, reviewSummary } = require("./project-translation");
 const { TranslateModule } = require("./translate");
-const { patchRoot, generatedPath } = require("./package-release");
+const { patchRoot, generatedPath, collectPatch, describePatch } = require("./package-release");
 const rpgmaker = require("./rpgmaker");
 const fonts = require("./fonts");
 const unreal = require("./unreal");
 const renpy = require("./renpy");
-const reverse1999 = require("./reverse1999");
+const adapters = require("./game-adapters");
 
 const FONT_EXT = /\.(ttf|otf|woff2?)$/i;
 
@@ -140,42 +140,7 @@ function buildUnreal(project, root, bySource) {
     culture: meta.culture || "en", pak_version: meta.version || "V11" };
 }
 
-function buildReverse1999(project, root, bySource) {
-  const loginRows = bySource.get(reverse1999.LOGIN_SOURCE);
-  const locales = [...bySource].filter(([source]) => reverse1999.isLocaleSource(source));
-  if (!loginRows?.length && !locales.length) return null;
-  const report = { engine: "Reverse:1999", applied: 0, stale: [], files: [],
-    note: "Reverse:1999 payloads require a compatible adapter; verify translated text in game before release." };
-  if (loginRows?.length) {
-    const source = resolveWithin(project.game_root, reverse1999.LOGIN_SOURCE);
-    const { applied, stale, payload } = reverse1999.buildLoginSidecar(source, loginRows);
-    report.applied += applied;
-    report.stale.push(...stale.map(locator => reverse1999.LOGIN_SOURCE + locator));
-    if (applied) report.files.push(writePatchFile(root, reverse1999.LOGIN_SIDECAR, payload));
-  }
-  const tables = [];
-  for (const [source, rows] of locales) {
-    const input = resolveWithin(project.game_root, source);
-    const original = new Map(reverse1999.readLanguageEntries(input).map(row => [row.locator, row.value]));
-    const entries = Object.create(null);
-    for (const { locator, key, value } of rows) {
-      if (original.get(locator) !== key) {
-        report.stale.push(source + locator);
-        continue;
-      }
-      entries[locator.slice(1)] = value;
-    }
-    const count = Object.keys(entries).length;
-    if (count) tables.push({ source, entries });
-    report.applied += count;
-  }
-  if (tables.length) {
-    report.files.push(writePatchFile(root, reverse1999.LOCALE_PAYLOAD, JSON.stringify({ schema_version: 1, tables })));
-  }
-  return report;
-}
-
-const BUILDERS = [buildRpgMaker, buildRenpy, buildUnreal, buildReverse1999];
+const BUILDERS = [buildRpgMaker, buildRenpy, buildUnreal];
 
 /** Rebuild release/patch from the project's translations. */
 function buildPatch(project, options = {}) {
@@ -186,13 +151,22 @@ function buildPatch(project, options = {}) {
     const requireApproved = options.requireApproved === true;
     const bySource = approvedBySource(project, { requireApproved });
     const reports = BUILDERS.map(build => build(project, root, bySource, options)).filter(Boolean);
+    for (const adapter of adapters) {
+      const report = adapter.buildPatch?.(project, bySource, (relative, data) => writePatchFile(root, relative, data));
+      if (report) reports.push(report);
+    }
     const extra = resolveWithin(project.root, path.join(project.outputs.release, "patch-extra"));
     if (fs.existsSync(extra)) fs.cpSync(extra, root, { recursive: true });
     if (!reports.length && !fs.readdirSync(root).length) throw new Error("no patch builder supports this game (RPG Maker MV/MZ, Ren'Py, Unreal, Godot) and release/patch-extra is empty");
     const generated = [...new Set(reports.flatMap(report => report.generated || []))];
-    writeJsonAtomic(generatedPath(project), { schema_version: 1, generated });
+    const files = describePatch(collectPatch(project));
+    const applied = reports.reduce((count, report) => count + report.applied, 0);
+    const stale = reports.reduce((count, report) => count + (report.stale?.length || 0), 0);
+    const eligible = [...bySource.values()].reduce((count, rows) => count + rows.length, 0);
+    const counts = { applied, stale, skipped: Math.max(0, eligible - applied - stale) };
+    writeJsonAtomic(generatedPath(project), { schema_version: 1, generated, files, counts });
     const review = reviewSummary(readTranslations(resolveWithin(project.root, project.outputs.translations)).strings);
-    return { patch_dir: root, engines: reports, generated, review: { ...review, require_approved: requireApproved,
+    return { patch_dir: root, engines: reports, generated, files, counts, review: { ...review, require_approved: requireApproved,
       note: review.changes_requested ? review.changes_requested + " entries marked 'changes requested' were left out" : null } };
   });
 }

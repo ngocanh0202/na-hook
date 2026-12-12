@@ -62,6 +62,13 @@ async function main() {
 
     const built = await tool("patch_build", {});
     assert.deepEqual(built.engines[0].files.sort(), ["www/data/Map001.json", "www/data/System.json"]);
+    const preflight = await tool("patch_preflight", {});
+    assert.equal(preflight.route, "file-patch");
+    assert.equal(preflight.verified, false);
+    assert.ok(preflight.files.every(item => item.operation === "replace" && item.original_sha256));
+    assert.equal(preflight.counts.applied, 3);
+    const patched = JSON.parse(fs.readFileSync(path.join(built.patch_dir, "www/data/System.json"), "utf8"));
+    assert.equal(patched.gameTitle, "Hành trình");
     if (process.platform === "win32") {
       const icon = Buffer.alloc(70);   // 1x1 32-bit icon: the fixture exe has none embedded
       icon.writeUInt16LE(1, 2); icon.writeUInt16LE(1, 4); icon[6] = icon[7] = 1; icon.writeUInt16LE(1, 10); icon.writeUInt16LE(32, 12);

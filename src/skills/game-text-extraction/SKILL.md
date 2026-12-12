@@ -79,6 +79,12 @@ Use game-relative source paths with forward slashes and stable, unique locators 
 Run `na-hook extract --project-extractor --check` followed by `na-hook extract --project-extractor`, or use `project_extract {project_extractor: "check"}` then `project_extract {project_extractor: "run"}`. Check the imported sample in `translation_batch`. Record the exact rerun command, the configured inputs, and any unreadable sources or records in the project notes.
 
 
+## Morimens (offline)
+
+The bundled `src/py/morimens_extract.py` recognizes Windows Morimens localization bundles. List installed locales with `python morimens_extract.py --list <game-directory>`. Use the project-local extractor configuration above, and declare the selected bundle as an input, for example `_game_data_/DownLoad/text_en.ab`. The project's Python environment needs UnityPy. Configure the script with `--key-file <project key file>` and `--streams <project JSON file>`. Add the same arguments and `--check` to `preflight_args`. The key file holds 16 bytes or 32 hexadecimal digits, and the streams file maps byte lengths to hexadecimal decoding streams of those lengths. Supply only decoding resources you are authorized to use and keep them in the project. Add both files to `dependencies` so changes are included in the update fingerprint.
+
+The extractor reports readable and unresolved counts per TextAsset; those sources are partial. Locators use the table name and logical record key without the content-dependent checksum. Ambiguous identities are reported for review. Add more locale bundles to the configuration only when their decoding inputs are available. Prefer separate translation projects when translating the same game into different target languages.
+
 ## When offline extraction is exhausted
 
 Only after every row of the engine's checklist failed: tell the user, in one short message, (1) what you tried and the errors, (2) that the runtime route needs Frida, someone to play through the content, and may trip anti-cheat. Continue with **game-runtime-capture** only if they agree. Unity and Lua games often still have runtime-only text (UI built in code); offer runtime capture as a *supplement* after extraction, not a replacement.

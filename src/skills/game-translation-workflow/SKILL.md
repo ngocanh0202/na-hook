@@ -46,6 +46,12 @@ EAC, BattlEye, Vanguard, … : warn first that Frida, the native runtime and pro
 
 Copy `docs/game-translation-agent-template.md` (from the na-hook repo) to `<project>/docs/<game>-translation-agent.md` and update it after each step: route chosen and why, what extraction attempts failed, glossary, progress, open issues.
 
+## Log unresolved na-hook problems
+
+After applicable diagnostics and retries, record unsupported formats, tool failures, or workflow gaps that block work or require a workaround. On the first problem create `<project>/issuses/issue.md` and its parent directory. Give each problem its own heading. Include the date, affected step, na-hook version if known, tool or command, expected and actual behavior, checks attempted, impact, and any workaround. Omit credentials and private game content.
+
+Update the existing entry when the same problem recurs. Continue unaffected translation work. Keep the log in the project for the user to review. The user decides which issues to file on GitHub and files them separately.
+
 ## Do not
 
 - Start with Frida, or suggest Frida before offline extraction was tried (see the rule above).

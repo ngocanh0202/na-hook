@@ -95,7 +95,7 @@ function generate(o) {
   let translations = null;
   if (o.translationFile) {
     const t = new TranslateModule();
-    translations = t.exportProxyTSV(t.readFile(o.translationFile).strings, path.join(out, TSV_NAME));
+    translations = t.exportProxyTSV(t.readFile(o.translationFile).strings.filter(row => !row.source_missing), path.join(out, TSV_NAME));
     files.push(TSV_NAME);
   }
   put("README.txt", crlf(`na-hook native runtime (${o.bits || "?"}-bit) for ${o.gameExe}

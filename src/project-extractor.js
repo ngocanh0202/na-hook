@@ -101,7 +101,14 @@ function parseOutput(text, inputs) {
       diagnostics.push({ stage: "output", source, message: "Extractor did not report this input" });
     }
   }
-  return { sources: output.sources, diagnostics };
+  const statistics = output.statistics;
+  if (statistics !== undefined && (!Array.isArray(statistics) || statistics.some(item =>
+    !inputs.has(item?.source) || typeof item.table !== "string" ||
+    !Number.isSafeInteger(item.readable) || item.readable < 0 ||
+    !Number.isSafeInteger(item.unresolved) || item.unresolved < 0))) {
+    throw new Error("invalid extractor table statistics");
+  }
+  return { sources: output.sources, diagnostics, ...(statistics === undefined ? {} : { statistics }) };
 }
 
 function runProjectExtractor(project, mode) {

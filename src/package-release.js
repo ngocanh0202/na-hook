@@ -3,10 +3,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { createHash, randomUUID } = require("node:crypto");
-const { resolveWithin } = require("./project");
+const { resolveWithin, withProjectLock, writeJsonAtomic } = require("./project");
 const { getVerifiedProxy, gameFingerprint, hashFile } = require("./release");
 const { readTranslations, isReleasable } = require("./project-translation");
 const { TranslateModule } = require("./translate");
+const { routeGuidance } = require("./release-route");
 const { TSV_NAME } = require("./native-gen");
 
 const INSTALLER_SOURCES = ["InstallTransaction.cs", "InstallerForm.cs"];
@@ -69,6 +70,56 @@ function collectPatch(project) {
   return out;
 }
 
+function checkPatchBuild(project, files) {
+  const buildFile = generatedPath(project);
+  if (!fs.existsSync(buildFile)) return null;
+  const build = JSON.parse(fs.readFileSync(buildFile, "utf8"));
+  if (build.files && JSON.stringify(build.files) !== JSON.stringify(files)) {
+    throw new Error("staged patch or original files have changed since patch build; rebuild the patch");
+  }
+  return build;
+}
+
+function describePatch(patch) {
+  return patch.map(item => ({
+    path: item.path, operation: item.replace_sha256 ? "replace" : "add",
+    original_sha256: item.replace_sha256 || null, patch_sha256: hashFile(item.source),
+  }));
+}
+
+function patchPreflight(project, { observed, proxy } = {}) {
+  const patch = collectPatch(project);
+  const files = describePatch(patch);
+  const build = checkPatchBuild(project, files);
+  const guidance = routeGuidance(project, { proxy, files });
+  const blockers = [...guidance.blockers];
+  if (!files.length) blockers.push("no staged offline patch files");
+  if (build?.counts?.stale) blockers.push("source values are stale; refresh translations before verifying");
+  try {
+    for (const adapter of require("./game-adapters")) adapter.validateRelease?.(patch, null);
+  } catch (error) { blockers.push(error.message); }
+  const evidence = resolveWithin(project.root, path.join(project.outputs.release, "patch-evidence.json"));
+  const snapshot = { files, fingerprint: guidance.fingerprint };
+  const checks = ["dialogue", "menus", "vietnamese_glyphs", "uninstall"];
+  if (observed !== undefined) {
+    if (blockers.length) throw new Error(blockers.join("; "));
+    if (checks.some(key => typeof observed?.[key] !== "string" || !observed[key].trim())) {
+      throw new Error("record game-copy observations for dialogue, menus, Vietnamese glyphs, and uninstall");
+    }
+    const observations = Object.fromEntries(checks.map(key => [key, observed[key].trim()]));
+    withProjectLock(project.root, () => writeJsonAtomic(evidence, { ...snapshot, observations }));
+  }
+  const saved = fs.existsSync(evidence) ? JSON.parse(fs.readFileSync(evidence, "utf8")) : null;
+  const verified = !blockers.length && Boolean(saved) &&
+    JSON.stringify({ files: saved.files, fingerprint: saved.fingerprint }) === JSON.stringify(snapshot) &&
+    checks.every(key => typeof saved.observations?.[key] === "string" && saved.observations[key].trim());
+  return {
+    ...guidance, files, counts: build?.counts || null, verified,
+    observations: verified ? saved.observations : null,
+    blockers: verified ? [] : [...blockers, "verify dialogue, menus, Vietnamese glyphs, and install/uninstall on a game copy"],
+  };
+}
+
 function proxyPayloads(project, verified, { requireApproved = false } = {}) {
   const translations = readTranslations(resolveWithin(project.root, project.outputs.translations));
   const translator = new TranslateModule();
@@ -96,14 +147,8 @@ function proxyPayloads(project, verified, { requireApproved = false } = {}) {
  * patch: result of collectPatch (defaults to the project's release/patch folder).
  */
 function prepareRelease(project, verified, patch = collectPatch(project), { requireApproved = false } = {}) {
-  const reverse1999 = require("./reverse1999");
-  const loginSidecar = reverse1999.LOGIN_SIDECAR.toLowerCase();
-  if (patch.some(item => item.path.toLowerCase() === reverse1999.LOCALE_PAYLOAD)) {
-    throw new Error("Reverse:1999 story payload requires an adapter that supports and verifies this format before packaging");
-  }
-  if (!verified && patch.some(item => item.path.replace(/\\/g, "/").toLowerCase() === loginSidecar)) {
-    throw new Error("Reverse:1999 login sidecar requires a verified compatible adapter before packaging");
-  }
+  for (const adapter of require("./game-adapters")) adapter.validateRelease?.(patch, verified);
+  if (patch.length) checkPatchBuild(project, describePatch(patch));
   const entries = verified ? proxyPayloads(project, verified, { requireApproved }) : [];
   for (const item of patch) entries.push({ path: item.path, data: fs.readFileSync(item.source), replace_sha256: item.replace_sha256 });
   if (!entries.length) throw new Error("nothing to package: verify a DLL adapter (--proxy) or build engine patch files into " + path.join(project.outputs.release, PATCH_DIR));
@@ -153,6 +198,10 @@ function copyIcon(gameExe, target, stage) {
 /** proxy: project-relative DLL (optional when release/patch has files). */
 function packageRelease(project, proxy, { icon, requireApproved = false } = {}) {
   if (process.platform !== "win32") throw new Error("Windows is required to build the installer");
+  if (proxy) {
+    const guidance = routeGuidance(project, { proxy });
+    if (guidance.online && !guidance.proxy) throw new Error(guidance.blockers.join("; "));
+  }
   const verified = proxy ? getVerifiedProxy(project, proxy) : null;
   const { manifest, payloads } = prepareRelease(project, verified, undefined, { requireApproved });
   const release = resolveWithin(project.root, project.outputs.release);
@@ -186,4 +235,4 @@ function packageRelease(project, proxy, { icon, requireApproved = false } = {}) 
   }
 }
 
-module.exports = { prepareRelease, packageRelease, collectPatch, patchRoot, generatedPath, PATCH_DIR };
+module.exports = { prepareRelease, packageRelease, collectPatch, describePatch, patchPreflight, patchRoot, generatedPath, PATCH_DIR };

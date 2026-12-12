@@ -9,7 +9,7 @@ const { compileOfflineApp } = require("./fixtures/offline-localization");
 const { initProject, writeJsonAtomic } = require("../src/project");
 const { verifyProxy, gameFingerprint, hashFile } = require("../src/release");
 const { buildProxy, TSV_NAME } = require("../src/native-gen");
-const { packageRelease } = require("../src/package-release");
+const { packageRelease, patchPreflight } = require("../src/package-release");
 
 const compiler = path.join(process.env.SystemRoot || "C:/Windows", "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
 if (process.platform !== "win32" || !fs.existsSync(compiler)) {
@@ -87,7 +87,14 @@ try {
   for (const input of [built.file, reused]) {
     const verified = verifyProxy(project, input);
     assert.equal(verified.origin, input === built.file ? "build" : "reuse");
+    const policy = path.join(projectRoot, "release-policy.json");
+    writeJsonAtomic(policy, { online: true });
+    assert.equal(patchPreflight(project, { proxy: input }).route, null);
+    assert.throws(() => packageRelease(project, input), /documented permission/);
+    writeJsonAtomic(policy, { online: true, proxy_allowed: true, evidence: "Fixture policy permits its adapter" });
+    assert.equal(patchPreflight(project, { proxy: input }).route, "dll-proxy");
     const { installer_path: output } = packageRelease(project, input);
+    fs.unlinkSync(policy);
     const wrongResult = spawnSync(testHarness, ["install", output, wrong, journal], { encoding: "utf8", windowsHide: true, timeout: 10000 });
     assert.notEqual(wrongResult.status, 0);
     assert.deepEqual(snapshot(wrong), wrongBefore);
@@ -108,12 +115,25 @@ try {
   fs.writeFileSync(path.join(patchDir, "tl", "vietnamese", "script.rpy"), "new file");
   const patched = packageRelease(project, null);
   assert.deepEqual(patched.summary, { added: ["tl/vietnamese/script.rpy"], replaced: ["original.dat"] });
+  fs.writeFileSync(path.join(game, "original.dat"), "modified original");
+  assert.notEqual(spawnSync(testHarness, ["install", patched.installer_path, game, journal], { windowsHide: true }).status, 0);
+  assert.equal(fs.existsSync(path.join(game, "tl", "vietnamese", "script.rpy")), false);
+  assert.equal(fs.readFileSync(path.join(game, "original.dat"), "utf8"), "modified original");
+  fs.writeFileSync(path.join(game, "original.dat"), "owned by game");
   inspect(testHarness, ["install", patched.installer_path, game, journal], root);
   assert.equal(fs.readFileSync(path.join(game, "original.dat"), "utf8"), "translated data");
   assert.equal(fs.readFileSync(path.join(game, "tl", "vietnamese", "script.rpy"), "utf8"), "new file");
   inspect(testHarness, ["uninstall", patched.installer_path, game, journal], root);
   assert.deepEqual(snapshot(game), before);
   assert.equal(fs.readFileSync(path.join(game, "original.dat"), "utf8"), "owned by game");
+  assert.equal(patchPreflight(project).verified, false);
+  const passed = patchPreflight(project, { observed: {
+    dialogue: "Fixture replacement bytes matched", menus: "Fixture added script bytes matched",
+    vietnamese_glyphs: "Fixture observation field", uninstall: "Fixture original hash restored",
+  } });
+  assert.equal(passed.verified, true);
+  fs.appendFileSync(path.join(patchDir, "original.dat"), " changed");
+  assert.equal(patchPreflight(project).verified, false);
   console.log("Packaged installer verified for built and reused adapters, patch-only releases, icon, incompatible targets, translated output and full rollback");
 } finally {
   assert.equal(path.dirname(root), os.tmpdir());

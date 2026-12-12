@@ -23,14 +23,16 @@ const review=require("./review");
 const { materializeEditor, startEditor }=require("./editor/server");
 const { exportProjectSkill }=require("./project-skill");
 const { verifyProxy, getVerifiedProxy }=require("./release");
-const { packageRelease }=require("./package-release");
+const { packageRelease, patchPreflight }=require("./package-release");
 const { buildPatch }=require("./patch-build");
 const { createProxyTemplate, writeEvidence }=require("./proxy-template");
 const rpgmaker=require("./rpgmaker");
 const renpy=require("./renpy");
-const reverse1999=require("./reverse1999");
+const adapters=require("./game-adapters");
 const { runProjectExtractor }=require("./project-extractor");
 const agentSetup=require("./agent-setup");
+const translationStore=require("./translation-store");
+const { updateProject }=require("./project-update");
 
 // ---- minimal colour (plain when not a TTY) -------------------------
 const USE_COLOR=process.stdout.isTTY;
@@ -288,7 +290,7 @@ class App{
   }
 
   /** Write a standalone review HTML (entries embedded) for reviewers without na-hook. */
-  exportReview({out,only="all",query,translationFile}={}){
+  exportReview({out,only="all",query,translationFile,source}={}){
     if(only && !BATCH_FILTERS.includes(only)) throw new Error("only must be one of: "+BATCH_FILTERS.join(", "));
     let data, projectId=null, title="Duyệt bản Việt hóa";
     if(this.project){
@@ -301,7 +303,7 @@ class App{
       data=new TranslateModule().readFile(p);
       title+=" · "+path.basename(this.gameDir);
     }
-    const built=review.buildReviewHtml(data,{title,projectId,only,query});
+    const built=review.buildReviewHtml(data,{title,projectId,only,query,source});
     if(!built.count) throw new Error("no entries match only="+only+(query?" query="+query:""));
     const target=this._workOut(out||path.join("review","na-hook-review-"+new Date().toISOString().slice(0,10)+".html"));
     fs.writeFileSync(target,built.html,"utf8");
@@ -324,6 +326,7 @@ class App{
       .filter(filename=>fs.existsSync(filename)):[];
     return { project_root:project.root, game_root:project.game_root, project_id:project.project_id,
       selected_exe:profile?.selected_exe || project.selected_exe, outputs, game_skills:skills,
+      translation_store:translationStore.storeInfo(outputs.translations.path),
       discovery_skill:path.join(__dirname,"skills","game-discovery","SKILL.md") };
   }
 
@@ -358,16 +361,17 @@ class App{
       const project=this.requireProject();
       const output=runProjectExtractor(project,projectExtractor);
       if(projectExtractor==="check") return output;
-      const { sources, diagnostics }=output;
+      const { sources, diagnostics, statistics }=output;
+      const detail=statistics===undefined?{}:{statistics};
       const failed=new Set(diagnostics.map(item=>item.source));
       const successful=sources.filter(item=>item.entries.length || !failed.has(item.source));
       const rowCount=sources.reduce((count,item)=>count+item.entries.length,0);
-      if(!rowCount) return {status:"empty",complete:false,added:0,diagnostics};
+      if(!rowCount) return {status:"empty",complete:false,added:0,diagnostics,...detail};
       const filename=this._workOut(project.outputs.translations);
       const results=mergeSources(project,successful.map(item=>({...item,complete:!failed.has(item.source)})),
         filename,{adapter:"project-extractor"});
       return {
-        status:diagnostics.length?"partial":"complete",complete:!diagnostics.length,diagnostics,results,
+        status:diagnostics.length?"partial":"complete",complete:!diagnostics.length,diagnostics,results,...detail,
         added:results.reduce((count,item)=>count+item.added,0),
         retained:results.reduce((count,item)=>count+item.retained,0),
         needs_review:results.reduce((count,item)=>count+item.needs_review,0),
@@ -384,6 +388,7 @@ class App{
     const summarize=(results,extra)=>({...extra,files:results.length,
       added:results.reduce((n,r)=>n+r.added,0),retained:results.reduce((n,r)=>n+r.retained,0),
       needs_review:results.reduce((n,r)=>n+r.needs_review,0),revision:results[0]?.revision,translations_path:filename});
+    const adapter=source && adapters.find(candidate=>candidate.matchesSource?.(source));
     if(rpg && (!source || source.replace(/\\/g,"/").startsWith(rpg.data+"/"))){
       // RPG Maker MV/MZ: only player-visible fields and event text (never notes or scripts)
       let {sources}=rpgmaker.extract(project.game_root);
@@ -402,10 +407,10 @@ class App{
         {engine:"Ren'Py",source:"game",scripts:raw.files,errors:raw.errors.slice(0,50)});
     }else if(source && path.extname(source).toLowerCase()===".json"){
       result=mergeJsonSource(project,this._resolve(source),filename);
-    }else if(source && reverse1999.languageTableName(source)){
+    }else if(adapter){
       const input=projectFiles.resolveWithin(project.game_root,this._resolve(source));
       const sourcePath=path.relative(project.game_root,input).split(path.sep).join("/");
-      result=mergeSourceEntries(project,sourcePath,reverse1999.readLanguageEntries(input),filename,{adapter:"reverse1999"});
+      result=mergeSourceEntries(project,sourcePath,adapter.extract(input),filename,{adapter:adapter.id});
     }else if(profile.engines.includes("Unity")){
       const raw=projectFiles.withProjectLock(project.root,()=>this.unityExtract({source:source?this._resolve(source):null,raw:true}));
       const sourcePath=source?path.relative(this.gameDir,this._resolve(source)).split(path.sep).join("/") : ".";
@@ -826,7 +831,7 @@ class App{
       if(/\.txt$/i.test(fp)){   // untranslated.txt from the native runtime: one escaped string per line
         const unesc=x=>x.replace(/\\(.)/g,(m,c)=>c==="n"?"\n":c==="t"?"\t":c==="r"?"\r":c);
         items=fs.readFileSync(fp,"utf8").split(/\r?\n/).filter(Boolean).map(l=>[0,"native",unesc(l)]);
-      } else items=t.readFile(fp).strings;
+      } else items=t.readFile(fp).strings.filter(row=>!row.source_missing);
     }
     if(format==="json"){
       if(!Array.isArray(items[0]||[])) throw new Error("JSON export takes captures/untranslated; to copy a translation file just copy it");
@@ -856,9 +861,9 @@ class App{
   }
 
   /** Next batch of entries to translate (JSON, for AI agents). opts: {file, offset, limit, only} */
-  translationBatch({ file, offset=0, limit=50, only="untranslated", query }){
+  translationBatch({ file, offset=0, limit=50, only="untranslated", query, source, locator, id, cursor }){
     if(this.project){
-      const result=batchProjectTranslations(this.project,{file,offset,limit,only,query});
+      const result=batchProjectTranslations(this.project,{file,offset,limit,only,query,source,locator,id,cursor});
       console.log(JSON.stringify(result));
       return result;
     }
@@ -1314,7 +1319,7 @@ async function extractCommand(argv){
 }
 
 async function translateCommand(argv){
-  const opts=commandOptions(argv.slice(1),{values:["out","only","query","tr"]});
+  const opts=commandOptions(argv.slice(1),{values:["out","only","query","tr","source"]});
   const app=new App();
   if(argv[0]==="import"){
     if(opts.positional.length!==1) throw new Error("usage: na-hook translate import <file.csv|file.po|review.json> [--tr translations.json]");
@@ -1322,12 +1327,20 @@ async function translateCommand(argv){
     return r.rejected.length||r.conflicts.length?1:0;
   }
   if(opts.positional.length) throw new Error("usage: na-hook translate review [--out review.html] [--only all|unreviewed|changes_requested|untranslated|flagged] [--query text] [--tr translations.json]");
-  app.exportReview({out:opts.out,only:opts.only||"all",query:opts.query,translationFile:opts.tr});
+  app.exportReview({out:opts.out,only:opts.only||"all",query:opts.query,translationFile:opts.tr,source:opts.source?.[0]});
   return 0;
 }
 
 async function patchCommand(argv){
   const opts=commandOptions(argv.slice(1),{switches:["require-approved"],values:["font"]});
+  if(argv[0]==="preflight"){
+    const check=commandOptions(argv.slice(1),{values:["evidence","proxy"]});
+    if(check.positional.length) throw new Error("usage: na-hook patch preflight [--evidence <project JSON file>] [--proxy <DLL>]");
+    const project=new App().requireProject();
+    const observed=check.evidence ? JSON.parse(fs.readFileSync(projectFiles.resolveWithin(project.root,check.evidence),"utf8")) : undefined;
+    console.log(JSON.stringify(patchPreflight(project,{observed,proxy:check.proxy}),null,2));
+    return 0;
+  }
   if(argv[0]!=="build" || opts.positional.length) throw new Error("usage: na-hook patch build [--font <project font file>] [--require-approved]");
   console.log(JSON.stringify(await new App().patchBuild({font:opts.font,requireApproved:opts["require-approved"]===true}),null,2));
   return 0;
@@ -1359,6 +1372,28 @@ function main(argv){
   if(argv[0]==="mcp-config"){ return cmdMcpConfig(argv.slice(1)); }
   if(argv[0]==="skills") return skillsCommand(argv.slice(1));
   if(argv[0]==="setup") return setupCommand(argv.slice(1));
+  if(argv[0]==="translate" && argv[1]==="store"){
+    const project=new App().requireProject();
+    const filename=projectFiles.resolveWithin(project.root,project.outputs.translations);
+    const options=commandOptions(argv.slice(3),{values:["out"]});
+    if(options.positional.length) throw new Error("unexpected translation store option");
+    let result;
+    if(argv[2]==="migrate" && !options.out) result=translationStore.migrateStore(project,filename,readTranslations);
+    else if(argv[2]==="export" && options.out){
+      const out=projectFiles.resolveWithin(project.root,options.out);
+      if(fs.existsSync(out)) throw new Error("export path already exists");
+      projectFiles.writeJsonAtomic(out,readTranslations(filename));
+      result={file:out};
+    }else throw new Error("usage: na-hook translate store migrate | export --out <project file>");
+    console.log(JSON.stringify(result,null,2));
+    return 0;
+  }
+  if(argv[0]==="project" && argv[1]==="update"){
+    const options=commandOptions(argv.slice(2),{switches:["apply"],values:["locale"]});
+    if(options.positional.length) throw new Error("usage: na-hook project update [--locale en] [--apply]");
+    console.log(JSON.stringify(updateProject(new App().requireProject(),options),null,2));
+    return 0;
+  }
   if(argv[0]==="project") return projectCommand(argv);
   if(argv[0]==="inventory") return inventoryCommand(argv.slice(1));
   if(argv[0]==="extract") return extractCommand(argv.slice(1));

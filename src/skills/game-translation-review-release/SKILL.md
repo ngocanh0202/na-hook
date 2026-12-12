@@ -5,6 +5,8 @@ description: Use when a na-hook game translation needs human review (translation
 
 # Human review and release (na-hook)
 
+Before packaging, use `patch_preflight` to choose a route and see unresolved checks. Prefer a supported file patch for offline games. For an online game, record official localization/mod support or documented proxy permission in the project's `release-policy.json`. Select a DLL only when explicitly requested and its compatibility has been verified for the current build. Record actual game-copy observations for dialogue, menus, Vietnamese glyphs, and uninstall before calling a file patch verified. See `docs/project-maintenance.md` in the na-hook repository.
+
 ## Review — the agent translates, a human decides
 
 Never approve or request changes yourself, and never claim the user approved something they did not.

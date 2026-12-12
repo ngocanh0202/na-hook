@@ -79,6 +79,8 @@ const OUTPUT_SCHEMAS = {
     required: ["file", "header", "imports", "exports"],
   },
   project_extract: { type: "object" },
+  project_update: { type: "object" },
+  patch_preflight: { type: "object" },
   project_init: {
     type: "object",
     properties: { created: { type: "boolean" }, project_root: { type: "string" }, game_root: { type: "string" } },
@@ -147,6 +149,9 @@ const TOOLS = [
       project_dir: { type: "string", description: "Project folder (default: NA_HOOK_WORKDIR, else ~/.na-hook/projects/<game folder name>). Created if missing" },
       exe: { type: "string", description: "Main executable relative to the game folder (when game_profile says it is ambiguous)" } }),
   T("project_status", "Show the configured project, bound game, and available outputs. Fails with 'project required' when the session has no project: call project_init.", {}),
+  T("project_update", "Preview changed localization sources or extract and merge the update for a configured locale.", {
+    locale: { type: "string" }, apply: { type: "boolean" },
+  }),
   T("project_refresh", "Refresh the project inventory for known changed sources. Omit sources to refresh the full game.", {
     sources: { type: "array", items: { type: "string" }, maxItems: 100, description: "Changed paths relative to the bound game" },
   }),
@@ -156,7 +161,7 @@ const TOOLS = [
       dir: { type: "string", description: "Game directory (default: the bound or current game)" },
       exe: { type: "string", description: "Explicit target executable within the game directory" },
     }),
-  T("project_extract", "Extract supported static localization data into the configured project: RPG Maker MV/MZ data/*.json (player-visible text only), Ren'Py scripts (.rpyc/.rpa/.rpy, needs Python 3), Unity assets (UnityPy), Unreal .locres from paks (repak), Reverse:1999 language tables (explicit json_language_*.json.dat source), or one JSON file.", {
+  T("project_extract", "Extract supported static localization data into the configured project: RPG Maker MV/MZ data/*.json (player-visible text only), Ren'Py scripts (.rpyc/.rpa/.rpy, needs Python 3), Unity assets (UnityPy), Unreal .locres from paks (repak), bundled game adapters (see the game-text-extraction skill for explicit source paths), or one JSON file.", {
     source: { type: "string", description: "Optional source path relative to the bound game" },
     project_extractor: { type: "string", enum: ["check", "run"], description: "Explicit opt-in for the approved project-local extractor.json. Check dependencies or run and import; use without source, aes_key or culture." },
     aes_key: { type: "string", description: "Unreal: AES key of encrypted paks (0x...)" },
@@ -224,9 +229,10 @@ const TOOLS = [
     { translation_file: { type: "string" },
       limit: { type: "number", description: "Entries per batch (default 50, max 500)" },
       offset: { type: "number", description: "Skip this many matching entries (default 0)" },
-      only: { type: "string", enum: ["untranslated", "flagged", "needs_review", "unreviewed", "changes_requested", "approved", "all"],
-        description: "untranslated (default) | flagged = validation errors/warnings, or the source changed / disappeared | needs_review = source text changed since it was translated (value reset; see previous_translation) | unreviewed = translated, no human decision yet | changes_requested = a reviewer asked for changes (read review.note, fix, resend) | approved | all" },
-      query: { type: "string", description: "Case-insensitive substring filter over key and value" } }),
+      only: { type: "string", enum: ["untranslated", "flagged", "needs_review", "unreviewed", "changes_requested", "approved", "all", "update_delta"],
+        description: "update_delta = source changes from latest applied project update | untranslated (default) | flagged = validation errors/warnings, or the source changed / disappeared | needs_review = source text changed since it was translated (value reset; see previous_translation) | unreviewed = translated, no human decision yet | changes_requested = a reviewer asked for changes (read review.note, fix, resend) | approved | all" },
+      query: { type: "string", description: "Case-insensitive substring filter over key and value" },
+      source: { type: "string" }, locator: { type: "string" }, id: { type: "string" }, cursor: { type: "string" } }),
   T("translation_apply",
     "Write translations into translations.json: entries [{key (or index), value}] (project mode: [{id, value}] + the batch revision). Each entry is validated; entries breaking placeholders are REJECTED (not written) and reported so you can resend them. Optional glossary [{term, translation, note}] is merged and then checked on every entry (warnings). Changing a value clears its earlier review decision. Review decisions (approve / request changes) belong to the human: translation_editor or translation_review_export + translation_import.",
     { translation_file: { type: "string" }, revision: { type: "integer" },
@@ -240,6 +246,7 @@ const TOOLS = [
     { out_file: { type: "string", description: "Output .html (relative to the work dir / project)" },
       only: { type: "string", enum: ["all", "untranslated", "unreviewed", "changes_requested", "approved", "needs_review", "flagged"], description: "Which entries to include (default all)" },
       query: { type: "string", description: "Only entries whose key or value contains this text" },
+      source: { type: "string", description: "Only entries from this game-relative source" },
       translation_file: { type: "string", description: "Outside a project: the translations.json to review" } }),
   T("translation_import",
     "Import human work back: a review result .json (from translation_review_export), or a CSV / PO file filled in by a translator (export_translations format=csv|po source=<translation file>; columns key,value[,id,review,note]; msgctxt = id in PO). Values are validated like translation_apply; empty values never clear a translation; fuzzy PO entries are skipped; rows whose source text changed since export come back as conflicts. Report rejected / conflicts to the user.",
@@ -287,6 +294,10 @@ const TOOLS = [
       translation_file: { type: "string", description: "default translations.json (work dir)" } }),
 
   // ---- release: one installer .exe for players (project mode) ----
+  T("patch_preflight", "Check offline patch paths and original hashes. Provide observations from a game-copy test to mark this exact patch and build verified.", {
+    proxy: { type: "string" },
+    observed: { type: "object", properties: { dialogue: {type:"string"}, menus: {type:"string"}, vietnamese_glyphs: {type:"string"}, uninstall: {type:"string"} } },
+  }),
   T("patch_build",
     "Rebuild <project>/release/patch from reviewed project translations: RPG Maker translated data JSON (+ font swap), Ren'Py game/zz_na_hook_vi.rpy (+ font map), Unreal ~mods/zz_na-hook_P.pak. Files placed by hand in release/patch-extra are added. Reports stale rows (source changed), long RPG Maker messages and game fonts lacking Vietnamese letters.",
     { font: { type: "string", description: "Project-relative .ttf/.otf/.woff font with Vietnamese letters to bundle (checked: all 134 letters required)" },
@@ -320,6 +331,7 @@ async function handleTool(app, name, args){
       return result.ok ? { ok: true, data: result.value } : result;
     }
     case "project_status": return { ok: true, data: await app.projectStatus() };
+    case "project_update": return { ok: true, data: require("./project-update").updateProject(app.requireProject(), args) };
     case "project_refresh": return { ok: true, data: await app.projectRefresh({ sources: args.sources }) };
     case "game_profile": {
       const result = await captureText(() => app.cmd_profile({ dir: args.dir, exe: args.exe }));
@@ -330,6 +342,7 @@ async function handleTool(app, name, args){
       const result = await captureText(() => app.projectExtract({ source: args.source, aesKey: args.aes_key, culture: args.culture, projectExtractor: args.project_extractor }));
       return result.ok ? { ok: true, data: result.value } : result;
     }
+    case "patch_preflight": return { ok: true, data: require("./package-release").patchPreflight(app.requireProject(), { proxy: args.proxy, observed: args.observed }) };
     case "patch_build": return { ok: true, data: await app.patchBuild({ font: args.font, requireApproved: args.require_approved === true }) };
     case "translation_editor": {
       const { startEditor } = require("./editor/server");
@@ -346,7 +359,7 @@ async function handleTool(app, name, args){
         next: "Give this URL to the user to open in a browser on this machine. Afterwards: translation_batch only=changes_requested to fix what the reviewer flagged." } };
     }
     case "translation_review_export": {
-      const result = await captureText(() => app.exportReview({ out: args.out_file, only: args.only || "all", query: args.query,
+      const result = await captureText(() => app.exportReview({ out: args.out_file, only: args.only || "all", query: args.query, source: args.source,
         translationFile: args.translation_file || (app.project ? undefined : need("translation_file")) }));
       return result.ok ? { ok: true, data: result.value } : result;
     }
@@ -429,7 +442,7 @@ async function handleTool(app, name, args){
     case "validate_translations":
     case "translate_get_info": return captureText(() => app.cmd_validate(app._work(need("translation_file"))));
     case "translation_batch": return captureText(() => app.translationBatch({ file: app.project ? args.translation_file : need("translation_file"),
-      offset: Number(args.offset) || 0, limit: Number(args.limit) || 50, only: args.only || "untranslated", query: args.query || undefined }));
+      offset: Number(args.offset) || 0, limit: Number(args.limit) || 50, only: args.only || "untranslated", query: args.query || undefined, source: args.source, locator: args.locator, id: args.id, cursor: args.cursor }));
     case "translation_apply": return captureText(() => {
       if (!Array.isArray(args.entries) && !Array.isArray(args.glossary)) throw new Error("give entries and/or glossary");
       if ((args.entries || []).some(entry => entry && entry.review !== undefined)) throw new Error("review decisions come from the human: use translation_editor or translation_review_export + translation_import");
