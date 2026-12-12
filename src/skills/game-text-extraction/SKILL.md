@@ -43,6 +43,42 @@ For Reverse:1999, follow `game-translation-review-release` for the verified Unit
 - `errors` / `complete: false` → report them; try the next candidate source before giving up.
 - `unsupported extraction source` → the source type is not supported: try another candidate from discovery.
 
+## Project-local extractor for unsupported formats
+
+Identify the missing localization file and verify a small sample of readable text before importing. When a format needs multiple steps (for example, opening a bundle and decoding a table), keep the extractor, its dependencies, and intermediate files in the project. Open game inputs in read-only mode.
+
+Create `<project>/extractor.json`. Ask the user to approve the executable, arguments, preflight, and script before running either mode. Review changes to those inputs before rerunning. The program runs with your account permissions, so use trusted code. Ordinary extraction does not execute this configuration.
+
+```json
+{
+  "executable": ".venv/Scripts/python.exe",
+  "args": ["extractors/locale.py"],
+  "preflight_args": ["extractors/locale.py", "--check"],
+  "dependencies": ["extractors/locale.py"],
+  "inputs": ["Data/locale.dat"]
+}
+```
+
+- `executable` can be a PATH command, an absolute executable path, or a project-relative executable path. Use a project-local virtual environment (as shown for Windows) when packages are required. The preflight should verify required imports or decoders and exit nonzero with a message naming any missing dependency. `dependencies` optionally lists project-relative files that must exist before preflight.
+- The process runs from the project directory without a shell. `NA_HOOK_EXTRACTOR_INPUTS` contains the absolute paths of the declared game files as a JSON array in configuration order. Keep progress on stderr. On success, stdout must contain one UTF-8 JSON document, up to 64 MiB.
+
+```json
+{
+  "sources": [
+    {
+      "source": "Data/locale.dat",
+      "entries": [{ "locator": "menu.start", "value": "Start", "context": "Main menu" }]
+    }
+  ],
+  "diagnostics": []
+}
+```
+
+Use game-relative source paths with forward slashes and stable, unique locators per source. Equal text at different locators represents separate rows. Each diagnostic has a `stage`, a declared `source`, and a `message`. For a partially readable source, emit its readable rows and a diagnostic, then exit zero. A source with a diagnostic or missing from the output cannot mark prior rows as removed. A source listed with no entries and no diagnostic is treated as fully read when other sources yield rows. An entirely empty run reports `status: "empty"` and preserves the store. A fatal error exits nonzero and imports nothing.
+
+Run `na-hook extract --project-extractor --check` followed by `na-hook extract --project-extractor`, or use `project_extract {project_extractor: "check"}` then `project_extract {project_extractor: "run"}`. Check the imported sample in `translation_batch`. Record the exact rerun command, the configured inputs, and any unreadable sources or records in the project notes.
+
+
 ## When offline extraction is exhausted
 
 Only after every row of the engine's checklist failed: tell the user, in one short message, (1) what you tried and the errors, (2) that the runtime route needs Frida, someone to play through the content, and may trip anti-cheat. Continue with **game-runtime-capture** only if they agree. Unity and Lua games often still have runtime-only text (UI built in code); offer runtime capture as a *supplement* after extraction, not a replacement.

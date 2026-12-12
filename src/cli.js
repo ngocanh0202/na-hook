@@ -29,6 +29,7 @@ const { createProxyTemplate, writeEvidence }=require("./proxy-template");
 const rpgmaker=require("./rpgmaker");
 const renpy=require("./renpy");
 const reverse1999=require("./reverse1999");
+const { runProjectExtractor }=require("./project-extractor");
 const agentSetup=require("./agent-setup");
 
 // ---- minimal colour (plain when not a TTY) -------------------------
@@ -349,7 +350,30 @@ class App{
     return {file:path.relative(this.gameDir,filename),...pe.inspectPe(filename)};
   }
 
-  async projectExtract({source,aesKey,culture}={}){
+  async projectExtract({source,aesKey,culture,projectExtractor}={}){
+    if(projectExtractor!==undefined){
+      if(source!==undefined || aesKey!==undefined || culture!==undefined){
+        throw new Error("project_extractor cannot be combined with source, aes_key, or culture");
+      }
+      const project=this.requireProject();
+      const output=runProjectExtractor(project,projectExtractor);
+      if(projectExtractor==="check") return output;
+      const { sources, diagnostics }=output;
+      const failed=new Set(diagnostics.map(item=>item.source));
+      const successful=sources.filter(item=>item.entries.length || !failed.has(item.source));
+      const rowCount=sources.reduce((count,item)=>count+item.entries.length,0);
+      if(!rowCount) return {status:"empty",complete:false,added:0,diagnostics};
+      const filename=this._workOut(project.outputs.translations);
+      const results=mergeSources(project,successful.map(item=>({...item,complete:!failed.has(item.source)})),
+        filename,{adapter:"project-extractor"});
+      return {
+        status:diagnostics.length?"partial":"complete",complete:!diagnostics.length,diagnostics,results,
+        added:results.reduce((count,item)=>count+item.added,0),
+        retained:results.reduce((count,item)=>count+item.retained,0),
+        needs_review:results.reduce((count,item)=>count+item.needs_review,0),
+        revision:results[0].revision,translations_path:filename,editor_path:materializeEditor(project),
+      };
+    }
     const project=this.requireProject();
     const filename=this._workOut(project.outputs.translations);
     const profile=await this.getProfile();
@@ -1278,9 +1302,14 @@ async function inventoryCommand(argv){
 }
 
 async function extractCommand(argv){
-  const opts=commandOptions(argv,{values:["source","aes-key","culture"]});
-  if(opts.source?.length>1 || opts.positional.length) throw new Error("usage: na-hook extract [--source <relative-path>] [--aes-key <0x...>] [--culture en]");
-  console.log(JSON.stringify(await new App().projectExtract({source:opts.source?.[0],aesKey:opts["aes-key"],culture:opts.culture}),null,2));
+  const opts=commandOptions(argv,{switches:["project-extractor","check"],values:["source","aes-key","culture"]});
+  if(opts.source?.length>1 || opts.positional.length || (opts.check&&!opts["project-extractor"])){
+    throw new Error("usage: na-hook extract [--source <relative-path>] [--aes-key <0x...>] [--culture en] | --project-extractor [--check]");
+  }
+  console.log(JSON.stringify(await new App().projectExtract({
+    source:opts.source?.[0],aesKey:opts["aes-key"],culture:opts.culture,
+    projectExtractor:opts["project-extractor"]?(opts.check?"check":"run"):undefined,
+  }),null,2));
   return 0;
 }
 

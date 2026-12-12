@@ -97,14 +97,15 @@ function mergeSources(project, sources, destination, { complete = true, adapter 
     if (sources.length === 1 && !sources[0].entries.length && !data.strings.some(row => row.source_ref?.path === sources[0].source)) {
       throw new Error("no localizable strings in " + sources[0].source);
     }
-    for (const { source, entries } of sources) {
+    for (const { source, entries, complete: sourceComplete = complete } of sources) {
       const observed = new Set();
       let added = 0, retained = 0, needsReview = 0;
-      for (const { value, locator } of entries) {
+      for (const { value, locator, context } of entries) {
         const id = digest(source + "\0" + locator);
         observed.add(id);
         const previous = byId.get(id) || legacy.get(value);
         const metadata = { id, source_ref: { path: source, locator }, source_text_hash: digest(value) };
+        if (typeof context === "string") metadata.source_context = context;
         if (previous && previous.key === value) {
           Object.assign(previous, metadata, { status: previous.value ? "translated" : previous.status === "needs_review" ? "needs_review" : "untranslated" });
           delete previous.source_missing;
@@ -116,6 +117,7 @@ function mergeSources(project, sources, destination, { complete = true, adapter 
           if (previous) {
             replacement.previous_translation = previous.value || previous.previous_translation || "";
             delete previous.source_missing;
+            delete previous.review;
             Object.assign(previous, replacement);
             needsReview++;
           } else {
@@ -125,7 +127,7 @@ function mergeSources(project, sources, destination, { complete = true, adapter 
           }
         }
       }
-      for (const row of complete ? data.strings : []) {
+      for (const row of sourceComplete ? data.strings : []) {
         if (row.source_ref?.path !== source || observed.has(row.id) || row.source_missing) continue;
         row.source_missing = true;
         row.source_revision = revision;
@@ -197,6 +199,7 @@ function batchProjectTranslations(project, { offset = 0, limit = 50, only = "unt
         origin: row.origin || null,
         source_text_hash: row.source_text_hash || digest(row.key),
         source_missing: Boolean(row.source_missing),
+        ...(row.source_context !== undefined ? { source_context: row.source_context } : {}),
         previous_translation: row.previous_translation || null,
         issues: rowIssues(translator, row, data.glossary),
       };
