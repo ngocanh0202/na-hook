@@ -110,11 +110,13 @@ static std::unordered_set<std::string> g_dyn;
 static std::deque<std::string> g_dynOrder;
 static const size_t DYN_MAX = 20000;
 
-static const std::string* lookup(const std::string& key) {
+static bool g_luaTemplates = true;
+
+static const std::string* lookup(const std::string& key, bool templates = true) {
   if (key.empty() || g_map.empty()) return nullptr;
   auto it = g_map.find(key);
   if (it != g_map.end()) return &it->second;
-  if (g_tpls.empty()) return nullptr;
+  if (!templates || g_tpls.empty()) return nullptr;
   std::string out;
   if (!tplTranslate(key, out)) return nullptr;
   AcquireSRWLockExclusive(&g_dynLock);
@@ -158,7 +160,7 @@ static const char* d_tolstring(void* L, int idx, size_t* len) {
   if (len) *len = n;
   if (!s || !n) return s;
   std::string key(s, n);
-  const std::string* t = lookup(key);
+  const std::string* t = lookup(key, g_luaTemplates);
   if (!t) { reportMiss(key); return s; }
   if (len) *len = t->size();
   return t->c_str();
@@ -499,6 +501,7 @@ static void loadConfig() {
     if (eq == std::string::npos) continue;
     g_cfg[line.substr(0, eq)] = line.substr(eq + 1);
   }
+  g_luaTemplates = g_cfg["lua_templates"] != "0";
 #ifdef NAHOOK_PROXY
   // Proxy build lives in the game folder: write nothing there unless nahook.cfg asks for it.
   g_log = g_cfg["log"] == "1";

@@ -22,3 +22,5 @@ To record the verification, provide `patch_preflight {observed:{dialogue:"…",m
 
 
 When you run `na-hook package` from a terminal and untranslated rows remain, the CLI asks once whether to continue. Enter `y` to create a `na-hook-test-*.exe` for a game copy, or press Enter to cancel. The runtime table contains only usable translated rows. For an offline test installer, an explicitly selected proxy DLL can be included before its in-game verification if it matches the executable architecture. Automated packaging still uses the verified release path.
+
+For native Lua adapters that expose technical strings through the same Lua conversion API, set `lua_templates=0` in the project's staged `nahook.cfg` to restrict Lua to exact translation matches. For example, a duration template must not rewrite a Lua module name. Verify startup and translated text with that configuration on a game copy.
