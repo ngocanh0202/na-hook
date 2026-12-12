@@ -84,6 +84,52 @@ try {
   const before = snapshot(game);
   const wrongBefore = snapshot(wrong);
   assert.equal(inspect(exe, [], game), "Hello");
+  const store = path.join(projectRoot, project.outputs.translations);
+  const releaseRoot = path.join(projectRoot, project.outputs.release);
+  const tty = path.join(root, "pretend-tty.cjs");
+  fs.writeFileSync(tty, 'Object.defineProperty(process.stdin, "isTTY", { value: true });');
+  const cli = path.resolve(__dirname, "../bin/na-hook.js");
+  const partialRows = [
+    { key: "Hello", value: "Xin chao" },
+    { key: "<Red:Important>", value: "<Red:Quan trong>" },
+    { key: "Untranslated", value: "" },
+    { key: "Removed", value: "", source_missing: true },
+  ];
+  writeJsonAtomic(store, { metadata: { revision: 1 }, strings: partialRows });
+  const runPackage = (answer, proxy = built.file, interactive = true) => spawnSync(process.execPath,
+    [...(interactive ? ["-r", tty] : []), cli, "package", "--proxy", proxy], {
+      cwd: projectRoot, env: { ...process.env, NA_HOOK_WORKDIR: projectRoot }, input: answer,
+      encoding: "utf8", windowsHide: true, timeout: 30000,
+    });
+  const confirmation = "1 rows are untranslated. Continue packaging? [y/N]";
+  const canceled = runPackage("n\n", "missing.dll");
+  assert.equal(canceled.status, 0, canceled.stderr);
+  assert.ok(canceled.stdout.includes(confirmation));
+  assert.match(canceled.stdout, /Packaging canceled/);
+  assert.ok(!fs.existsSync(releaseRoot) || !fs.readdirSync(releaseRoot).some(name => name.endsWith(".exe")));
+  const noninteractive = runPackage("yes\n", built.file, false);
+  assert.notEqual(noninteractive.status, 0);
+  assert.match(noninteractive.stderr, /verify adapter compatibility before packaging/);
+  assert.doesNotMatch(noninteractive.stdout, /Continue packaging/);
+  const missing = runPackage("y\n", "missing.dll");
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /missing.dll/);
+  const approved = runPackage("yes\n");
+  assert.equal(approved.status, 0, approved.error?.message || approved.stderr);
+  assert.equal(approved.stdout.split(confirmation).length, 2);
+  const testPackage = JSON.parse(approved.stdout.slice(approved.stdout.indexOf("{")));
+  assert.equal(testPackage.manifest.test_installer, true);
+  assert.match(path.basename(testPackage.installer_path), /^na-hook-test-/);
+  inspect(testHarness, ["install", testPackage.installer_path, game, journal], root);
+  const table = fs.readFileSync(path.join(game, TSV_NAME), "utf8");
+  assert.doesNotMatch(table, /Untranslated|Removed/);
+  assert.match(table, /<Red:Important>\t<Red:Quan trong>/);
+  assert.equal(inspect(exe, [], game), "Xin chao");
+  inspect(testHarness, ["uninstall", testPackage.installer_path, game, journal], root);
+  assert.deepEqual(snapshot(game), before);
+  writeJsonAtomic(store, { metadata: { revision: 2 }, strings: [...partialRows, { key: "Still pending", value: "" }] });
+  assert.match(runPackage("\n").stdout, /2 rows are untranslated/);
+  writeJsonAtomic(store, { strings: [{ key: "Hello", value: "Xin chao" }] });
   for (const input of [built.file, reused]) {
     const verified = verifyProxy(project, input);
     assert.equal(verified.origin, input === built.file ? "build" : "reuse");

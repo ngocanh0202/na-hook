@@ -1346,6 +1346,17 @@ async function patchCommand(argv){
   return 0;
 }
 
+function confirmIncompleteInstaller(count){
+  return new Promise(resolve=>{
+    const prompt=readline.createInterface({input:process.stdin,output:process.stdout});
+    prompt.once("close",()=>resolve(false));
+    prompt.question(count+" rows are untranslated. Continue packaging? [y/N] ",answer=>{
+      resolve(/^y(?:es)?$/i.test(answer.trim()));
+      prompt.close();
+    });
+  });
+}
+
 async function releaseCommand(argv){
   const project=new App().requireProject();
   const action=argv[0];
@@ -1360,7 +1371,21 @@ async function releaseCommand(argv){
   else if(action==="skill" && sub==="export"){
     const profile=await new App().getProfile();
     result=exportProjectSkill(project,profile,getVerifiedProxy(project,opts.proxy));
-  }else if(action==="package") result=packageRelease(project,opts.proxy,{icon:opts.icon,requireApproved:opts["require-approved"]===true});
+  }else if(action==="package"){
+    let testTranslations;
+    if(process.stdin.isTTY){
+      const data=readTranslations(projectFiles.resolveWithin(project.root,project.outputs.translations));
+      const pending=data.strings.filter(row=>!row.value&&!row.source_missing).length;
+      if(pending){
+        if(!await confirmIncompleteInstaller(pending)){
+          console.log("Packaging canceled.");
+          return 0;
+        }
+        testTranslations=data;
+      }
+    }
+    result=packageRelease(project,opts.proxy,{icon:opts.icon,requireApproved:opts["require-approved"]===true,testTranslations});
+  }
   else throw new Error("use proxy template [--dll version], proxy build --recipe, proxy evidence --file <dll> --observed <text>, proxy verify --file, skill export, or package [--proxy <dll>] [--icon <ico>]");
   console.log(JSON.stringify(result,null,2));
   return 0;

@@ -4,7 +4,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { createHash, randomUUID } = require("node:crypto");
 const { resolveWithin, withProjectLock, writeJsonAtomic } = require("./project");
-const { getVerifiedProxy, gameFingerprint, hashFile } = require("./release");
+const { getVerifiedProxy, inspectTestProxy, gameFingerprint, hashFile } = require("./release");
 const { readTranslations, isReleasable } = require("./project-translation");
 const { TranslateModule } = require("./translate");
 const { routeGuidance } = require("./release-route");
@@ -121,11 +121,11 @@ function patchPreflight(project, { observed, proxy } = {}) {
   };
 }
 
-function proxyPayloads(project, verified, { requireApproved = false } = {}) {
-  const translations = readTranslations(resolveWithin(project.root, project.outputs.translations));
+function proxyPayloads(project, verified, { requireApproved = false, testTranslations } = {}) {
+  const translations = testTranslations || readTranslations(resolveWithin(project.root, project.outputs.translations));
   const translator = new TranslateModule();
   const current = translations.strings.filter(row => isReleasable(row, { requireApproved }));
-  const validation = translator.validate({ ...translations, strings: current }, { strictTags: true });
+  const validation = translator.validate({ ...translations, strings: current }, { strictTags: !testTranslations });
   if (!validation.valid) throw new Error("translation validation failed: " + validation.errors.join(" | "));
   const selected = new Map();
   for (const row of current) {
@@ -147,10 +147,10 @@ function proxyPayloads(project, verified, { requireApproved = false } = {}) {
  * verified: result of getVerifiedProxy (or null for a patch-only release).
  * patch: result of collectPatch (defaults to the project's release/patch folder).
  */
-function prepareRelease(project, verified, patch = collectPatch(project), { requireApproved = false } = {}) {
-  for (const adapter of require("./game-adapters")) adapter.validateRelease?.(patch, verified);
+function prepareRelease(project, verified, patch = collectPatch(project), { requireApproved = false, testTranslations } = {}) {
+  for (const adapter of require("./game-adapters")) adapter.validateRelease?.(patch, testTranslations && !verified?.evidence ? null : verified);
   if (patch.length) checkPatchBuild(project, describePatch(patch));
-  const entries = verified ? proxyPayloads(project, verified, { requireApproved }) : [];
+  const entries = verified ? proxyPayloads(project, verified, { requireApproved, testTranslations }) : [];
   for (const item of patch) entries.push({ path: item.path, data: fs.readFileSync(item.source), replace_sha256: item.replace_sha256 });
   if (!entries.length) throw new Error("nothing to package: verify a DLL adapter (--proxy) or build engine patch files into " + path.join(project.outputs.release, PATCH_DIR));
   const seen = new Set();
@@ -165,6 +165,7 @@ function prepareRelease(project, verified, patch = collectPatch(project), { requ
   const manifest = {
     release_id: randomUUID(),
     fingerprint,
+    ...(testTranslations ? { test_installer: true } : {}),
     ...(verified ? { proxy: { sha256: verified.sha256, runtime: verified.runtime } } : {}),
     ...(generated.length ? { generated } : {}),
     files: entries.map((entry, index) => ({
@@ -197,14 +198,17 @@ function copyIcon(gameExe, target, stage) {
 }
 
 /** proxy: project-relative DLL (optional when release/patch has files). */
-function packageRelease(project, proxy, { icon, requireApproved = false } = {}) {
+function packageRelease(project, proxy, { icon, requireApproved = false, testTranslations } = {}) {
   if (process.platform !== "win32") throw new Error("Windows is required to build the installer");
+  let verified = null;
   if (proxy) {
     const guidance = routeGuidance(project, { proxy });
     if (guidance.online && !guidance.proxy) throw new Error(guidance.blockers.join("; "));
+    verified = testTranslations && !guidance.online && !guidance.proxy
+      ? inspectTestProxy(project, proxy)
+      : getVerifiedProxy(project, proxy);
   }
-  const verified = proxy ? getVerifiedProxy(project, proxy) : null;
-  const { manifest, payloads } = prepareRelease(project, verified, undefined, { requireApproved });
+  const { manifest, payloads } = prepareRelease(project, verified, undefined, { requireApproved, testTranslations });
   const release = resolveWithin(project.root, project.outputs.release);
   fs.mkdirSync(release, { recursive: true });
   const stage = fs.mkdtempSync(path.join(release, ".na-hook-package-"));
@@ -224,7 +228,7 @@ function packageRelease(project, proxy, { icon, requireApproved = false } = {}) 
     // A response file keeps large patch releases under the Windows command-line limit.
     fs.writeFileSync(path.join(stage, "build.rsp"), args.map(arg => '"' + arg + '"').join("\r\n"), "utf8");
     execute(compiler(), ["@build.rsp"], { cwd: stage });
-    const finalPath = resolveWithin(project.root, path.join(release, "na-hook-" + manifest.release_id + ".exe"));
+    const finalPath = resolveWithin(project.root, path.join(release, (testTranslations ? "na-hook-test-" : "na-hook-") + manifest.release_id + ".exe"));
     fs.renameSync(path.join(stage, "installer.exe"), finalPath);
     return {
       installer_path: finalPath, release_id: manifest.release_id, manifest,

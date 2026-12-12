@@ -78,6 +78,18 @@ function proxyFile(project, file) {
   return filename;
 }
 
+function inspectTestProxy(project, file) {
+  const filename = proxyFile(project, file);
+  const fingerprint = gameFingerprint(project);
+  const image = readPeInfo(filename);
+  if (!image.is_pe || image.bits !== fingerprint.executable.bits) {
+    throw new Error("adapter architecture does not match the selected game executable");
+  }
+  const runtime = dllRuntime(filename);
+  if (!runtime) throw new Error("adapter must be a DLL image");
+  return { file: filename, fingerprint, runtime, sha256: hashFile(filename), destination: path.basename(filename) };
+}
+
 function recordPath(project) {
   return resolveWithin(project.root, path.join(project.outputs.release, "verified-proxy.json"));
 }
@@ -105,4 +117,4 @@ function getVerifiedProxy(project, file) {
   return checkEvidence(project, filename, { ...saved, smoke: saved.evidence });
 }
 
-module.exports = { verifyProxy, getVerifiedProxy, gameFingerprint, hashFile };
+module.exports = { verifyProxy, getVerifiedProxy, inspectTestProxy, gameFingerprint, hashFile };
