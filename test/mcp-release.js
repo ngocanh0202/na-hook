@@ -45,7 +45,7 @@ async function main() {
   try {
     await call("initialize", { protocolVersion: "2025-06-18" });
     const listing = (await call("tools/list", {})).result.tools.map(item => item.name);
-    for (const name of ["patch_build", "proxy_template", "proxy_build", "proxy_evidence", "proxy_verify", "release_package"]) assert.ok(listing.includes(name), name);
+    for (const name of ["release_prepare", "patch_preflight", "patch_build", "proxy_template", "proxy_build", "proxy_evidence", "proxy_verify", "release_package"]) assert.ok(listing.includes(name), name);
     const init = (await call("initialize", { protocolVersion: "2025-06-18" })).result;
     assert.match(init.instructions, /\d\) Installer for players/);
     assert.match(init.instructions, /project_init/);
@@ -60,9 +60,12 @@ async function main() {
     assert.equal(entries.length, 3);
     await tool("translation_apply", { entries, revision: batch.revision });
 
-    const built = await tool("patch_build", {});
+    const prepared = await tool("release_prepare", {});
+    assert.equal(prepared.status, "ready");
+    assert.equal(prepared.installer_path, undefined);
+    const built = prepared.build;
     assert.deepEqual(built.engines[0].files.sort(), ["www/data/Map001.json", "www/data/System.json"]);
-    const preflight = await tool("patch_preflight", {});
+    const preflight = prepared.preflight;
     assert.equal(preflight.route, "file-patch");
     assert.equal(preflight.verified, false);
     assert.ok(preflight.files.every(item => item.operation === "replace" && item.original_sha256));
@@ -75,10 +78,18 @@ async function main() {
       icon.writeUInt32LE(48, 14); icon.writeUInt32LE(22, 18); icon.writeUInt32LE(40, 22); icon.writeUInt32LE(1, 26); icon.writeUInt32LE(2, 30);
       icon.writeUInt16LE(1, 34); icon.writeUInt16LE(32, 36); icon.writeUInt32LE(4, 42); icon.writeUInt32LE(0xff36712a, 62);
       fs.writeFileSync(path.join(work, "game.ico"), icon);
-      const pkg = await tool("release_package", { icon: "game.ico" }, 120000);
+      const pkg = await tool("release_prepare", { icon: "game.ico", package_installer: true }, 120000);
+      assert.equal(pkg.status, "packaged");
+      assert.equal(pkg.preflight.verified, false);
       assert.ok(fs.existsSync(pkg.installer_path), "installer written");
       assert.deepEqual(pkg.summary.replaced.sort(), ["www/data/Map001.json", "www/data/System.json"]);
     }
+    const original = path.join(game, "www", "data", "System.json");
+    fs.writeFileSync(original, JSON.stringify({ gameTitle: "Different title", terms: { commands: ["Fight"] } }));
+    const blocked = await tool("release_prepare", { package_installer: true });
+    assert.equal(blocked.status, "blocked");
+    assert.match(blocked.preflight.packaging_blockers.join(" "), /stale/);
+    assert.equal(blocked.installer_path, undefined);
     assert.deepEqual(fs.readdirSync(game).sort(), ["Game.exe", "www"], "nothing is written into the game");
     console.log("MCP release flow: tools listed, workflow instructions, RPG Maker extract, translation, patch_build and release_package passed");
   } finally {

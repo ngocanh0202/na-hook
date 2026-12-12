@@ -30,6 +30,8 @@ Never approve or request changes yourself, and never claim the user approved som
 
 ### Other supported games
 
+For offline file patches, call `release_prepare {package_installer: true}` after translation and review. It builds the patch, checks preflight and returns the installer path on Windows if packaging is ready. Use `release_prepare {}` to inspect the result before packaging. If it reports `status: "blocked"`, address the preflight checks. Test the installer on a game copy and record the actual observations with `patch_preflight`.
+
 File-based patches use the RPG Maker MV/MZ, Ren'Py or Unreal builders. Unity extraction produces translation rows. For an offline Unity release, supply rebuilt game files in `release/patch-extra`.
 1. `patch_build` → `release/patch` (translated files mirroring the game folder). Rows with "changes requested" are always left out; `require_approved: true` ships only approved rows — ask the user which they want. Read the report:
    - `stale`: the game changed since extraction → `project_extract` again.

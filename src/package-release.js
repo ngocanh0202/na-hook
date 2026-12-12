@@ -115,6 +115,7 @@ function patchPreflight(project, { observed, proxy } = {}) {
     checks.every(key => typeof saved.observations?.[key] === "string" && saved.observations[key].trim());
   return {
     ...guidance, files, counts: build?.counts || null, verified,
+    packaging_blockers: blockers,
     observations: verified ? saved.observations : null,
     blockers: verified ? [] : [...blockers, "verify dialogue, menus, Vietnamese glyphs, and install/uninstall on a game copy"],
   };
