@@ -111,6 +111,7 @@ static std::deque<std::string> g_dynOrder;
 static const size_t DYN_MAX = 20000;
 
 static bool g_luaTemplates = true;
+static bool g_il2cppUiThread = false;
 
 static const std::string* lookup(const std::string& key, bool templates = true) {
   if (key.empty() || g_map.empty()) return nullptr;
@@ -181,6 +182,7 @@ struct UnityApi {
   bool il2cpp = false;
   void* (*domain)() = nullptr;
   void* (*attach)(void*) = nullptr;
+  void* (*currentThread)() = nullptr;
   void** (*assemblies)(void*, size_t*) = nullptr;           // il2cpp
   void* (*asmImage)(void*) = nullptr;                       // il2cpp
   const char* (*imageName)(void*) = nullptr;                // il2cpp
@@ -205,6 +207,7 @@ static bool resolveUnity() {
   if (h && GetProcAddress(h, "il2cpp_domain_get")) {
     U.il2cpp = true;
     getp(h, "il2cpp_domain_get", U.domain); getp(h, "il2cpp_thread_attach", U.attach);
+    getp(h, "il2cpp_thread_current", U.currentThread);
     getp(h, "il2cpp_domain_get_assemblies", U.assemblies); getp(h, "il2cpp_assembly_get_image", U.asmImage);
     getp(h, "il2cpp_image_get_name", U.imageName); getp(h, "il2cpp_class_from_name", U.cls);
     getp(h, "il2cpp_class_get_method_from_name", U.method); getp(h, "il2cpp_method_get_param", U.paramType);
@@ -256,6 +259,7 @@ static void* newManaged(const std::string& utf8) {
 // Managed string -> translated managed string (or nullptr).
 static void* translateManaged(void* str) {
   if (!str || t_busy) return nullptr;
+  if (g_il2cppUiThread && U.il2cpp && !U.currentThread()) return nullptr;
   std::string s = readManaged(str);
   if (s.empty() || g_outputs.count(s)) return nullptr;
   const std::string* t = lookup(s);
@@ -337,7 +341,9 @@ static std::unordered_set<std::string> g_hookedKeys;
 static int setupUnity() {
   void* dom = U.domain();
   if (!dom) return -1;
-  if (U.attach) U.attach(dom);
+  if (g_il2cppUiThread && U.il2cpp) {
+    if (!U.currentThread || !U.currentThread()) return -1;
+  } else if (U.attach) U.attach(dom);
   std::map<std::string, void*> imgs = images();
   if (U.il2cpp && imgs.empty()) return -1;
   int added = 0;
@@ -368,6 +374,40 @@ static int setupUnity() {
     logf("unity: hooked %s", key.c_str());
   }
   return added;
+}
+
+// Resolve exports on the worker, but inspect managed metadata only after an
+// invocation has returned on a thread already registered with IL2CPP.
+static decltype(U.invoke) o_runtimeInvoke = nullptr;
+static SRWLOCK g_uiSetupLock = SRWLOCK_INIT;
+static ULONGLONG g_nextUiSetup = 0;
+static unsigned g_uiSetupAttempts = 0;
+
+static void* d_runtimeInvoke(void* method, void* self, void** args, void** error) {
+  void* result = o_runtimeInvoke(method, self, args, error);
+  if (!TryAcquireSRWLockExclusive(&g_uiSetupLock)) return result;
+  const ULONGLONG now = GetTickCount64();
+  if (g_uiSetupAttempts < 60 && now >= g_nextUiSetup && U.currentThread()) {
+    g_nextUiSetup = now + 500;
+    if (g_uiSetupAttempts++ == 0) logf("unity: starting UI hooks on a registered IL2CPP thread");
+    setupUnity();
+    if (g_nSet + g_nEn >= 8) g_uiSetupAttempts = 60;
+  }
+  ReleaseSRWLockExclusive(&g_uiSetupLock);
+  return result;
+}
+
+static void armIl2cppUiSetup() {
+  if (!U.invoke || !U.currentThread) {
+    logf("unity: missing IL2CPP invoke or current-thread export; UI hooks unavailable");
+    return;
+  }
+  void* target = reinterpret_cast<void*>(U.invoke);
+  if (MH_CreateHook(target, reinterpret_cast<void*>(&d_runtimeInvoke),
+                    reinterpret_cast<void**>(&o_runtimeInvoke)) != MH_OK ||
+      MH_EnableHook(target) != MH_OK) {
+    logf("unity: could not enable IL2CPP UI setup hook");
+  }
 }
 
 // ------------------------------------------------- Unreal virtual mount ----
@@ -502,6 +542,7 @@ static void loadConfig() {
     g_cfg[line.substr(0, eq)] = line.substr(eq + 1);
   }
   g_luaTemplates = g_cfg["lua_templates"] != "0";
+  g_il2cppUiThread = g_cfg["il2cpp_ui_thread"] == "1";
 #ifdef NAHOOK_PROXY
   // Proxy build lives in the game folder: write nothing there unless nahook.cfg asks for it.
   g_log = g_cfg["log"] == "1";
@@ -553,7 +594,10 @@ static DWORD WINAPI worker(LPVOID) {
     if (!luaDone) luaDone = installLua() || i > 240;
     if (!unityDone) {
       if (!unityResolved) unityResolved = resolveUnity();
-      if (unityResolved) {
+      if (unityResolved && U.il2cpp && g_il2cppUiThread) {
+        armIl2cppUiSetup();
+        unityDone = true;
+      } else if (unityResolved) {
         int r = setupUnity();
         if (r >= 0) unityTries++;
         if (g_nSet + g_nEn >= 8 || unityTries > 60) unityDone = true;
@@ -561,7 +605,10 @@ static DWORD WINAPI worker(LPVOID) {
     }
     Sleep(500);
   }
-  logf("worker done: unity %s (%d setters, %d OnEnable), lua %s", unityResolved ? (U.il2cpp ? "il2cpp" : "mono") : "not found", g_nSet, g_nEn, o_tolstring ? "hooked" : "not found");
+  if (unityResolved && U.il2cpp && g_il2cppUiThread)
+    logf("worker done: IL2CPP UI setup deferred to the game thread");
+  else
+    logf("worker done: unity %s (%d setters, %d OnEnable), lua %s", unityResolved ? (U.il2cpp ? "il2cpp" : "mono") : "not found", g_nSet, g_nEn, o_tolstring ? "hooked" : "not found");
   return 0;
 }
 
