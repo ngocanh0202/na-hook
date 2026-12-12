@@ -159,6 +159,32 @@ async function extractWritesToProject() {
   });
 }
 
+async function approvedProjectExtractorUsesMcp() {
+  fs.writeFileSync(path.join(work, "extractor.json"), JSON.stringify({
+    executable: process.execPath,
+    preflight_args: ["--version"],
+    args: ["extract.js"],
+    inputs: ["Sample_Data/dialogue.dat"],
+  }));
+  fs.writeFileSync(path.join(work, "extract.js"), `
+    const fs = require("node:fs");
+    const [input] = JSON.parse(process.env.NA_HOOK_EXTRACTOR_INPUTS);
+    console.log(JSON.stringify({
+      sources: [{source: "Sample_Data/dialogue.dat", entries: [{locator: "line", value: fs.readFileSync(input, "utf8")}]}],
+      diagnostics: [],
+    }));
+  `);
+  await withServer("2025-06-18", async ({ call }) => {
+    const { result: check } = await call(tool(30, "project_extract", { project_extractor: "check" }));
+    assert.equal(check.isError, false, check.content[0].text);
+    assert.equal(check.structuredContent.status, "ready");
+    const { result: run } = await call(tool(31, "project_extract", { project_extractor: "run" }));
+    assert.equal(run.isError, false, run.content[0].text);
+    assert.equal(run.structuredContent.status, "complete");
+    assert.equal(run.structuredContent.added, 1);
+  });
+}
+
 async function projectConflictStaysOnWire() {
   const other = path.join(fixture, "Different Project");
   fs.mkdirSync(other);
@@ -184,6 +210,7 @@ async function projectConflictStaysOnWire() {
       projectStatusAndPeDetails,
       extractWritesToProject,
       projectConflictStaysOnWire,
+      approvedProjectExtractorUsesMcp,
     ]) {
       try {
         await test();

@@ -84,7 +84,7 @@ function sortEntries(list, sort) {
 async function scanInventory(root, options) {
   const opts = options || {};
   const requested = Number(opts.concurrency);
-  const concurrency = Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : DEFAULT_CONCURRENCY;
+  const concurrency = Number.isFinite(requested) && requested > 0 ? Math.max(1, Math.floor(requested)) : DEFAULT_CONCURRENCY;
   const resolved = path.resolve(root);
   let st = null;
   try { st = await fs.promises.lstat(resolved); } catch (e) { throw new Error("not a directory: " + resolved); }
@@ -96,7 +96,8 @@ async function scanInventory(root, options) {
   const dirSet = new Set();
   const errors = [];
   const queue = [{ abs: resolved, rel: "", depth: 0 }];
-  let running = 0, active = 0, maxActive = 0;
+  let active = 0, maxActive = 0;
+  let nextJob = 0;
 
   async function processDir(job) {
     let entries;
@@ -125,17 +126,27 @@ async function scanInventory(root, options) {
     }
   }
 
-  const worker = async () => {
-    for (;;) {
-      const job = queue.shift();
-      if (!job) return;
-      running++;
-      try { await processDir(job); } finally { running--; }
-    }
-  };
-  const workers = [];
-  for (let i = 0; i < concurrency; i++) workers.push(worker());
-  await Promise.all(workers);
+  await new Promise((resolve, reject) => {
+    let running = 0;
+    let failed = false;
+    const schedule = () => {
+      if (failed) return;
+      while (running < concurrency && nextJob < queue.length) {
+        const job = queue[nextJob];
+        queue[nextJob++] = null;
+        running++;
+        processDir(job).then(() => {
+          running--;
+          schedule();
+        }, error => {
+          failed = true;
+          reject(error);
+        });
+      }
+      if (running === 0) resolve();
+    };
+    schedule();
+  });
 
   files.sort((a, b) => cmpStr(a.path || "", b.path || ""));
   const directoryList = Array.from(dirSet).sort(cmpStr);
@@ -339,13 +350,12 @@ function boundErrors(errors, cap) {
   return { total: list.length, preview: list.slice(0, cap == null ? MAX_ERROR_PREVIEW : cap) };
 }
 
-function buildHighlights(files, cap, largestCap) {
-  const max = cap == null ? MAX_HIGHLIGHT_FILES : cap;
+function buildHighlights(files) {
   const byKind = (kind) => {
     const list = files.filter((f) => String(f.kind || "").toLowerCase() === kind);
-    return { kind, total: list.length, files: list.slice(0, max).map((f) => ({ name: f.name, path: f.path, extension: f.extension, kind: f.kind, size_bytes: f.size_bytes })) };
+    return { kind, total: list.length, files: list.slice(0, MAX_HIGHLIGHT_FILES).map((f) => ({ name: f.name, path: f.path, extension: f.extension, kind: f.kind, size_bytes: f.size_bytes })) };
   };
-  const ranked = files.slice().sort((a, b) => ((b.size_bytes || 0) - (a.size_bytes || 0)) || ((a.path || "") < (b.path || "") ? -1 : (a.path || "") > (b.path || "") ? 1 : 0)).slice(0, largestCap == null ? MAX_HIGHLIGHT_LARGEST : largestCap);
+  const ranked = sortEntries(files, "size_desc").slice(0, MAX_HIGHLIGHT_LARGEST);
   return {
     executables: byKind("executable"),
     archives: byKind("archive"),
@@ -389,6 +399,7 @@ function queryInventory(manifest, options) {
   // so a response always keeps at least one file and paging can never stall.
   // level 0 = full previews (unchanged default); 1/2 = reduced; 3 = no previews; 4 = barebones metadata.
   const PREVIEWS = [null, { cap: 2, largest: 3, errors: 2, exts: 10 }, { cap: 1, largest: 1, errors: 1, exts: 5 }, { cap: 0, largest: 0, errors: 0, exts: 0 }, { cap: 0, largest: 0, errors: 0, exts: 0 }];
+  const highlights = buildHighlights(matches);
   const build = (pageFiles, level) => {
     const lv = level || 0;
     const p = PREVIEWS[lv];
@@ -416,7 +427,12 @@ function queryInventory(manifest, options) {
     base.completed_at = (manifest && manifest.completed_at) || null;
     base.duration_ms = (manifest && typeof manifest.duration_ms === "number") ? manifest.duration_ms : null;
     base.summary = Object.assign({}, (manifest && manifest.summary) || {}, { extensions: boundExtensions((manifest && manifest.summary) ? manifest.summary.extensions : {}, p && p.exts) });
-    base.highlights = buildHighlights(matches, p && p.cap, p && p.largest);
+    base.highlights = { ...highlights };
+    if (p) {
+      for (const [key, value] of Object.entries(highlights)) {
+        base.highlights[key] = { ...value, files: value.files.slice(0, key === "largest" ? p.largest : p.cap) };
+      }
+    }
     base.errors = boundErrors(manifest ? manifest.errors : null, p && p.errors);
     return base;
   };
@@ -428,12 +444,20 @@ function queryInventory(manifest, options) {
     trimmed = true;
     let chosen = null;
     for (const level of [1, 2, 3]) {
-      let found = false;
-      for (let n = page.length; n >= 1; n--) {
-        const cand = build(page.slice(0, n), level);
-        if (fits(cand)) { chosen = cand; found = true; break; }
+      const preview = build([], level);
+      let low = 1;
+      let high = page.length;
+      while (low <= high) {
+        const n = Math.floor((low + high) / 2);
+        const cand = { ...preview, files: page.slice(0, n), count: n, next_offset: offset + n };
+        if (fits(cand)) {
+          chosen = cand;
+          low = n + 1;
+        } else {
+          high = n - 1;
+        }
       }
-      if (found) break;
+      if (chosen) break;
     }
     if (!chosen) {
       // Nothing fit (e.g. previews alone exceed the budget): barebones metadata + one file,

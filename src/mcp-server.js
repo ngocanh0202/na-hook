@@ -158,6 +158,7 @@ const TOOLS = [
     }),
   T("project_extract", "Extract supported static localization data into the configured project: RPG Maker MV/MZ data/*.json (player-visible text only), Ren'Py scripts (.rpyc/.rpa/.rpy, needs Python 3), Unity assets (UnityPy), Unreal .locres from paks (repak), Reverse:1999 language tables (explicit json_language_*.json.dat source), or one JSON file.", {
     source: { type: "string", description: "Optional source path relative to the bound game" },
+    project_extractor: { type: "string", enum: ["check", "run"], description: "Explicit opt-in for the approved project-local extractor.json. Check dependencies or run and import; use without source, aes_key or culture." },
     aes_key: { type: "string", description: "Unreal: AES key of encrypted paks (0x...)" },
     culture: { type: "string", description: "Unreal: source culture of the .locres (default en)" },
   }),
@@ -326,7 +327,7 @@ async function handleTool(app, name, args){
       return result;
     }
     case "project_extract": {
-      const result = await captureText(() => app.projectExtract({ source: args.source, aesKey: args.aes_key, culture: args.culture }));
+      const result = await captureText(() => app.projectExtract({ source: args.source, aesKey: args.aes_key, culture: args.culture, projectExtractor: args.project_extractor }));
       return result.ok ? { ok: true, data: result.value } : result;
     }
     case "patch_build": return { ok: true, data: await app.patchBuild({ font: args.font, requireApproved: args.require_approved === true }) };
