@@ -263,6 +263,17 @@ static void* translateManaged(void* str) {
   std::string s = readManaged(str);
   if (s.empty() || g_outputs.count(s)) return nullptr;
   const std::string* t = lookup(s);
+  std::string wrapped;
+  static const std::string open = "<nobr>", close = "</nobr>";
+  if (!t && s.size() > open.size() + close.size() &&
+      s.compare(0, open.size(), open) == 0 &&
+      s.compare(s.size() - close.size(), close.size(), close) == 0) {
+    std::string inner = s.substr(open.size(), s.size() - open.size() - close.size());
+    if (const std::string* translated = lookup(inner, false)) {
+      wrapped = open + *translated + close;
+      t = &wrapped;
+    }
+  }
   if (!t) { reportMiss(s); return nullptr; }
   if (*t == s) return nullptr;
   return newManaged(*t);
