@@ -53,6 +53,19 @@ async function main() {
 
     const extracted = await tool("project_extract", {});
     assert.equal(extracted.engine, "RPG Maker MV");
+    assert.ok(listing.includes("translation_machine"));
+    const invalid = await call("tools/call", {name:"translation_machine",arguments:{save:"false"}});
+    assert.equal(invalid.result.isError, true);
+    const preview = await tool("translation_machine", {query:"no-matching-row-117"});
+    assert.equal(preview.saved,0);
+    assert.equal(preview.scanned,0);
+    const full = await tool("translation_machine", {all:true, query:"no-matching-row-117"});
+    assert.equal(full.all,true);
+    assert.equal(full.scanned,0);
+    const invalidAll = await call("tools/call", {name:"translation_machine",arguments:{all:"true"}});
+    assert.equal(invalidAll.result.isError,true);
+    const drafts = await tool("translation_batch",{only:"machine_drafts"});
+    assert.equal(drafts.items.length,0);
     const batch = await tool("translation_batch", { limit: 50 });
     const items = batch.items || batch.data?.items;
     const vi = { "Hello there.": "Xin chào.", "Hero Quest": "Hành trình", "Fight": "Chiến đấu" };

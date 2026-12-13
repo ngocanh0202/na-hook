@@ -117,7 +117,7 @@ function openMultipart(filename, entry) {
 
 function indexRow(row) {
   const indexed = {};
-  for (const field of ["id", "key", "value", "source_ref", "status", "review", "source_missing", "source_revision"]) {
+  for (const field of ["id", "key", "value", "source_ref", "status", "review", "machine_provider", "source_missing", "source_revision"]) {
     if (row[field] !== undefined) indexed[field] = row[field];
   }
   return indexed;

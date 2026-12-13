@@ -869,7 +869,7 @@ class App{
   /** Next batch of entries to translate (JSON, for AI agents). opts: {file, offset, limit, only} */
   translationBatch({ file, offset=0, limit=50, only="untranslated", query, source, locator, id, cursor }){
     if(this.project){
-      const result=batchProjectTranslations(this.project,{file,offset,limit,only,query,source,locator,id,cursor});
+      const result=batchProjectTranslations(this.project,{file,offset,limit,only,query,source,locator,id,cursor,machineDrafts:only==="machine_drafts"});
       console.log(JSON.stringify(result));
       return result;
     }
@@ -1408,6 +1408,24 @@ async function releaseCommand(argv){
 }
 
 function main(argv){
+  if(argv[0]==="translate" && ["ai","machine"].includes(argv[1])){
+    const mode=argv[1];
+    const opts=commandOptions(argv.slice(2),{switches:["save","help","drafts","all"],values:["project","limit","offset","source","query"]});
+    const usage="na-hook translate ai|machine [--project DIR] [--limit 1..500] [--offset N] [--source PATH] [--query TEXT] [--all (machine only)] [--save (machine only)] [--drafts (ai only)]";
+    if(opts.help){ console.log(usage); return 0; }
+    if(opts.positional.length || opts.source?.length>1 || (mode==="ai" ? (opts.save || opts.all) : opts.drafts)) throw new Error(usage);
+    const project=opts.project?projectFiles.readProject(path.resolve(opts.project)):new App().requireProject();
+    const filters={limit:Number(opts.limit??(opts.all?500:50)),offset:Number(opts.offset??0),source:opts.source?.[0],query:opts.query};
+    if(mode==="ai"){
+      console.log(JSON.stringify({mode, ...batchProjectTranslations(project,{...filters,machineDrafts:opts.drafts})}));
+      return 0;
+    }
+    const {machine,hasFailures}=require("./machine-translation");
+    return machine(project,{...filters,save:opts.save,all:opts.all}).then(result=>{
+      console.log(JSON.stringify(result));
+      return hasFailures(result)?1:0;
+    });
+  }
   if(argv[0]==="nikke") return require("./nikke").run(argv.slice(1));
   if(argv[0]==="--version"||argv[0]==="-v"||argv[0]==="version"){ console.log(require("../package.json").version); return 0; }
   if(argv[0]==="mcp"){ mcp.runMcpServer(); return 0; }
@@ -1468,6 +1486,7 @@ function main(argv){
     console.log('  na-hook project init --game <dir>  # initialize from a separate project directory');
     console.log('  na-hook project status [--json] | na-hook inventory | na-hook extract');
     console.log('  na-hook nikke --help  # NIKKE PC locale commands');
+    console.log('  na-hook translate ai|machine --help  # AI work batch or offline Argos preview');
     console.log('  na-hook translate edit | translate review [--only unreviewed] | translate import <file>');
     console.log('  na-hook patch build [--require-approved] | na-hook skill export | na-hook package --proxy <dll> [--require-approved]');
     if(bad) console.log(yellow("note: '"+bad+"' is not a directory; use: na-hook run <dir>"));

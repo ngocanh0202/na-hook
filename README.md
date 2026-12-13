@@ -2,6 +2,38 @@
 
 CLI và MCP server cho **dịch game Windows**. na-hook lưu kết quả khảo sát và bản dịch trong thư mục làm việc riêng và **không bao giờ tự ghi vào thư mục game**: khi thử, bản dịch được áp trong RAM; khi phát hành, na-hook đóng gói **một file `.exe` cài đặt bản dịch**: người chơi chạy nó một lần, chọn thư mục game, bấm **Cài đặt Việt hóa** (gỡ được, trả lại tệp gốc). File này **không phải launcher**: sau khi cài, vẫn vào thư mục game và mở game bằng exe gốc như bình thường.
 
+## Chọn AI hoặc dịch máy Anh → Việt
+
+- **AI trong phiên làm việc** phù hợp với hội thoại, tên riêng và xưng hô. Agent lấy ngữ cảnh qua `translation_batch`, dịch rồi lưu qua `translation_apply`. Lệnh `translate ai` dưới đây chỉ xuất lô JSON cho agent, không tự gọi dịch vụ AI.
+- **Dịch máy Argos** dùng mô hình en → vi cài trên máy. Cài `python -m pip install argostranslate` và mô hình Anh → Việt trước. Đặt `NA_HOOK_PYTHON` nếu cần chọn Python. Không cần khóa API. Bản dịch máy cần được rà soát trước khi phát hành.
+
+Trong MCP, dùng các công cụ sau khi mở dự án bằng `project_init`.
+
+| Công việc | Công cụ MCP | Tham số mẫu |
+|---|---|---|
+| AI lấy câu chưa dịch | `translation_batch` | `{"only":"untranslated","limit":20}` |
+| Argos dịch thử | `translation_machine` | `{"limit":20}` |
+| Argos dịch và lưu bản nháp | `translation_machine` | `{"limit":20,"save":true}` |
+| Argos dịch và lưu toàn bộ | `translation_machine` | `{"all":true,"save":true}` |
+| AI lấy bản nháp chưa duyệt | `translation_batch` | `{"only":"machine_drafts","limit":20}` |
+| AI lưu câu đã sửa | `translation_apply` | Dùng `revision` của lô và `entries` gồm `id`, `expected_value`, `value` |
+
+Nếu đã mở MCP trước khi cập nhật, hãy khởi động lại máy chủ từ phiên bản chứa các công cụ này.
+
+```powershell
+$project = "C:/NA/na-hook/Shadow Tactics"
+node bin/na-hook.js translate ai --project $project --limit 20
+node bin/na-hook.js translate machine --project $project --limit 20
+# Chỉ thêm --save khi muốn ghi bản nháp vào dự án
+node bin/na-hook.js translate machine --project $project --limit 20 --save
+# Hoặc xử lý toàn bộ dòng chưa dịch, lưu sau từng lô
+node bin/na-hook.js translate machine --project $project --all --save
+# Lấy các bản dịch máy chưa duyệt cho AI chỉnh lại
+node bin/na-hook.js translate ai --project $project --drafts --limit 20
+```
+
+Dùng `--query` để lọc văn bản, `--source` cho đường dẫn nguồn trong dự án. Mặc định xử lý một lô 50 dòng. Chọn `--limit` từ 1 đến 500 cho một lô. Dùng `--all` (MCP dùng `all: true`) để chạy hết các dòng chưa dịch khớp bộ lọc. Khi đó `limit` chỉ đặt kích thước mỗi lô, mặc định 500. Giữ nguyên chế độ xem trước nếu không có `--save` hoặc `save: true`. Báo cáo toàn bộ trả tổng số dòng và tối đa 10 ví dụ mỗi loại. Mỗi lô lưu độc lập, nên có thể chạy lại sau khi bị gián đoạn. Nếu chương trình MCP giới hạn thời gian chờ, dùng CLI cho dự án lớn. Dùng `next_offset` của kết quả cho `--offset` tiếp theo. Khi gặp xung đột, đọc lại lô. Chế độ máy bỏ qua dòng đã dịch, chữ in hoa toàn bộ, chữ Kirin và một số mã kỹ thuật. Chuyển các nhãn viết hoa như PLAY cho AI. Dòng đã lưu có `machine_provider` là `argos-en-vi`, chưa được duyệt. Kiểm tra các mục `errors`, `skipped`, `warnings` và `write.conflicts`. Nếu một phần lô lỗi, các dòng hợp lệ vẫn có thể đã được lưu với `--save`. Lệnh này không cài bản dịch vào game.
+
 ## NIKKE PC từ v0.11.7
 
 Dùng Node.js 22.13 trở lên, Python 3.11 trở lên có SQLite deserialize và `python -m pip install pycryptodome`. Có thể đặt biến `NA_HOOK_PYTHON` trỏ đến trình thông dịch. Khởi tạo dự án với thư mục chứa `nikke.exe` và trích xuất từ bản game gốc.

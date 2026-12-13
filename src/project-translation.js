@@ -188,8 +188,9 @@ function rowIssues(translator, row, glossary) {
 }
 
 function batchProjectTranslations(project, {
-  offset = 0, limit = 50, only = "untranslated", query, file, source, locator, id, cursor,
+  offset = 0, limit = 50, only = "untranslated", query, file, source, locator, id, cursor, machineDrafts = false,
 } = {}) {
+  if (machineDrafts) only = "unreviewed";
   if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("offset must be a non-negative integer");
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new Error("limit must be an integer from 1 to 500");
   if (!BATCH_FILTERS.includes(only)) throw new Error("only must be one of: " + BATCH_FILTERS.join(", "));
@@ -202,7 +203,7 @@ function batchProjectTranslations(project, {
   const multipart = multipartStore.openMultipart(filename, entry);
   const data = multipart ? { ...multipart.entry.header, strings: multipart.rows } : readTranslations(filename, entry);
   const revision = revisionOf(data);
-  const filters = digest(JSON.stringify([project.project_id, filename, only, query, source, locator, id]));
+  const filters = digest(JSON.stringify([project.project_id, filename, only, query, source, locator, id, ...(machineDrafts ? [true] : [])]));
   if (cursor) {
     let decoded;
     try { decoded = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")); }
@@ -215,13 +216,15 @@ function batchProjectTranslations(project, {
   const translator = new TranslateModule();
   const page = translator.batch(data, { offset, limit, only, query,
     sinceRevision: only === "update_delta" ? data.metadata?.update_revision ?? Infinity : undefined,
-    match: row => (source == null || row.source_ref?.path === source) &&
+    match: row => (!machineDrafts || (!row.source_missing && row.machine_provider === "argos-en-vi")) &&
+      (source == null || row.source_ref?.path === source) &&
       (locator == null || row.source_ref?.locator === locator) && (id == null || rowId(row) === id),
   });
   const items = page.items.map(item => {
     const row = multipart ? multipart.rowAt(item.index) : data.strings[item.index];
     return {
       ...item, source_fn: row.source_fn || "",
+      ...(row.machine_provider ? { machine_provider: row.machine_provider } : {}),
       id: rowId(row),
       status: row.status || (row.value ? "translated" : "untranslated"),
       source_ref: row.source_ref || null,
@@ -284,7 +287,7 @@ function recordIndex(indexes, key, index) {
   indexes.set(key, indexes.has(key) ? -1 : index);
 }
 
-function applyProjectTranslations(project, { entries = [], glossary, revision, file } = {}) {
+function applyProjectTranslations(project, { entries = [], glossary, revision, file } = {}, { argosDraft = false } = {}) {
   const filename = translationPath(project, file);
   if (!Array.isArray(entries)) throw new Error("translation entries must be an array");
   if (glossary != null && (!Array.isArray(glossary) || glossary.some(entry => typeof entry?.term !== "string" || !entry.term.trim()
@@ -371,6 +374,10 @@ function applyProjectTranslations(project, { entries = [], glossary, revision, f
       }
       const before = JSON.stringify([row.value || "", row.status, row.review || null]);
       const valueChanged = value !== (row.value || "");
+      if (valueChanged) {
+        if (argosDraft && value) row.machine_provider = "argos-en-vi";
+        else delete row.machine_provider;
+      }
       row.value = value;
       row.status = value ? "translated" : row.status === "needs_review" ? "needs_review" : "untranslated";
       // A new value invalidates an earlier review decision unless this edit carries one.
