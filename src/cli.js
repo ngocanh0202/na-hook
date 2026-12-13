@@ -28,6 +28,7 @@ const { buildPatch }=require("./patch-build");
 const { createProxyTemplate, writeEvidence }=require("./proxy-template");
 const rpgmaker=require("./rpgmaker");
 const renpy=require("./renpy");
+const { hasNkdbHeader, inspectNikkeLocaleCache }=require("./nikke-locale");
 const adapters=require("./game-adapters");
 const { runProjectExtractor }=require("./project-extractor");
 const agentSetup=require("./agent-setup");
@@ -415,8 +416,13 @@ class App{
       const raw=projectFiles.withProjectLock(project.root,()=>this.unityExtract({source:source?this._resolve(source):null,raw:true}));
       const sourcePath=source?path.relative(this.gameDir,this._resolve(source)).split(path.sep).join("/") : ".";
       const rows=[...new Map(raw.strings.map(row=>[JSON.stringify([row.source,row.text]),row])).entries()];
-      result=mergeSourceEntries(project,sourcePath,rows.map(([locator,row])=>({locator,value:row.text})),filename,
-        {complete:!raw.errors.length && !raw.monobehaviours_without_typetree,adapter:"unity"});
+      const diagnostics={files:raw.files,errors:raw.errors,monobehaviours_without_typetree:raw.monobehaviours_without_typetree};
+      if(raw.nikke_locale_cache) diagnostics.nikke_locale_cache=raw.nikke_locale_cache;
+      if(!rows.length && raw.nikke_locale_cache?.status==="unsupported_nkdb"){
+        return {...diagnostics,status:"unsupported_nkdb",added:0,translations_path:filename};
+      }
+      result={...mergeSourceEntries(project,sourcePath,rows.map(([locator,row])=>({locator,value:row.text})),filename,
+        {complete:!raw.errors.length && !raw.monobehaviours_without_typetree,adapter:"unity"}),...diagnostics};
     }else if(!source && profile.engines.includes("Unreal")){
       const raw=projectFiles.withProjectLock(project.root,()=>{
         this.unrealExtract({aesKey:aesKey||process.env.NA_HOOK_AES_KEY||null});
@@ -917,20 +923,30 @@ class App{
   /** Extract TextAsset / MonoBehaviour text with UnityPy and merge it into translations.json. */
   unityExtract({ source=null, file="translations.json", raw=false }={}){
     const { spawnSync }=require("child_process");
+    const src=source?this._resolve(source):this.gameDir;
+    if(path.extname(src).toLowerCase()===".lsc" && fs.existsSync(src) && fs.statSync(src).isFile() && hasNkdbHeader(src)){
+      throw new Error("unsupported NKDB locale format in Unity extraction: "+path.basename(src)+
+        ". See the NIKKE offline reader in the game-text-extraction skill.");
+    }
+    const localeCache=source?null:inspectNikkeLocaleCache(this.gameDir);
     const py=this._python();
     if(!py) throw new Error("Python 3 not found (set NA_HOOK_PYTHON). Then: pip install UnityPy");
-    const src=source?this._resolve(source):this.gameDir;
     const outJson=this._workOut(path.join("unity","extract.json"));
     const r=spawnSync(py[0],py.slice(1).concat([path.join(__dirname,"py","unity_extract.py"),src,outJson]),{encoding:"utf8",maxBuffer:256*1024*1024});
     if(r.status===3) throw new Error("UnityPy is not installed for "+py.join(" ")+": run  "+py.join(" ")+" -m pip install UnityPy");
     if(r.status!==0) throw new Error("unity_extract failed: "+(r.stderr||r.stdout||"").trim().slice(0,800));
     const res=JSON.parse(fs.readFileSync(outJson,"utf8"));
+    if(localeCache) res.nikke_locale_cache=localeCache;
     if(raw) return res;
     const tr=this._workOut(file);
     const st=this._mergeCaptureItems(tr,res.strings.map(x=>[0,x.source,x.text]));
     console.log("unity assets: "+res.files+" files, "+res.strings.length+" strings"+(res.monobehaviours_without_typetree?", "+res.monobehaviours_without_typetree+" MonoBehaviours skipped (no type tree: IL2CPP build)":"")+(res.errors.length?", "+res.errors.length+" unreadable":""));
     console.log("merged into "+tr+": "+st.added+" new (total "+st.total+")");
-    return { files:res.files, strings:res.strings.length, added:st.added, noTypetree:res.monobehaviours_without_typetree };
+    if(localeCache?.status==="unsupported_nkdb"){
+      console.log("NIKKE locale cache: "+localeCache.nkdb_files+" unsupported NKDB files in "+localeCache.directory);
+    }
+    return { files:res.files, strings:res.strings.length, added:st.added, noTypetree:res.monobehaviours_without_typetree,
+      ...(localeCache?{nikke_locale_cache:localeCache}:{}) };
   }
 
   // ---- play with Frida: spawn + mount + inject + resume, RAM only ----
