@@ -7,6 +7,13 @@ description: Use when a na-hook game translation needs human review (translation
 
 Before packaging, use `patch_preflight` to choose a route and see unresolved checks. Prefer a supported file patch for offline games. For an online game, record official localization/mod support or documented proxy permission in the project's `release-policy.json`. Select a DLL only when explicitly requested and its compatibility has been verified for the current build. Record actual game-copy observations for dialogue, menus, Vietnamese glyphs, and uninstall before calling a file patch verified. See `docs/project-maintenance.md` in the na-hook repository.
 
+## NIKKE PC local tests
+
+- Run `na-hook nikke check <project> Locale_System` or substitute the exact downloaded locale table. Report verified and changed counts separately. Temporary NKDB rebuilds check the source text, tokens, unchanged rows and both catalogs.
+- For a requested local installation close NIKKE and its launcher, keep other mod managers idle and run `na-hook nikke apply <project> Locale_System`. Preserve `story/nikke-backups`. Never overwrite an installed LSC with a loose copy.
+- Select English in game. Verify accents, clipping, dynamic values and story separately. Record only screens actually observed. For missing text or revisions, close both processes and run `na-hook nikke restore <project>` once per applied table, newest first. Stop on an unknown catalog after an update.
+- This CLI flow is local. Keep game resources and project backups out of toolkit releases.
+
 ## Review — the agent translates, a human decides
 
 Never approve or request changes yourself, and never claim the user approved something they did not.

@@ -2,6 +2,29 @@
 
 CLI và MCP server cho **dịch game Windows**. na-hook lưu kết quả khảo sát và bản dịch trong thư mục làm việc riêng và **không bao giờ tự ghi vào thư mục game**: khi thử, bản dịch được áp trong RAM; khi phát hành, na-hook đóng gói **một file `.exe` cài đặt bản dịch**: người chơi chạy nó một lần, chọn thư mục game, bấm **Cài đặt Việt hóa** (gỡ được, trả lại tệp gốc). File này **không phải launcher**: sau khi cài, vẫn vào thư mục game và mở game bằng exe gốc như bình thường.
 
+## NIKKE PC từ v0.11.7
+
+Dùng Node.js 22.13 trở lên, Python 3.11 trở lên có SQLite deserialize và `python -m pip install pycryptodome`. Có thể đặt biến `NA_HOOK_PYTHON` trỏ đến trình thông dịch. Khởi tạo dự án với thư mục chứa `nikke.exe` và trích xuất từ bản game gốc.
+
+```powershell
+na-hook nikke extract C:/NA/na-hook/Nikke
+na-hook nikke import C:/NA/na-hook/Nikke Locale_System
+# Dịch qua translation_batch và translation_apply hoặc trình biên tập
+na-hook nikke check C:/NA/na-hook/Nikke Locale_System
+```
+
+Thay `Locale_System` bằng `Locale_MainScenario` cho cốt truyện, `Locale_SubScenario` cho hội thoại phụ hoặc `Locale_Character` cho tương tác nhân vật. Mỗi lần nhập một bảng tải về theo khóa gốc. Lệnh `check` chỉ kiểm tra trên bản sao.
+
+Hai lệnh sau ghi vào bộ nhớ đệm của game. Thoát game và launcher, tạm dừng trình quản lý mod và giữ thư mục `story/nikke-backups`.
+
+```powershell
+na-hook nikke apply C:/NA/na-hook/Nikke Locale_System
+# Chỉ chạy dòng tiếp theo khi muốn hoàn tác lần cài gần nhất
+na-hook nikke restore C:/NA/na-hook/Nikke
+```
+
+Chọn tiếng Anh trong game để kiểm tra dấu và độ dài nút. Hoàn tác theo thứ tự ngược trước khi sửa lại câu đã cài. Nếu danh mục thay đổi sau khi game cập nhật, trích xuất lại từ bản gốc mới. Gói na-hook không kèm dữ liệu game hay bản dịch sẵn.
+
 ## Bắt đầu nhanh
 
 | Bước | Làm gì | Lệnh |

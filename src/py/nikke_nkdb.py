@@ -1,4 +1,4 @@
-"""Read the NKDB v1 format documented by Hiro420/NikkeTools (CatalogDecryptor)."""
+"""Read and write the NKDB v1 format documented by Hiro420/NikkeTools (CatalogDecryptor)."""
 
 import sqlite3
 import struct
@@ -54,3 +54,27 @@ def open_database(path):
         connection.execute("PRAGMA trusted_schema = OFF")
         connection.execute("PRAGMA query_only = ON")
         yield connection
+
+
+def rebuild_nkdb(template, database, target):
+    with template.open("rb") as original:
+        magic, version, key, segment_size, _ = struct.unpack(">4sI16sII", original.read(32))
+    if magic != b"NKDB" or version != 1 or not segment_size:
+        raise ValueError("expected NKDB v1 with a valid segment size")
+    size = database.stat().st_size
+    count = (size + segment_size - 1) // segment_size
+    if not count or count * segment_size > MAX_DATABASE_BYTES:
+        raise ValueError("unsupported database size")
+    with database.open("rb") as source, target.open("wb") as output:
+        output.write(struct.pack(">4sI16sII", magic, version, key, segment_size, count))
+        output.write(bytes(4 * (count + 1)))
+        offsets = []
+        for index in range(count):
+            offset = output.tell()
+            offsets.append(offset)
+            iv = struct.pack("<II8x", index, offset)
+            compressed = zlib.compress(source.read(segment_size))
+            output.write(AES.new(key, AES.MODE_OFB, iv=iv).encrypt(compressed))
+        offsets.append(output.tell())
+        output.seek(32)
+        output.write(struct.pack(f">{len(offsets)}I", *offsets))

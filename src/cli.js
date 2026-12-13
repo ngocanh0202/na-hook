@@ -1408,6 +1408,7 @@ async function releaseCommand(argv){
 }
 
 function main(argv){
+  if(argv[0]==="nikke") return require("./nikke").run(argv.slice(1));
   if(argv[0]==="--version"||argv[0]==="-v"||argv[0]==="version"){ console.log(require("../package.json").version); return 0; }
   if(argv[0]==="mcp"){ mcp.runMcpServer(); return 0; }
   if(argv[0]==="mcp-config"){ return cmdMcpConfig(argv.slice(1)); }
@@ -1466,6 +1467,7 @@ function main(argv){
     console.log('  na-hook profile [dir] [--exe <file>] [--json] # one-shot game profile');
     console.log('  na-hook project init --game <dir>  # initialize from a separate project directory');
     console.log('  na-hook project status [--json] | na-hook inventory | na-hook extract');
+    console.log('  na-hook nikke --help  # NIKKE PC locale commands');
     console.log('  na-hook translate edit | translate review [--only unreviewed] | translate import <file>');
     console.log('  na-hook patch build [--require-approved] | na-hook skill export | na-hook package --proxy <dll> [--require-approved]');
     if(bad) console.log(yellow("note: '"+bad+"' is not a directory; use: na-hook run <dir>"));

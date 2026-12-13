@@ -15,6 +15,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test NIKKE locale round trip
+        run: |
+          python -m pip install pycryptodome==3.23.0
+          python -B test/nikke_patch.py
       - name: Install deps
         run: npm ci
       - name: Run tests (gate the release)
@@ -22,7 +29,7 @@ jobs:
       - name: Build na-hook.zip (exclude node_modules / .git / .github)
         run: |
           zip -rq na-hook.zip . \
-            -x 'node_modules/*' -x '*/node_modules/*' -x '.git/*' -x '.github/*'
+            -x 'node_modules/*' -x '*/node_modules/*' -x '.git/*' -x '.github/*' -x '*/__pycache__/*' -x '*.pyc'
       - name: Create GitHub Release + attach zip (used by install.ps1 / install.sh)
         uses: softprops/action-gh-release@v2
         with:

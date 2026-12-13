@@ -7,6 +7,8 @@ description: "Use when the user asks to translate / localize / Việt hóa / d�
 
 Host-agnostic: the steps use na-hook MCP tool names; every tool has a CLI equivalent (`na-hook --help`). If no `na-hook` MCP tools are available, load the **na-hook-setup** skill first.
 
+For NIKKE PC use the downloaded locale workflow in game-text-extraction and `na-hook nikke --help`. Follow game-translation-review-release for catalog checks and rollback. Track UI, lobby and story coverage separately.
+
 Every tool returns `isError: true` on failure: stop, read the message, fix the cause. Never continue as if it worked.
 
 ## The one rule: offline first, Frida last
