@@ -26,8 +26,11 @@ namespace NaHook.Installer
 
     internal sealed class ReleaseManifest
     {
+        public string game_mode { get; set; }
+        public bool test_installer { get; set; }
         public string release_id { get; set; }
         public GameFingerprint fingerprint { get; set; }
+        public List<PayloadFile> prerequisites { get; set; }
         public List<PayloadFile> files { get; set; }
         // Files the game itself creates from payload files (e.g. Ren'Py .rpyc); removed on uninstall.
         public List<string> generated { get; set; }
@@ -278,16 +281,71 @@ namespace NaHook.Installer
                 if (journal == null)
                 {
                     VerifyGame();
-                    return "not_installed";
+                    return PreviousUiActive() ? "already_installed" : "not_installed";
                 }
                 return journal.phase == "installed" ? "already_installed" : "interrupted";
             }
+        }
+
+        private void CheckOriginals()
+        {
+            if (manifest.game_mode != "nikke") return;
+            if (manifest.prerequisites == null || manifest.prerequisites.Count < 2)
+                throw new InvalidDataException("Thiếu thông tin tài nguyên gốc NIKKE.");
+            foreach (var file in manifest.prerequisites)
+                VerifyHash(SafePath.Within(root, SafePath.NormalizeRelative(file.path)), file.sha256, Text.GameFileDiffers);
+        }
+
+        // Recognize only the exact pre-installer UI snapshot. Its raw files are never ours to remove.
+        private bool PreviousUiActive()
+        {
+            if (manifest.game_mode != "nikke") return false;
+            var catalog = manifest.files[manifest.files.Count - 1];
+            var target = SafePath.Within(root, catalog.path);
+            if (!File.Exists(target) || !SafePath.Equal(HashOf(target), catalog.sha256)) return false;
+            CheckOriginals();
+            foreach (var file in manifest.files)
+                VerifyHash(SafePath.Within(root, file.path), file.sha256, Text.InstalledModified);
+            return true;
+        }
+
+        private string RestorePreviousUi()
+        {
+            VerifyGame();
+            if (!PreviousUiActive()) return "not_installed";
+            var catalog = manifest.files[manifest.files.Count - 1];
+            var target = SafePath.Within(root, catalog.path);
+            var temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            using (var input = resource("previous.ndb"))
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                try { input.CopyTo(output); output.Flush(true); }
+                catch { output.Close(); File.Delete(temp); throw; }
+            }
+            try
+            {
+                VerifyHash(temp, catalog.replace_sha256, Text.BackupDamaged);
+                RequireClosed();
+                VerifyHash(target, catalog.sha256, Text.InstalledModified);
+                File.Replace(temp, target, null);
+                return "removed";
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+
+        private void RequireClosed()
+        {
+            if (manifest.game_mode != "nikke") return;
+            foreach (var name in new[] { "nikke", "nikke_launcher" })
+                if (System.Diagnostics.Process.GetProcessesByName(name).Length != 0)
+                    throw new IOException("Hãy đóng NIKKE và launcher trước khi cài hoặc gỡ.");
         }
 
         public string Install()
         {
             using (AcquireLock())
             {
+                RequireClosed();
                 VerifyGame();
                 var journal = ReadJournal();
                 if (journal != null)
@@ -298,6 +356,9 @@ namespace NaHook.Installer
                     return "already_installed";
                 }
 
+                CheckOriginals();
+                if (PreviousUiActive()) return "already_installed";
+                var reused = new HashSet<string>();
                 foreach (var file in manifest.files)
                 {
                     var target = SafePath.Within(root, file.path);
@@ -307,6 +368,11 @@ namespace NaHook.Installer
                         VerifyHash(target, file.replace_sha256, Text.GameFileDiffers);
                         SafePath.CheckDeletePermission(target);
                         SafePath.CheckDestinationPermission(target);
+                    }
+                    else if (manifest.game_mode == "nikke" && File.Exists(target))
+                    {
+                        VerifyHash(target, file.sha256, Text.GameFileDiffers);
+                        reused.Add(file.path);
                     }
                     else if (SafePath.Attributes(target).HasValue) throw new IOException(Text.DestinationExists + file.path);
                     else SafePath.CheckDestinationPermission(target);
@@ -322,7 +388,12 @@ namespace NaHook.Installer
                     owned = new List<string>(), directories = new List<string>(), backups = new List<string>()
                 };
                 Save(journal);
-                foreach (var file in manifest.files) Apply(file, journal);
+                foreach (var file in manifest.files)
+                {
+                    if (reused.Contains(file.path)) continue;
+                    if (file.replace_sha256 != null) RequireClosed();
+                    Apply(file, journal);
+                }
                 journal.phase = "installed";
                 Save(journal);
                 return "installed";
@@ -334,7 +405,9 @@ namespace NaHook.Installer
             using (AcquireLock())
             {
                 var journal = ReadJournal();
-                if (journal == null) return "not_installed";
+                RequireClosed();
+                if (journal == null) return manifest.game_mode == "nikke" ? RestorePreviousUi() : "not_installed";
+                CheckOriginals();
                 RecoverPending(journal);
 
                 // Preflight: nothing changes unless every step can complete.

@@ -34,6 +34,24 @@ node bin/na-hook.js translate ai --project $project --drafts --limit 20
 
 Dùng `--query` để lọc văn bản, `--source` cho đường dẫn nguồn trong dự án. Mặc định xử lý một lô 50 dòng. Chọn `--limit` từ 1 đến 500 cho một lô. Dùng `--all` (MCP dùng `all: true`) để chạy hết các dòng chưa dịch khớp bộ lọc. Khi đó `limit` chỉ đặt kích thước mỗi lô, mặc định 500. Giữ nguyên chế độ xem trước nếu không có `--save` hoặc `save: true`. Báo cáo toàn bộ trả tổng số dòng và tối đa 10 ví dụ mỗi loại. Mỗi lô lưu độc lập, nên có thể chạy lại sau khi bị gián đoạn. Nếu chương trình MCP giới hạn thời gian chờ, dùng CLI cho dự án lớn. Dùng `next_offset` của kết quả cho `--offset` tiếp theo. Khi gặp xung đột, đọc lại lô. Chế độ máy bỏ qua dòng đã dịch, chữ in hoa toàn bộ, chữ Kirin và một số mã kỹ thuật. Chuyển các nhãn viết hoa như PLAY cho AI. Dòng đã lưu có `machine_provider` là `argos-en-vi`, chưa được duyệt. Kiểm tra các mục `errors`, `skipped`, `warnings` và `write.conflicts`. Nếu một phần lô lỗi, các dòng hợp lệ vẫn có thể đã được lưu với `--save`. Lệnh này không cài bản dịch vào game.
 
+## Bộ cài EXE thử nghiệm cho từng game
+
+Trong thư mục dự án na-hook của game, chạy một trong các lệnh sau trên Windows.
+Máy đóng gói cần Node.js và trình biên dịch .NET Framework. Máy người chơi dùng EXE với .NET Framework, không cần Node.js hoặc Python.
+
+| Lệnh | Dữ liệu đầu vào |
+| --- | --- |
+| `na-hook package --game offline` | Dựng lại bản vá RPG Maker, Ren'Py, Unreal hoặc engine có bộ dựng tương ứng. Unreal cần repak và dữ liệu đã trích xuất. |
+| `na-hook package --game shadow` | Dùng Python với UnityPy để thay ô trong cột EN của bảng TSV trong resources.assets. Bỏ qua dòng sai tag. Số ô có thể lớn hơn số câu do nhiều bảng dùng cùng câu. |
+| `na-hook package --game reverse1999` | Thay trực tiếp bảng đăng nhập và bảng tiếng Anh .json.dat trên bản sao. Giữ 48 byte đầu và giải mã lại để kiểm tra. Game có thể tải lại tài nguyên hoặc từ chối dữ liệu đã thay đổi. |
+| `na-hook package --game nikke` | Dùng Python với pycryptodome để kiểm tra gói có sẵn trong story/UI-vi gồm catalog.before, package/catalog.ndb và các tài nguyên thay đổi. Cần thư mục NIKKE/game và Unity cùng trong một thư mục cha. |
+
+Các lệnh xuất EXE trong `release` và in JSON có `installer_path`. Thêm `--require-approved` để chỉ dùng dòng đã duyệt, trừ gói NIKKE đã dựng sẵn. Hãy thử trên bản sao trước khi phát hành. Các gói thay tệp có thể chứa tài nguyên của game.
+
+Thoát game và launcher. Đặt EXE cạnh thư mục dữ liệu của game hoặc chọn thư mục gốc thủ công. Với NIKKE chọn thư mục chứa cả `NIKKE` và `Unity`. Mở cùng EXE để **Cài đặt** hoặc **Gỡ cài đặt**. Gỡ bằng phiên bản cũ trước khi cập nhật bản dịch. Nhật ký và bản sao lưu nằm trong `%LOCALAPPDATA%/na-hook/installs`. Nếu game cập nhật làm thay đổi tệp, bộ cài có thể từ chối thao tác để tránh ghi đè. NIKKE nhận diện cả bản UI cũ khi catalog và tài nguyên khớp chính xác, chỉ khôi phục catalog trước bản UI và giữ nguyên các tệp có sẵn.
+
+Để kiểm tra tự động, lưu JSON của lệnh đóng gói dưới dạng UTF-8 rồi chạy `node test/check-game-install.js <project> <result.json>` từ kho mã nguồn với EXE do bạn tự dựng. Bài thử dùng thư mục tạm và gọi mã cài/gỡ trong EXE. Cần kiểm tra riêng hội thoại, phông chữ và giao diện khi chơi.
+
 ## NIKKE PC từ v0.11.7
 
 Dùng Node.js 22.13 trở lên, Python 3.11 trở lên có SQLite deserialize và `python -m pip install pycryptodome`. Có thể đặt biến `NA_HOOK_PYTHON` trỏ đến trình thông dịch. Khởi tạo dự án với thư mục chứa `nikke.exe` và trích xuất từ bản game gốc.

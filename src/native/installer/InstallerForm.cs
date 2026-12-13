@@ -74,10 +74,10 @@ namespace NaHook.Installer
             for (var row = 0; row < 4; row++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-            var heading = new Label { Text = "Bộ cài Việt hóa", AutoSize = true, Font = new Font("Segoe UI", 20f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 16) };
+            var heading = new Label { Text = manifest.test_installer ? "Việt hóa · Bản thử nghiệm" : "Bộ cài Việt hóa", AutoSize = true, Font = new Font("Segoe UI", 20f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 16) };
             layout.Controls.Add(heading, 0, 0);
             layout.SetColumnSpan(heading, 2);
-            var folderLabel = new Label { Text = "Thư mục cài game", AutoSize = true, Margin = new Padding(0, 0, 0, 5) };
+            var folderLabel = new Label { Text = manifest.game_mode == "nikke" ? "Chọn thư mục chứa cả NIKKE và Unity" : "Thư mục cài game", AutoSize = true, Margin = new Padding(0, 0, 0, 5) };
             layout.Controls.Add(folderLabel, 0, 1);
             gameFolder.AccessibleName = folderLabel.Text;
             gameFolder.Dock = DockStyle.Fill;
@@ -99,6 +99,9 @@ namespace NaHook.Installer
             layout.Controls.Add(status, 0, 4);
             layout.SetColumnSpan(status, 2);
             Controls.Add(layout);
+            var nearby = AppDomain.CurrentDomain.BaseDirectory;
+            if (File.Exists(Path.Combine(nearby, manifest.fingerprint.executable.path)))
+                gameFolder.Text = nearby;
             browse.Click += SelectFolder;
             install.Click += async (sender, args) => await RunAction("install");
             uninstall.Click += async (sender, args) => await RunAction("uninstall");

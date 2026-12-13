@@ -153,6 +153,11 @@ function prepareRelease(project, verified, patch = collectPatch(project), { requ
   const entries = verified ? proxyPayloads(project, verified, { requireApproved, testTranslations }) : [];
   for (const item of patch) entries.push({ path: item.path, data: fs.readFileSync(item.source), replace_sha256: item.replace_sha256 });
   if (!entries.length) throw new Error("nothing to package: verify a DLL adapter (--proxy) or build engine patch files into " + path.join(project.outputs.release, PATCH_DIR));
+  return assemble(project, entries, verified, patch.length, testTranslations);
+}
+
+function assemble(project, entries, verified, staged, testTranslations) {
+  if (!entries.length) throw new Error("No translated files to package");
   const seen = new Set();
   for (const entry of entries) {
     const key = entry.path.replace(/\\/g, "/").toLowerCase();
@@ -160,7 +165,7 @@ function prepareRelease(project, verified, patch = collectPatch(project), { requ
     seen.add(key);
   }
   const fingerprint = verified ? verified.fingerprint : gameFingerprint(project);
-  const generated = patch.length ? readGenerated(project).filter(item => !seen.has(item.toLowerCase())) : [];
+  const generated = staged ? readGenerated(project).filter(item => !seen.has(item.toLowerCase())) : [];
   if (seen.has(fingerprint.executable.path.toLowerCase())) throw new Error("the release must not replace the game executable");
   const manifest = {
     release_id: randomUUID(),
@@ -208,7 +213,11 @@ function packageRelease(project, proxy, { icon, requireApproved = false, testTra
       ? inspectTestProxy(project, proxy)
       : getVerifiedProxy(project, proxy);
   }
-  const { manifest, payloads } = prepareRelease(project, verified, undefined, { requireApproved, testTranslations });
+  return compile(project, prepareRelease(project, verified, undefined, { requireApproved, testTranslations }), icon);
+}
+
+function compile(project, { manifest, payloads, previous }, icon) {
+  const testTranslations = manifest.test_installer;
   const release = resolveWithin(project.root, project.outputs.release);
   fs.mkdirSync(release, { recursive: true });
   const stage = fs.mkdtempSync(path.join(release, ".na-hook-package-"));
@@ -220,7 +229,9 @@ function packageRelease(project, proxy, { icon, requireApproved = false, testTra
 
     fs.writeFileSync(path.join(stage, "manifest.json"), JSON.stringify(manifest), "utf8");
     for (const [index, payload] of payloads.entries()) fs.writeFileSync(path.join(stage, "payload." + index), payload);
+    if (previous) fs.writeFileSync(path.join(stage, "previous.ndb"), previous);
     const args = [
+      ...(previous ? ["/resource:previous.ndb,previous.ndb"] : []),
       "/nologo", "/codepage:65001", "/target:winexe", "/main:NaHook.Installer.InstallerForm", "/out:installer.exe", "/win32icon:game.ico",
       "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll", "/r:System.Web.Extensions.dll", "/resource:manifest.json,manifest.json",
       ...manifest.files.map(entry => "/resource:" + entry.resource + "," + entry.resource), ...INSTALLER_SOURCES,
@@ -240,4 +251,4 @@ function packageRelease(project, proxy, { icon, requireApproved = false, testTra
   }
 }
 
-module.exports = { prepareRelease, packageRelease, collectPatch, describePatch, patchPreflight, patchRoot, generatedPath, PATCH_DIR };
+module.exports = { assemble, compile, prepareRelease, packageRelease, collectPatch, describePatch, patchPreflight, patchRoot, generatedPath, PATCH_DIR };

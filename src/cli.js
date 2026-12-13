@@ -1377,7 +1377,7 @@ async function releaseCommand(argv){
   const project=new App().requireProject();
   const action=argv[0];
   const sub=argv[1];
-  const opts=commandOptions(argv.slice(action==="package"?1:2),{switches:["require-approved"],values:["recipe","file","proxy","icon","dll","observed"]});
+  const opts=commandOptions(argv.slice(action==="package"?1:2),{switches:["require-approved"],values:["recipe","file","proxy","icon","dll","observed","game"]});
   let result;
   if(opts.positional.length) throw new Error("unexpected argument: "+opts.positional[0]);
   if(action==="proxy" && sub==="template") result=createProxyTemplate(project,{dll:opts.dll});
@@ -1388,6 +1388,12 @@ async function releaseCommand(argv){
     const profile=await new App().getProfile();
     result=exportProjectSkill(project,profile,getVerifiedProxy(project,opts.proxy));
   }else if(action==="package"){
+    if(opts.game){
+      if(opts.proxy || opts.icon) throw new Error("--game builds a standalone game installer");
+      const built=require("./game-installer").buildInstaller(project,opts.game,!!opts["require-approved"]);
+      console.log(JSON.stringify(built,null,2));
+      return 0;
+    }
     let testTranslations;
     if(process.stdin.isTTY){
       const data=readTranslations(projectFiles.resolveWithin(project.root,project.outputs.translations));
@@ -1488,7 +1494,7 @@ function main(argv){
     console.log('  na-hook nikke --help  # NIKKE PC locale commands');
     console.log('  na-hook translate ai|machine --help  # AI work batch or offline Argos preview');
     console.log('  na-hook translate edit | translate review [--only unreviewed] | translate import <file>');
-    console.log('  na-hook patch build [--require-approved] | na-hook skill export | na-hook package --proxy <dll> [--require-approved]');
+    console.log('  na-hook patch build [--require-approved] | na-hook skill export | na-hook package [--proxy <dll> | --game shadow|reverse1999|nikke|offline] [--require-approved]');
     if(bad) console.log(yellow("note: '"+bad+"' is not a directory; use: na-hook run <dir>"));
     return 0;
   }
