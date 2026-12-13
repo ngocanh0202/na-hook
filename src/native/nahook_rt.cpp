@@ -33,6 +33,8 @@ static bool g_log = true;
 static SRWLOCK g_logLock = SRWLOCK_INIT;
 
 #include "template_match.inc"
+#include "ui_translation_lookup.inc"
+static UiTranslationLookup g_uiTranslations;
 
 static void logf(const char* fmt, ...) {
   if (!g_log) return;
@@ -101,6 +103,7 @@ static size_t loadTranslations(const std::wstring& file) {
     g_outputs.insert(v);
   }
   tplFinalize();
+  g_uiTranslations.initialize(g_map);
   return g_map.size();
 }
 
@@ -262,18 +265,9 @@ static void* translateManaged(void* str) {
   if (g_il2cppUiThread && U.il2cpp && !U.currentThread()) return nullptr;
   std::string s = readManaged(str);
   if (s.empty() || g_outputs.count(s)) return nullptr;
-  const std::string* t = lookup(s);
   std::string wrapped;
-  static const std::string open = "<nobr>", close = "</nobr>";
-  if (!t && s.size() > open.size() + close.size() &&
-      s.compare(0, open.size(), open) == 0 &&
-      s.compare(s.size() - close.size(), close.size(), close) == 0) {
-    std::string inner = s.substr(open.size(), s.size() - open.size() - close.size());
-    if (const std::string* translated = lookup(inner, false)) {
-      wrapped = open + *translated + close;
-      t = &wrapped;
-    }
-  }
+  const std::string* t = g_uiTranslations.find(g_map, s, wrapped);
+  if (!t) t = lookup(s);
   if (!t) { reportMiss(s); return nullptr; }
   if (*t == s) return nullptr;
   return newManaged(*t);

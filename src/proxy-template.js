@@ -69,7 +69,7 @@ function createProxyTemplate(project, { dll } = {}) {
   return withProjectLock(project.root, () => {
     const dir = resolveWithin(project.root, ADAPTER_DIR);
     fs.mkdirSync(dir, { recursive: true });
-    for (const file of ["nahook_rt.cpp", "template_match.inc", "nahook_proxy.cpp"]) fs.copyFileSync(path.join(NATIVE_DIR, file), path.join(dir, file));
+    for (const file of ["nahook_rt.cpp", "template_match.inc", "ui_translation_lookup.inc", "nahook_proxy.cpp"]) fs.copyFileSync(path.join(NATIVE_DIR, file), path.join(dir, file));
     copyTree(MINHOOK_DIR, path.join(dir, "minhook"));
     fs.writeFileSync(path.join(dir, "exports.inc"), exportsInc(name, info.exports, info.noname, bits), "utf8");
     const cfg = path.join(dir, "nahook.cfg");

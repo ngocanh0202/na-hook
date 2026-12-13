@@ -31,7 +31,7 @@ try {
   assert.equal(made.bits, 64);
   assert.ok(made.forwarded >= 15, "every version.dll export is forwarded");
   const adapter = path.join(dir, "adapter");
-  for (const file of ["nahook_rt.cpp", "nahook_proxy.cpp", "template_match.inc", "exports.inc", "nahook.cfg", "recipe.json", "minhook/include/MinHook.h", "minhook/src/hook.c"]) {
+  for (const file of ["nahook_rt.cpp", "nahook_proxy.cpp", "template_match.inc", "ui_translation_lookup.inc", "exports.inc", "nahook.cfg", "recipe.json", "minhook/include/MinHook.h", "minhook/src/hook.c"]) {
     assert.ok(fs.existsSync(path.join(adapter, file)), file);
   }
   const exportsInc = fs.readFileSync(path.join(adapter, "exports.inc"), "utf8");

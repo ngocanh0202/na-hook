@@ -85,7 +85,7 @@ function generate(o) {
   const files = [];
   const put = (name, content) => { fs.writeFileSync(path.join(out, name), content, "utf8"); files.push(name); };
   // sources (refreshed every time; built binaries are kept)
-  for (const f of ["nahook_rt.cpp", "nahook_launch.cpp", "template_match.inc"]) { fs.copyFileSync(path.join(NATIVE_DIR, f), path.join(out, f)); files.push(f); }
+  for (const f of ["nahook_rt.cpp", "nahook_launch.cpp", "template_match.inc", "ui_translation_lookup.inc"]) { fs.copyFileSync(path.join(NATIVE_DIR, f), path.join(out, f)); files.push(f); }
   copyTree(MINHOOK_DIR, path.join(out, "minhook")); files.push("minhook/");
   put("build.bat", crlf(buildBat(o.bits)));
   put("play.bat", crlf(playBat(o.gameExe)));

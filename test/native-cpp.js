@@ -60,6 +60,15 @@ if (build.status === 0) {
   ok(translated > 1000, "corpus exercises templates (" + translated + "/" + inputs.length + " translated)");
   ok(agree === inputs.length, "C++ and JS matchers agree on all " + inputs.length + " inputs" + (dis.length ? " — first diff: " + JSON.stringify(dis[0]) : ""));
 }
+const uiFixture = path.join(__dirname, "fixtures", "ui-translation-lookup.cpp");
+const uiExe = path.join(dir, "ui-lookup" + (process.platform === "win32" ? ".exe" : ""));
+const uiBuild = spawnSync(cxx, ["-std=c++11", "-Wall", "-I", path.dirname(MATCHER_CPP_PATH), "-o", uiExe, uiFixture], { encoding: "utf8" });
+ok(uiBuild.status === 0, "Unity UI lookup fixture compiles" + (uiBuild.status ? ": " + uiBuild.stderr.slice(0, 400) : ""));
+if (uiBuild.status === 0) {
+  const uiResult = spawnSync(uiExe, [], { encoding: "utf8" });
+  ok(uiResult.status === 0, "Unity exact lookup handles captured variants and rejects ambiguous keys" + (uiResult.stderr ? ": " + uiResult.stderr : ""));
+}
+
 // Full native runtime build (launcher + DLL + MinHook) when a MinGW-w64 cross/native compiler exists.
 const nativeGen = require("../src/native-gen");
 for (const [bits, tri] of [[64, "x86_64-w64-mingw32"], [32, "i686-w64-mingw32"]]) {
