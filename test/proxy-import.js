@@ -63,4 +63,61 @@ assert.match(scan.candidates.find(c => c.file === "untranslated.txt").next, /pro
 assert.equal(scan.truncated, false);
 console.log("proxy import parsing OK");
 
-module.exports = { tmp };
+// importPairs
+const { initProject } = require("../src/core/project");
+const { importPairs, readTranslations } = require("../src/core/project-translation");
+const projectRoot = path.join(tmp, "project");
+fs.mkdirSync(projectRoot);
+const project = initProject(projectRoot, game);
+const store = path.join(projectRoot, project.outputs.translations);
+const base = { status: "untranslated", value: "", source_fn: "test" };
+fs.mkdirSync(path.dirname(store), { recursive: true });
+fs.writeFileSync(store, JSON.stringify({ metadata: { revision: 4 }, glossary: [], strings: [
+  { ...base, id: "h1", key: "Hello" }, { ...base, id: "h2", key: "Hello" },
+  { ...base, id: "y", key: "Yes", value: "Có", status: "translated" },
+  { ...base, id: "n", key: "No", value: "Không", status: "translated", review: { state: "approved" } },
+  { ...base, id: "g", key: "Gone", source_missing: true },
+  { ...base, id: "p", key: "{0} gold" },
+] }));
+const pairs = [{ key: "Hello", value: "Xin chào" }, { key: "Yes", value: "Có" }, { key: "No", value: "Không bao giờ" },
+  { key: "Gone", value: "Mất" }, { key: "{0} gold", value: "vàng" }, { key: "New line", value: "Dòng mới" }];
+const counts = r => ({ filled: r.filled, unchanged: r.unchanged, added: r.added, conflicts: r.conflicts_total, rejected: r.rejected_total, held: r.held });
+const preview = importPairs(project, pairs, { importedFrom: "xunity:a.txt" });
+assert.deepEqual(counts(preview), { filled: 2, unchanged: 1, added: 1, conflicts: 1, rejected: 1, held: 1 });
+assert.equal(preview.applied, false);
+assert.equal(readTranslations(store).metadata.revision, 4, "preview writes nothing");
+assert.deepEqual(preview.conflicts[0], { id: "n", key: "No", current: "Không", imported: "Không bao giờ" });
+assert.equal(preview.rejected[0].key, "{0} gold");
+
+const applied = importPairs(project, pairs, { importedFrom: "xunity:a.txt", apply: true });
+assert.deepEqual(counts(applied), counts(preview));
+assert.equal(applied.applied, true);
+let data = readTranslations(store);
+assert.equal(data.metadata.revision, 5);
+for (const id of ["h1", "h2"]) {
+  const row = data.strings.find(r => r.id === id);
+  assert.equal(row.value, "Xin chào");
+  assert.equal(row.status, "translated");
+  assert.equal(row.imported_from, "xunity:a.txt");
+  assert.equal(row.review, undefined);
+}
+assert.equal(data.strings.find(r => r.id === "n").value, "Không");
+assert.deepEqual(data.strings.find(r => r.id === "n").review, { state: "approved" });
+assert.equal(data.strings.find(r => r.id === "p").value, "");
+const added = data.strings.find(r => r.key === "New line");
+assert.equal(added.origin, "runtime");
+assert.equal(added.value, "Dòng mới");
+assert.equal(added.status, "translated");
+
+const again = importPairs(project, pairs, { importedFrom: "xunity:a.txt", apply: true });
+assert.deepEqual([again.filled, again.added, again.unchanged, again.applied], [0, 0, 4, false]);
+assert.equal(readTranslations(store).metadata.revision, 5, "nothing new, no write");
+
+const keys = importPairs(project, [{ key: "Brand new", value: "" }, { key: "Yes", value: "" }], { keysOnly: true, apply: true });
+assert.deepEqual([keys.added, keys.unchanged, keys.filled], [1, 1, 0]);
+data = readTranslations(store);
+assert.equal(data.strings.find(r => r.key === "Brand new").status, "untranslated");
+assert.equal(importPairs(project, [], { apply: true }).applied, false);
+console.log("proxy import into project OK");
+
+module.exports = { tmp, game, project };

@@ -444,6 +444,77 @@ function mergeCaptures(project, items, destination) {
 }
 
 /**
+ * Import source/translation pairs read from an installed proxy (#32). Matched by exact
+ * source text against every row with that key: empty rows are filled, equal values are
+ * unchanged, different values are conflicts (never overwritten), source_missing rows are
+ * held, and texts the project lacks become runtime rows. keysOnly adds keys without values
+ * (the proxy's untranslated.txt). Nothing is approved; nothing is written without apply.
+ */
+function importPairs(project, pairs, { apply = false, importedFrom, keysOnly = false, file } = {}) {
+  const destination = translationPath(project, file);
+  return withProjectLock(project.root, () => {
+    const translator = new TranslateModule();
+    const data = readTranslations(destination);
+    const revision = revisionOf(data);
+    const byKey = new Map();
+    data.strings.forEach(row => { if (!byKey.has(row.key)) byKey.set(row.key, []); byKey.get(row.key).push(row); });
+    const clip = text => text.length > 120 ? text.slice(0, 120) + "…" : text;
+    const result = { filled: 0, unchanged: 0, added: 0, held: 0, conflicts: [], conflicts_total: 0, rejected: [], rejected_total: 0 };
+    const additions = [], fills = [];
+    for (const { key, value } of pairs || []) {
+      if (typeof key !== "string" || !key.trim() || typeof value !== "string") continue;
+      const rows = byKey.get(key) || [];
+      if (!keysOnly) {
+        if (!value) continue;
+        const check = translator.validate({ strings: [{ key, value }], glossary: data.glossary || [] }, { strictTags: true });
+        if (!check.valid) {
+          if (result.rejected.length < 20) result.rejected.push({ key: clip(key), errors: check.errors.slice(0, 3) });
+          result.rejected_total++;
+          continue;
+        }
+      }
+      if (!rows.length) {
+        const row = { id: digest("runtime\0" + key), key, value: keysOnly ? "" : value, tags: translator.preserveTags(key).tags,
+          source_fn: "proxy", origin: "runtime", status: keysOnly ? "untranslated" : "translated",
+          source_text_hash: digest(key), source_revision: revision + 1 };
+        if (!keysOnly && importedFrom) row.imported_from = importedFrom;
+        additions.push(row);
+        byKey.set(key, [row]);
+        result.added++;
+        continue;
+      }
+      for (const row of rows) {
+        if (keysOnly) { result.unchanged++; continue; }
+        if (row.source_missing) { result.held++; continue; }
+        if (!row.value) { fills.push([row, value]); result.filled++; continue; }
+        if (row.value === value) { result.unchanged++; continue; }
+        if (result.conflicts.length < 20) result.conflicts.push({ id: rowId(row), key: clip(row.key), current: clip(row.value), imported: clip(value) });
+        result.conflicts_total++;
+      }
+    }
+    result.applied = Boolean(apply && (fills.length || additions.length));
+    result.revision = revision;
+    result.translations_path = destination;
+    if (result.applied) {
+      for (const [row, value] of fills) {
+        row.value = value;
+        row.status = "translated";
+        delete row.machine_provider;
+        delete row.review;
+        if (importedFrom) row.imported_from = importedFrom;
+      }
+      data.strings.push(...additions);
+      data.metadata ||= {};
+      data.metadata.revision = result.revision = revision + 1;
+      data.metadata.updated = new Date().toISOString();
+      fs.mkdirSync(path.dirname(destination), { recursive: true });
+      multipartStore.writeStore(destination, data);
+    }
+    return result;
+  });
+}
+
+/**
  * Import translator / reviewer work (parsed by review.js) into the project.
  * entries: [{ id?, key?, value?, expected_value?, review? }]. Empty values without a
  * review are skipped (an import never clears a translation). With an id, the key must
@@ -468,4 +539,4 @@ function importProjectTranslations(project, entries, { file } = {}) {
 }
 
 module.exports = { readTranslations, sourceEntries, mergeJsonSource, mergeSourceEntries, mergeSources, batchProjectTranslations, applyProjectTranslations,
-  mergeCaptures, importProjectTranslations, isReleasable, reviewSummary, normalizeReview, rowIssues, revisionOf, rowId, REVIEW_STATES, BATCH_FILTERS };
+  mergeCaptures, importPairs, importProjectTranslations, isReleasable, reviewSummary, normalizeReview, rowIssues, revisionOf, rowId, REVIEW_STATES, BATCH_FILTERS };

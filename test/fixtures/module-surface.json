@@ -132,6 +132,7 @@
       "REVIEW_STATES",
       "applyProjectTranslations",
       "batchProjectTranslations",
+      "importPairs",
       "importProjectTranslations",
       "isReleasable",
       "mergeCaptures",
