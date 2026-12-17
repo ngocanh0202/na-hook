@@ -43,14 +43,19 @@ const E = (ns, k, t, h) => ({ namespace: ns, key: k, text: t, sourceHash: h, nsH
   // A translated row whose text no longer exists in the game's .locres.
   const removed = { ...data.strings.find(row => row.key === "Start Game"), id: "removed-row", key: "Removed text", value: "Đã bỏ" };
   data.strings.push(removed);
+  for (let i = 0; i < 30; i++) data.strings.push({ ...removed, id: "gone-" + i, key: "Gone " + i });
   fs.writeFileSync(file, JSON.stringify(data));
 
   const built = await app.patchBuild({});
   const report = built.engines.find(item => item.engine === "Unreal");
   assert.equal(report.applied, 2);
-  assert.deepEqual(report.unmatched, ["removed-row"]);
-  assert.equal(built.counts.unmatched, 1);
-  assert.deepEqual(built.by_source.find(entry => entry.source === "Content/Paks").unmatched, { count: 1, ids: ["removed-row"] });
+  assert.equal(report.unmatched.length, 20, "the engine report lists at most 20 ids");
+  assert.equal(report.unmatched[0], "removed-row");
+  assert.equal(report.unmatched_total, 31);
+  assert.equal(built.counts.unmatched, 31);
+  const paksEntry = built.by_source.find(entry => entry.source === "Content/Paks").unmatched;
+  assert.equal(paksEntry.count, 31);
+  assert.equal(paksEntry.ids.length, 20);
   assert.deepEqual(report.files, ["MyGame/Content/Paks/~mods/zz_na-hook_P.pak"]);
   const pak = JSON.parse(fs.readFileSync(path.join(built.patch_dir, ...report.files[0].split("/")), "utf8"));
   assert.equal(pak.version, "V11");

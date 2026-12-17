@@ -128,6 +128,9 @@ function fakeSession() {
   ok(app.fc.injected.count === injectedBefore - 1 && injected.left_out.count === 1 && injected.left_out.by_reason.invalid === 1,
     "inject: a row with a broken placeholder is left out, the rest is injected");
   ok(/left out 1: invalid 1/.test(text) && /frida_stop/.test(text), "inject: prints what was left out and how to undo");
+  const legacyId = require("../src/core/project-translation").rowId(badTr.strings[1]);
+  ok(!badTr.strings[1].id && injected.left_out.ids[0].id === legacyId && text.includes(legacyId),
+    "inject: a row without id is reported by the id translation_batch {id} accepts");
   badTr.strings.push({ ...badTr.strings[0] });
   fs.writeFileSync(trPath, JSON.stringify(badTr));
   e = await throwsAsync(() => quietAsync(() => app.injectFile(trPath)));

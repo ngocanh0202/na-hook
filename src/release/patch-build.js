@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { resolveWithin, withProjectLock, writeJsonAtomic } = require("../core/project");
 const { readTranslations, reviewSummary, rowId } = require("../core/project-translation");
-const { selectRows, sourceReport, ROLLBACK } = require("./release-rows");
+const { selectRows, sourceReport, ROLLBACK, MAX_IDS } = require("./release-rows");
 const { patchRoot, generatedPath, collectPatch, describePatch } = require("./package-release");
 const rpgmaker = require("../engines/rpgmaker");
 const fonts = require("../core/fonts");
@@ -194,6 +194,12 @@ function buildPatch(project, options = {}) {
         if (row) { held.push({ ...row, reason: "stale" }); lost.add(row.id); }
       }
       for (const id of report.unmatched || []) if (byId.has(id)) { held.push({ source: byId.get(id), id, reason: "unmatched" }); lost.add(id); }
+    }
+    // Engine reports keep at most MAX_IDS entries per list (the full sets are in by_source counts).
+    for (const report of reports) for (const field of ["stale", "unmatched"]) {
+      if (!Array.isArray(report[field]) || report[field].length <= MAX_IDS) continue;
+      report[field + "_total"] = report[field].length;
+      report[field] = report[field].slice(0, MAX_IDS);
     }
     const shipped = [];
     for (const [source, rows] of bySource) for (const row of rows) if (!lost.has(row.id)) shipped.push({ source, id: row.id });

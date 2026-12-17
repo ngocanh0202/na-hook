@@ -16,10 +16,10 @@ const { selectRows, capIds, ROLLBACK }=require("../release/release-rows");
 function printLeftOut(held){
   const by_reason={};
   for(const item of held) by_reason[item.reason]=(by_reason[item.reason]||0)+1;
-  const list=capIds(held.map(item=>({ id:item.row.id||item.row.key, reason:item.reason, ...(item.error?{error:item.error}:{}) })));
+  const list=capIds(held.map(item=>({ id:rowId(item.row), reason:item.reason, ...(item.error?{error:item.error}:{}) })));
   if(held.length){
     console.log(yellow("left out "+held.length+": "+Object.entries(by_reason).map(([reason,n])=>reason+" "+n).join(", "))+dim(" (the game keeps the original text for these)"));
-    for(const item of list.ids) console.log("  - "+String(item.id).slice(0,60)+": "+item.reason+(item.error?": "+item.error:""));
+    for(const item of list.ids) console.log("  - "+item.id+": "+item.reason+(item.error?": "+item.error:""));
   }
   return { count:held.length, by_reason, ids:list.ids };
 }
@@ -32,7 +32,7 @@ const inventory=require("../core/inventory");
 const projectFiles=require("../core/project");
 const translationGuide=require("../core/translation-guide");
 const { buildProfile, readProfile }=require("../core/profile");
-const { mergeJsonSource, mergeSourceEntries, mergeSources, batchProjectTranslations, applyProjectTranslations, mergeCaptures, importProjectTranslations, readTranslations, BATCH_FILTERS }=require("../core/project-translation");
+const { mergeJsonSource, mergeSourceEntries, mergeSources, batchProjectTranslations, applyProjectTranslations, mergeCaptures, importProjectTranslations, readTranslations, BATCH_FILTERS, rowId }=require("../core/project-translation");
 const review=require("../core/review");
 const { materializeEditor, startEditor }=require("../editor/server");
 const { exportProjectSkill }=require("../core/project-skill");
