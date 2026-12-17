@@ -122,6 +122,31 @@ try {
       ["www/fonts/BeVietnam.ttf", false], ["www/fonts/gamefont.css", true],
     ]);
     assert.deepEqual(fs.readdirSync(mvGame).sort(), ["Game.exe", "www"], "nothing is written into the game");
+    assert.match(built.rollback, /Gỡ cài đặt/);
+    assert.deepEqual(built.by_source, [], "nothing held back");
+
+    // A row with a broken placeholder is left out (keeps the original text), not fatal.
+    const { rowId, batchProjectTranslations } = require("../src/core/project-translation");
+    const good = fs.readFileSync(file);
+    const broken = readTranslations(file);
+    const potion = broken.strings.find(row => row.key === "Potion");
+    potion.value = "Thuốc \\C[2]";
+    fs.writeFileSync(file, JSON.stringify(broken));
+    const partial = await app.patchBuild({});
+    assert.equal(partial.counts.invalid, 1);
+    const items = partial.by_source.find(entry => entry.source === "www/data/Items.json");
+    assert.equal(items.invalid.ids[0].id, rowId(potion));
+    assert.match(items.invalid.ids[0].error, /\\C\[2\]/);
+    assert.match(partial.next, /translation_batch/);
+    const partialItems = JSON.parse(fs.readFileSync(path.join(partial.patch_dir, "www/data/Items.json"), "utf8"));
+    assert.ok(JSON.stringify(partialItems).includes("\"Potion\""), "the invalid row keeps the original text");
+    assert.ok(JSON.stringify(partialItems).includes("Hồi \\\\C[2]500"), "other rows of the file still ship");
+    // Two shipping rows with the same id still abort: that is a broken file, not a bad row.
+    const duplicated = readTranslations(file);
+    duplicated.strings.push({ ...duplicated.strings.find(row => row.key === "Yes") });
+    fs.writeFileSync(file, JSON.stringify(duplicated));
+    await assert.rejects(app.patchBuild({}), /translation validation failed/);
+    fs.writeFileSync(file, good);
 
     // Game data changed after translation: the old row is stale, never written over new text.
     const mapFile = path.join(mvGame, "www/data/Map001.json");
@@ -130,6 +155,11 @@ try {
     fs.writeFileSync(mapFile, JSON.stringify(changed));
     const rebuilt = await app.patchBuild({});
     assert.deepEqual(rebuilt.engines[0].stale, ["www/data/Map001.json/events/1/pages/0/list/0/parameters/4"]);
+    const staleEntry = rebuilt.by_source.find(entry => entry.source === "www/data/Map001.json");
+    assert.equal(staleEntry.stale.count, 1);
+    const fetched = batchProjectTranslations(project, { id: staleEntry.stale.ids[0], only: "all" });
+    assert.equal(fetched.items[0].key, "Old man", "the reported id fetches the row with translation_batch {id}");
+    assert.equal(rebuilt.counts.stale, 1);
     assert.equal(fs.existsSync(path.join(rebuilt.patch_dir, "www/fonts/gamefont.css")), false, "patch is rebuilt from scratch");
     assert.deepEqual(rebuilt.engines[0].game_fonts.fonts, [{ file: "www/fonts/mplus-1m-regular.woff", ok: null, note: "woff: cannot verify offline" }]);
     assert.match(rebuilt.engines[0].game_fonts.advice, /--font/);

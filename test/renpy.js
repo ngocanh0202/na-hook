@@ -58,10 +58,13 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-renpy-"));
   const vi = { "Hello, [player]!": "Xin chào, [player]!", "It is {b}late{/b}.": "Đã {b}muộn{/b} rồi.", "Go home": "Về nhà",
     "Start Game": "Bắt đầu", "Narration with \"quotes\".": "Lời dẫn có \"ngoặc\"." };
   for (const row of data.strings) if (vi[row.key]) { row.value = vi[row.key]; row.status = "translated"; }
-  data.strings.find(row => row.key === "Stay").value = "Ở lại {/i}";  // broken tag: must be rejected
+  data.strings.find(row => row.key === "Stay").value = "Ở lại {/i}";  // broken tag: left out, keeps the original text
   data.strings.find(row => row.key === "Stay").status = "translated";
   fs.writeFileSync(file, JSON.stringify(data));
-  await assert.rejects(app.patchBuild({}), /validation/);
+  const partial = await app.patchBuild({});
+  assert.equal(partial.counts.invalid, 1);
+  assert.ok(!fs.readFileSync(path.join(partial.patch_dir, "game", "zz_na_hook_vi.rpy"), "utf8").includes("{/i}"), "the broken row is not in the script");
+  assert.match(partial.engines.find(item => item.engine === "Ren'Py").stale_check, /project_update/);
   const fixed = readTranslations(file);
   fixed.strings.find(row => row.key === "Stay").value = "Ở lại";
   fs.writeFileSync(file, JSON.stringify(fixed));

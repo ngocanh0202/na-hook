@@ -347,7 +347,8 @@
     "keys": [
       "BUILDERS",
       "approvedBySource",
-      "buildPatch"
+      "buildPatch",
+      "releaseRows"
     ]
   },
   "release/proxy-template": {

@@ -40,11 +40,17 @@ const E = (ns, k, t, h) => ({ namespace: ns, key: k, text: t, sourceHash: h, nsH
   const data = readTranslations(file);
   const vi = { "Start Game": "Bắt đầu", "Score: {0}": "Điểm: {0}" };
   for (const row of data.strings) if (vi[row.key]) { row.value = vi[row.key]; row.status = "translated"; }
+  // A translated row whose text no longer exists in the game's .locres.
+  const removed = { ...data.strings.find(row => row.key === "Start Game"), id: "removed-row", key: "Removed text", value: "Đã bỏ" };
+  data.strings.push(removed);
   fs.writeFileSync(file, JSON.stringify(data));
 
   const built = await app.patchBuild({});
   const report = built.engines.find(item => item.engine === "Unreal");
   assert.equal(report.applied, 2);
+  assert.deepEqual(report.unmatched, ["removed-row"]);
+  assert.equal(built.counts.unmatched, 1);
+  assert.deepEqual(built.by_source.find(entry => entry.source === "Content/Paks").unmatched, { count: 1, ids: ["removed-row"] });
   assert.deepEqual(report.files, ["MyGame/Content/Paks/~mods/zz_na-hook_P.pak"]);
   const pak = JSON.parse(fs.readFileSync(path.join(built.patch_dir, ...report.files[0].split("/")), "utf8"));
   assert.equal(pak.version, "V11");

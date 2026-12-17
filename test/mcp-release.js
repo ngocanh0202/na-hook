@@ -95,6 +95,8 @@ async function main() {
     assert.equal(preflight.verified, false);
     assert.ok(preflight.files.every(item => item.operation === "replace" && item.original_sha256));
     assert.equal(preflight.counts.applied, 3);
+    assert.ok(Array.isArray(built.by_source));
+    assert.match(built.rollback, /Gỡ cài đặt/);
     const patched = JSON.parse(fs.readFileSync(path.join(built.patch_dir, "www/data/System.json"), "utf8"));
     assert.equal(patched.gameTitle, "Hành trình");
     if (process.platform === "win32") {

@@ -5,8 +5,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { resolveWithin, withProjectLock, writeJsonAtomic } = require("../core/project");
-const { readTranslations, isReleasable, reviewSummary } = require("../core/project-translation");
-const { TranslateModule } = require("../core/translate");
+const { readTranslations, reviewSummary, rowId } = require("../core/project-translation");
+const { selectRows, sourceReport, ROLLBACK } = require("./release-rows");
 const { patchRoot, generatedPath, collectPatch, describePatch } = require("./package-release");
 const rpgmaker = require("../engines/rpgmaker");
 const fonts = require("../core/fonts");
@@ -16,19 +16,29 @@ const adapters = require("../games");
 
 const FONT_EXT = /\.(ttf|otf|woff2?)$/i;
 
-/** Reviewed, non-empty translations grouped by source file: Map(path -> [{locator, key, value}]). */
-function approvedBySource(project, { requireApproved = false } = {}) {
+/**
+ * Rows of source files split for a release: bySource = Map(path -> [{id, locator, key, value}])
+ * holds the rows that ship; held / untranslated are [{source, id, reason?, error?}].
+ */
+function releaseRows(project, { requireApproved = false } = {}) {
   const data = readTranslations(resolveWithin(project.root, project.outputs.translations));
-  const rows = data.strings.filter(row => row.source_ref?.path && isReleasable(row, { requireApproved }));
-  const check = new TranslateModule().validate({ ...data, strings: rows }, { strictTags: true });
-  if (!check.valid) throw new Error("translation validation failed: " + check.errors.slice(0, 20).join(" | "));
-  const map = new Map();
-  for (const row of rows) {
-    const list = map.get(row.source_ref.path) || [];
-    list.push({ locator: row.source_ref.locator, key: row.key, value: row.value });
-    map.set(row.source_ref.path, list);
+  const { ship, held, untranslated } = selectRows(data.strings.filter(row => row.source_ref?.path), { requireApproved, strictTags: true });
+  const bySource = new Map();
+  for (const row of ship) {
+    const list = bySource.get(row.source_ref.path) || [];
+    list.push({ id: rowId(row), locator: row.source_ref.locator, key: row.key, value: row.value });
+    bySource.set(row.source_ref.path, list);
   }
-  return map;
+  return {
+    bySource,
+    held: held.map(item => ({ source: item.row.source_ref.path, id: rowId(item.row), reason: item.reason, ...(item.error ? { error: item.error } : {}) })),
+    untranslated: untranslated.map(row => ({ source: row.source_ref.path, id: rowId(row) })),
+  };
+}
+
+/** Translations that ship, grouped by source file: Map(path -> [{id, locator, key, value}]). */
+function approvedBySource(project, options = {}) {
+  return releaseRows(project, options).bySource;
 }
 
 function writePatchFile(root, relative, data) {
@@ -110,7 +120,8 @@ function buildRenpy(project, root, bySource, { font } = {}) {
   for (const [source, list] of bySource) if (source.startsWith("game/")) rows.push(...list);
   const fontPath = fontFile(project, font);
   if (!rows.length && !fontPath) return { engine: "Ren'Py", files: [], applied: 0 };
-  const report = { engine: "Ren'Py", files: [], applied: rows.length, generated: renpy.GENERATED };
+  const report = { engine: "Ren'Py", files: [], applied: rows.length, generated: renpy.GENERATED,
+    stale_check: "not available at build time: run project_update to detect changed source text" };
   let fontName = null;
   if (fontPath) {
     fontName = "na_hook_vi" + path.extname(fontPath).toLowerCase();
@@ -130,14 +141,18 @@ function buildUnreal(project, root, bySource) {
   if (!fs.existsSync(extractRoot)) return { engine: "Unreal", files: [], applied: 0, note: "run project_extract first (it unpacks the .locres files)" };
   let meta = {};
   try { meta = JSON.parse(fs.readFileSync(path.join(project.root, "unreal", "extract.json"), "utf8")); } catch (error) { /* defaults */ }
+  const rows = bySource.get("Content/Paks") || [];
   const text = new Map();
-  for (const row of bySource.get("Content/Paks") || []) text.set(row.key, row.value);
+  for (const row of rows) text.set(row.key, row.value);
   if (!text.size) return { engine: "Unreal", files: [], applied: 0 };
+  const seen = new Set();
   const built = unreal.buildPatch({ workDir: project.root, culture: meta.culture || "en", version: meta.version,
-    translate: source => text.has(source) ? text.get(source) : null });
+    translate: source => { seen.add(source); return text.has(source) ? text.get(source) : null; } });
   const target = path.relative(project.game_root, paks).split(path.sep).join("/") + "/~mods/" + unreal.PATCH_NAME;
+  // A row whose text is in no .locres entry: the game text changed (re-extract) or it is from another culture.
+  const unmatched = rows.filter(row => !seen.has(row.key)).map(row => row.id);
   return { engine: "Unreal", files: [writePatchFile(root, target, fs.readFileSync(built.pakPath))], applied: built.translated, total: built.total,
-    culture: meta.culture || "en", pak_version: meta.version || "V11" };
+    unmatched, culture: meta.culture || "en", pak_version: meta.version || "V11" };
 }
 
 const BUILDERS = [buildRpgMaker, buildRenpy, buildUnreal];
@@ -149,7 +164,8 @@ function buildPatch(project, options = {}) {
     fs.rmSync(root, { recursive: true, force: true });
     fs.mkdirSync(root, { recursive: true });
     const requireApproved = options.requireApproved === true;
-    const bySource = approvedBySource(project, { requireApproved });
+    const selection = releaseRows(project, { requireApproved });
+    const bySource = selection.bySource;
     const reports = BUILDERS.map(build => build(project, root, bySource, options)).filter(Boolean);
     for (const adapter of adapters) {
       const report = adapter.buildPatch?.(project, bySource, (relative, data) => writePatchFile(root, relative, data));
@@ -162,13 +178,33 @@ function buildPatch(project, options = {}) {
     const files = describePatch(collectPatch(project));
     const applied = reports.reduce((count, report) => count + report.applied, 0);
     const stale = reports.reduce((count, report) => count + (report.stale?.length || 0), 0);
+    const unmatched = reports.reduce((count, report) => count + (report.unmatched?.length || 0), 0);
     const eligible = [...bySource.values()].reduce((count, rows) => count + rows.length, 0);
-    const counts = { applied, stale, skipped: Math.max(0, eligible - applied - stale) };
+    const invalid = selection.held.filter(item => item.reason === "invalid").length;
+    const counts = { applied, stale, unmatched, invalid, skipped: Math.max(0, eligible - applied - stale - unmatched) };
     writeJsonAtomic(generatedPath(project), { schema_version: 1, generated, files, counts });
+    // Builders report stale rows as source + locator and unmatched rows by id: map both to rows.
+    const byLocator = new Map(), byId = new Map();
+    for (const [source, rows] of bySource) for (const row of rows) { byLocator.set(source + row.locator, { source, id: row.id }); byId.set(row.id, source); }
+    const lost = new Set();
+    const held = [...selection.held];
+    for (const report of reports) {
+      for (const where of report.stale || []) {
+        const row = byLocator.get(where);
+        if (row) { held.push({ ...row, reason: "stale" }); lost.add(row.id); }
+      }
+      for (const id of report.unmatched || []) if (byId.has(id)) { held.push({ source: byId.get(id), id, reason: "unmatched" }); lost.add(id); }
+    }
+    const shipped = [];
+    for (const [source, rows] of bySource) for (const row of rows) if (!lost.has(row.id)) shipped.push({ source, id: row.id });
+    const { by_source, sources_clean } = sourceReport({ shipped, held, untranslated: selection.untranslated });
     const review = reviewSummary(readTranslations(resolveWithin(project.root, project.outputs.translations)).strings);
-    return { patch_dir: root, engines: reports, generated, files, counts, review: { ...review, require_approved: requireApproved,
-      note: review.changes_requested ? review.changes_requested + " entries marked 'changes requested' were left out" : null } };
+    return { patch_dir: root, engines: reports, generated, files, counts, by_source, sources_clean,
+      ...(held.length ? { next: "Fetch the listed ids with translation_batch {id} (or {source, only}), fix them with translation_apply, then run patch_build again. Untranslated rows ship as the original text." } : {}),
+      rollback: ROLLBACK.patch,
+      review: { ...review, require_approved: requireApproved,
+        note: review.changes_requested ? review.changes_requested + " entries marked 'changes requested' were left out" : null } };
   });
 }
 
-module.exports = { buildPatch, approvedBySource, BUILDERS };
+module.exports = { buildPatch, approvedBySource, releaseRows, BUILDERS };
