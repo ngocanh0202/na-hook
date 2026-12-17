@@ -184,6 +184,7 @@ class TranslateModule {
     const list = Array.isArray(map) ? map : (map && map.strings) || [];
     const glossary = (!Array.isArray(map) && map && Array.isArray(map.glossary)) ? map.glossary : [];
     const errors = [], warnings = [];
+    const rowErrors = {};
     const seen = new Set();
     let translated = 0;
     const count = arr => arr.reduce((m, t) => (m[t] = (m[t] || 0) + 1, m), {});
@@ -201,7 +202,8 @@ class TranslateModule {
         const a = k[t] || 0, b = v[t] || 0;
         if (a === b) continue;
         const msg = `${label}: tag ${t} appears ${a}x in key but ${b}x in value`;
-        if (strictTags || (FORMAT_RE.test(t) && t !== "%%")) errors.push(msg); else warnings.push(msg);
+        if (strictTags || (FORMAT_RE.test(t) && t !== "%%")) { errors.push(msg); (rowErrors[i] = rowErrors[i] || []).push(msg); }
+        else warnings.push(msg);
       }
       for (const g of this._glossaryHits(key, glossary)) {
         if (g.translation && value.toLowerCase().indexOf(g.translation.toLowerCase()) < 0) {
@@ -212,7 +214,7 @@ class TranslateModule {
         warnings.push(`${label}: value is ${(value.length / key.length).toFixed(1)}x longer than key — possible UI overflow`);
       }
     });
-    return { valid: errors.length === 0, errors, warnings,
+    return { valid: errors.length === 0, errors, warnings, row_errors: rowErrors,
              stats: { total: list.length, translated, untranslated: list.length - translated } };
   }
 

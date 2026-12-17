@@ -376,6 +376,17 @@
       "routeGuidance"
     ]
   },
+  "release/release-rows": {
+    "type": "object",
+    "keys": [
+      "MAX_IDS",
+      "REASONS",
+      "ROLLBACK",
+      "capIds",
+      "selectRows",
+      "sourceReport"
+    ]
+  },
   "runtime/elevated-ctrl": {
     "type": "object",
     "keys": [
