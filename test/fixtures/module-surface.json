@@ -486,5 +486,16 @@
       "hasFailures",
       "machine"
     ]
+  },
+  "translation/proxy-import": {
+    "type": "object",
+    "keys": [
+      "FORMATS",
+      "MAX_BYTES",
+      "detectFormat",
+      "parsePairs",
+      "scanGame",
+      "vietnameseSide"
+    ]
   }
 }
