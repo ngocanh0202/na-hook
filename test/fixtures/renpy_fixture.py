@@ -103,7 +103,7 @@ def main(root):
     open(os.path.join(game, "screens.rpyc"), "wb").write(rpyc(screens))
     open(os.path.join(game, "screens.rpy"), "w").write('screen main_menu():\n    text "IGNORED because compiled"\n')
     open(os.path.join(game, "extra.rpy"), "w", encoding="utf-8").write(
-        'define m = Character(_("Mai"))\nlabel extra:\n    m "Plain script line."\n    "Lan" "Literal speaker line."\n    x "Unknown var line."\n    "Narration with \\"quotes\\"."\n'
+        'define m = Character(_("Mai"))\nlabel extra:\n    m "Plain script line."\n    extend "and still talking."\n    centered "Chapter One begins"\n    "Lan" "Literal speaker line."\n    x "Unknown var line."\n    "Narration with \\"quotes\\"."\n'
         '    play music "theme.ogg"\n    menu:\n        "Left":\n            pass\n'
         'init python:\n    x = "not dialogue"\n')
 

@@ -88,7 +88,8 @@ try {
     assert.equal(g.truncated, true);
     assert.ok(Buffer.byteLength(g.content) <= 12288);
     assert.ok(!g.content.includes("�"));
-    assert.equal(g.hash, guide.readGuide(project).hash);
+    assert.equal(g.hash, undefined, "a truncated guide has no hash: saving from it would drop the tail");
+    assert.match(g.warning, /translation_guide/);
   });
 
   test("guideForBatch on a missing file", () => {

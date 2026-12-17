@@ -347,15 +347,30 @@ def scan_rpy(source, text, collector):
             collector.add("say", number, value, who)
 
 
+# Ren'Py's own sayers (renpy/common, never scanned): not characters.
+NO_SPEAKER = {"narrator", "centered", "vcentered", "nvl_narrator", "adv"}
+
+
 def resolve_speakers(rows, defines):
-    """Turn each say row's raw who (variable or string literal) into "speaker": display name."""
+    """Turn each say row's raw who (variable or string literal) into "speaker": display name.
+    extend continues the previous say line of the same file."""
+    last = {}
     for row in rows:
         who = row.pop("who", None)
-        if not who:
+        if row.get("kind") != "say":
             continue
-        name = literal(who) if who[0] in "\"'" or who[:2] in ("u\"", "u'", "r\"", "r'") else defines.get(who, who)
-        if isinstance(name, str) and name.strip():
-            row["speaker"] = name.strip()
+        if who == "extend":
+            name = last.get(row["source"])
+        elif not who or who in NO_SPEAKER:
+            name = None
+        elif who[0] in "\"'" or who[:2] in ("u\"", "u'", "r\"", "r'"):
+            name = literal(who)
+        else:
+            name = defines.get(who, who)
+        name = name.strip() if isinstance(name, str) and name.strip() else None
+        last[row["source"]] = name
+        if name:
+            row["speaker"] = name
 
 
 # ----------------------------------------------------------------------------- main ----

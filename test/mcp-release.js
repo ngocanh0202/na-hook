@@ -55,9 +55,11 @@ async function main() {
     assert.equal(extracted.engine, "RPG Maker MV");
     assert.ok(listing.includes("translation_guide"));
     assert.match(init.instructions, /translation_guide/);
+    const guideSchema = (await call("tools/list", {})).result.tools.find(item => item.name === "translation_guide").inputSchema;
+    assert.equal(guideSchema.properties.expected_hash.type, "string", "plain string type for strict clients");
     const missingGuide = await tool("translation_guide");
     assert.equal(missingGuide.exists, false);
-    const savedGuide = await tool("translation_guide", { content: "# Guide\n", expected_hash: missingGuide.hash });
+    const savedGuide = await tool("translation_guide", { content: "# Guide\n" });
     assert.equal((await tool("translation_guide")).hash, savedGuide.hash);
     const staleGuide = await call("tools/call", { name: "translation_guide", arguments: { content: "# Other\n", expected_hash: missingGuide.hash } });
     assert.equal(staleGuide.result.isError, true);

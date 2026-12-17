@@ -40,8 +40,8 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-renpy-"));
   const file = path.join(project.root, project.outputs.translations);
   const data = readTranslations(file);
   const keys = data.strings.map(row => row.key).sort();
-  assert.deepEqual(keys, ["Bye.", "Go home", "Hello, [player]!", "It is {b}late{/b}.", "Left",
-    "Literal speaker line.", "Mai", "Narration with \"quotes\".", "Plain script line.", "Preferences", "Saved!", "Start Game", "Stay", "Unknown var line."]);
+  assert.deepEqual(keys, ["Bye.", "Chapter One begins", "Go home", "Hello, [player]!", "It is {b}late{/b}.", "Left",
+    "Literal speaker line.", "Mai", "Narration with \"quotes\".", "Plain script line.", "Preferences", "Saved!", "Start Game", "Stay", "Unknown var line.", "and still talking."]);
   assert.ok(!keys.includes("Bonjour"), "existing translations into other languages are skipped");
   const speakerOf = key => data.strings.find(row => row.key === key).source_context;
   assert.equal(speakerOf("Hello, [player]!"), "Speaker: Eileen", "compiled define Character()");
@@ -52,6 +52,8 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-renpy-"));
   assert.equal(speakerOf("Literal speaker line."), "Speaker: Lan", "string literal speaker");
   assert.equal(speakerOf("Unknown var line."), "Speaker: x", "undefined variable keeps its name");
   assert.equal(speakerOf("Go home"), undefined, "menu choices have no speaker");
+  assert.equal(speakerOf("and still talking."), "Speaker: Mai", "extend continues the previous speaker");
+  assert.equal(speakerOf("Chapter One begins"), undefined, "built-in centered is not a character");
 
   const vi = { "Hello, [player]!": "Xin chào, [player]!", "It is {b}late{/b}.": "Đã {b}muộn{/b} rồi.", "Go home": "Về nhà",
     "Start Game": "Bắt đầu", "Narration with \"quotes\".": "Lời dẫn có \"ngoặc\"." };

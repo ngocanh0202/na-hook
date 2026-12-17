@@ -66,8 +66,9 @@ function guideForBatch(project) {
   if (current.bytes <= GUIDE_LIMIT) return { path: current.path, hash: current.hash, content: current.content };
   let content = Buffer.from(current.content).subarray(0, GUIDE_LIMIT).toString("utf8");
   while (content.endsWith("�")) content = content.slice(0, -1);
-  return { path: current.path, hash: current.hash, content, truncated: true,
-    warning: `translation guide is ${current.bytes} bytes; only the first 12 KiB is sent. Shorten it.` };
+  // No hash: saving this cut copy would silently drop the tail; edits must start from a full translation_guide read.
+  return { path: current.path, content, truncated: true,
+    warning: `translation guide is ${current.bytes} bytes; only the first 12 KiB is sent. Read the full guide with translation_guide before editing it, and shorten it.` };
 }
 
 module.exports = { GUIDE_FILE, GUIDE_LIMIT, guideTemplate, ensureGuide, readGuide, writeGuide, guideForBatch };
