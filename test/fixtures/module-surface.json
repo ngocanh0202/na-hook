@@ -1,0 +1,458 @@
+{
+  "agent-setup": {
+    "type": "object",
+    "keys": [
+      "SKILLS_DIR",
+      "SKILL_TARGETS",
+      "agentTable",
+      "bundledSkills",
+      "callingAgent",
+      "configureClient",
+      "defaultMcpCommand",
+      "detectMcpClients",
+      "installSkills",
+      "mergeMcpConfig",
+      "normalizeMcpCommand",
+      "selectClients",
+      "skillRoots",
+      "tomlSection"
+    ]
+  },
+  "autocomplete": {
+    "type": "object",
+    "keys": [
+      "ARG_HINTS",
+      "COMMANDS",
+      "complete",
+      "hintFor",
+      "makeCompleter"
+    ]
+  },
+  "cli": {
+    "type": "object",
+    "keys": [
+      "App",
+      "detectMcpClients",
+      "main",
+      "mergeMcpConfig",
+      "normalizeMcpCommand",
+      "splitArgs"
+    ]
+  },
+  "detect": {
+    "type": "object",
+    "keys": [
+      "detect",
+      "formatReport",
+      "pickMainExe",
+      "rankExes"
+    ]
+  },
+  "editor/server": {
+    "type": "object",
+    "keys": [
+      "materializeEditor",
+      "startEditor"
+    ]
+  },
+  "elevated-ctrl": {
+    "type": "object",
+    "keys": [
+      "CONFIG_NAME",
+      "ElevatedFridaCtrl",
+      "randomPipeName"
+    ]
+  },
+  "elevated-helper": {
+    "type": "object",
+    "keys": [
+      "ELEVATED_UAC_DENIAL_CODE",
+      "ElevatedHelper",
+      "buildElevatedLaunchCommand",
+      "createStartupTimeoutError",
+      "createUacDenialError",
+      "decodePsCommand",
+      "encodePsCommand",
+      "isUacDenial",
+      "startElevatedProcess",
+      "winQuoteArg"
+    ]
+  },
+  "elevated-protocol": {
+    "type": "object",
+    "keys": [
+      "ALLOWED_OPERATIONS",
+      "ELEVATED_FRAME_LIMIT_BYTES",
+      "ELEVATED_MAP_MAX_BYTES",
+      "ELEVATED_MAP_MAX_ENTRIES",
+      "ELEVATED_MAP_MAX_FIELD_BYTES",
+      "ELEVATED_PROTOCOL_VERSION",
+      "ERROR_BAD_TOKEN",
+      "ERROR_BAD_VERSION",
+      "ERROR_EXCESS_CLIENT",
+      "ERROR_INITIAL_TARGET_USED",
+      "ERROR_INVALID_PARAMS",
+      "ERROR_MAP_TOO_LARGE",
+      "ERROR_TARGET_NOT_ALLOWED",
+      "ERROR_UNKNOWN_OP",
+      "FRAME_ERROR_MALFORMED",
+      "FRAME_ERROR_TOO_LARGE",
+      "HANDSHAKE_OP",
+      "encodeFrame",
+      "insideRoot",
+      "parseFrame",
+      "tokenMatches",
+      "validateHandshake",
+      "validateInitialOperation",
+      "validateMapLimits",
+      "validateMountPaths",
+      "validateOperation"
+    ]
+  },
+  "fonts": {
+    "type": "object",
+    "keys": [
+      "FONT_ADVICE",
+      "VI_CHARS",
+      "checkFont",
+      "checkFonts",
+      "checkPackedFonts",
+      "classifyPackedFonts",
+      "coverageFromCodepoints",
+      "coverageFromTtf",
+      "readCmap"
+    ]
+  },
+  "frida-ctrl": {
+    "type": "object",
+    "keys": [
+      "FRIDA_OK",
+      "FridaCtrl",
+      "WIN_ERROR_ACCESS_DENIED",
+      "WIN_ERROR_ELEVATION_REQUIRED",
+      "buildInjectScript",
+      "buildMountScript",
+      "buildUnityCaptureScript",
+      "connectMessage",
+      "describeFridaError",
+      "flattenMap",
+      "isFridaOk",
+      "loadFrida",
+      "normalizeFontSpec",
+      "winErrorCodeOf"
+    ]
+  },
+  "game-adapters/index": {
+    "type": "array",
+    "keys": [
+      "0"
+    ]
+  },
+  "game-adapters/reverse1999": {
+    "type": "object",
+    "keys": [
+      "buildPatch",
+      "extract",
+      "id",
+      "matchesSource",
+      "validateRelease"
+    ]
+  },
+  "game-installer": {
+    "type": "object",
+    "keys": [
+      "buildInstaller"
+    ]
+  },
+  "inventory": {
+    "type": "object",
+    "keys": [
+      "DEFAULT_CONCURRENCY",
+      "DEFAULT_LIMIT",
+      "DEFAULT_MAX_BYTES",
+      "KIND_BY_EXTENSION",
+      "MAX_LIMIT",
+      "projectInventory",
+      "projectSnapshot",
+      "queryInventory",
+      "refreshProjectInventory",
+      "saveProjectInventory",
+      "scanInventory",
+      "writeInventory"
+    ]
+  },
+  "locres": {
+    "type": "object",
+    "keys": [
+      "MAGIC",
+      "VERSION_NAMES",
+      "buildLocres",
+      "parseLocres",
+      "readLocres",
+      "writeLocres"
+    ]
+  },
+  "machine-translation": {
+    "type": "object",
+    "keys": [
+      "hasFailures",
+      "machine"
+    ]
+  },
+  "mcp-server": {
+    "type": "object",
+    "keys": [
+      "TOOLS",
+      "captureText",
+      "runMcpServer"
+    ]
+  },
+  "native-gen": {
+    "type": "object",
+    "keys": [
+      "MINHOOK_DIR",
+      "NATIVE_DIR",
+      "TSV_NAME",
+      "buildProxy",
+      "generate",
+      "msvcEnv"
+    ]
+  },
+  "nikke": {
+    "type": "object",
+    "keys": [
+      "editsFor",
+      "run"
+    ]
+  },
+  "nikke-locale": {
+    "type": "object",
+    "keys": [
+      "hasNkdbHeader",
+      "inspectNikkeLocaleCache"
+    ]
+  },
+  "package-release": {
+    "type": "object",
+    "keys": [
+      "PATCH_DIR",
+      "assemble",
+      "collectPatch",
+      "compile",
+      "describePatch",
+      "generatedPath",
+      "packageRelease",
+      "patchPreflight",
+      "patchRoot",
+      "prepareRelease"
+    ]
+  },
+  "patch-build": {
+    "type": "object",
+    "keys": [
+      "BUILDERS",
+      "approvedBySource",
+      "buildPatch"
+    ]
+  },
+  "pe": {
+    "type": "object",
+    "keys": [
+      "SUBSYSTEMS",
+      "extractStrings",
+      "fileStrings",
+      "getExports",
+      "getImports",
+      "inspectPe",
+      "readPeInfo"
+    ]
+  },
+  "profile": {
+    "type": "object",
+    "keys": [
+      "buildProfile",
+      "fingerprint",
+      "readProfile"
+    ]
+  },
+  "project": {
+    "type": "object",
+    "keys": [
+      "initProject",
+      "isInside",
+      "readProject",
+      "resolveProject",
+      "resolveWithin",
+      "selectProjectExecutable",
+      "withProjectLock",
+      "writeFileAtomic",
+      "writeJsonAtomic"
+    ]
+  },
+  "project-extractor": {
+    "type": "object",
+    "keys": [
+      "runProjectExtractor"
+    ]
+  },
+  "project-skill": {
+    "type": "object",
+    "keys": [
+      "exportProjectSkill"
+    ]
+  },
+  "project-translation": {
+    "type": "object",
+    "keys": [
+      "BATCH_FILTERS",
+      "REVIEW_STATES",
+      "applyProjectTranslations",
+      "batchProjectTranslations",
+      "importProjectTranslations",
+      "isReleasable",
+      "mergeCaptures",
+      "mergeJsonSource",
+      "mergeSourceEntries",
+      "mergeSources",
+      "normalizeReview",
+      "readTranslations",
+      "reviewSummary",
+      "revisionOf",
+      "rowId",
+      "rowIssues",
+      "sourceEntries"
+    ]
+  },
+  "project-update": {
+    "type": "object",
+    "keys": [
+      "updateProject"
+    ]
+  },
+  "proxy-template": {
+    "type": "object",
+    "keys": [
+      "PREFERRED",
+      "UNPROXYABLE",
+      "createProxyTemplate",
+      "exportsInc",
+      "writeEvidence"
+    ]
+  },
+  "release": {
+    "type": "object",
+    "keys": [
+      "gameFingerprint",
+      "getVerifiedProxy",
+      "hashFile",
+      "inspectTestProxy",
+      "verifyProxy"
+    ]
+  },
+  "release-route": {
+    "type": "object",
+    "keys": [
+      "routeGuidance"
+    ]
+  },
+  "renpy": {
+    "type": "object",
+    "keys": [
+      "GENERATED",
+      "SCRIPT",
+      "detect",
+      "extract",
+      "script",
+      "toSources"
+    ]
+  },
+  "reverse1999": {
+    "type": "object",
+    "keys": [
+      "LOCALE_PAYLOAD",
+      "LOGIN_SIDECAR",
+      "LOGIN_SOURCE",
+      "buildLoginSidecar",
+      "decodeLanguage",
+      "isLocaleSource",
+      "languageTableName",
+      "patchLanguage",
+      "readLanguageEntries"
+    ]
+  },
+  "review": {
+    "type": "object",
+    "keys": [
+      "REVIEW_FORMAT",
+      "buildReviewHtml",
+      "csvEntries",
+      "importIntoFile",
+      "parseCsv",
+      "poEntries",
+      "readImportFile",
+      "reviewItems",
+      "reviewJsonEntries"
+    ]
+  },
+  "routes": {
+    "type": "object",
+    "keys": [
+      "ROUTES",
+      "recommendRoutes"
+    ]
+  },
+  "rpgmaker": {
+    "type": "object",
+    "keys": [
+      "MESSAGE_LINES",
+      "applyRows",
+      "detect",
+      "extract",
+      "fileEntries",
+      "fontCss"
+    ]
+  },
+  "template-match": {
+    "type": "object",
+    "keys": [
+      "compileKey",
+      "compileTemplates",
+      "fill",
+      "matchTemplate"
+    ]
+  },
+  "translate": {
+    "type": "object",
+    "keys": [
+      "TAG_RE_SRC",
+      "TranslateModule"
+    ]
+  },
+  "translation-store": {
+    "type": "object",
+    "keys": [
+      "commitEdits",
+      "migrateStore",
+      "openMultipart",
+      "readEntry",
+      "readStore",
+      "storeInfo",
+      "writeStore"
+    ]
+  },
+  "unreal": {
+    "type": "object",
+    "keys": [
+      "PATCH_NAME",
+      "buildPatch",
+      "cultures",
+      "extract",
+      "findPaks",
+      "findRepak",
+      "importToMap",
+      "listLocres",
+      "paksDir",
+      "pickVersion"
+    ]
+  }
+}
