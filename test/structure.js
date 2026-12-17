@@ -40,7 +40,7 @@ const MOVES = [
 const OLD_PATHS = MOVES.flatMap(([from]) => from.endsWith("/") ? ["src/" + from, "src/game-adapters"]
   : ["src/" + from, "src/" + from.slice(0, -3) + '"']).filter((p, i, a) => a.indexOf(p) === i);
 const OLD_PATH_SCAN = ["src/**/*.js", "bin/*.js", "test/*.js", "test/fixtures/*.js", "test/*.py", "package.json",
-  ".claude-plugin/plugin.json", ".github/workflows/*.yml"];
+  ".claude-plugin/plugin.json", ".github/workflows/*.yml", "README.md", "docs/project-maintenance.md", "src/skills/**/*.md"];
 
 let pass = 0, fail = 0;
 function ok(cond, msg) { if (cond) { pass++; console.log("  ok   " + msg); } else { fail++; console.log("  FAIL " + msg); } }

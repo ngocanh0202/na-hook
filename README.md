@@ -695,40 +695,55 @@ bin/na-hook.js, bin/na-hook-mcp.js   # entry CLI / MCP server
 bin/na-hook-plugin-mcp.js # entry MCP của plugin Claude Code (ưu tiên na-hook cài global → npx → bản trong plugin)
 .claude-plugin/           # plugin.json + marketplace.json (plugin Claude Code: MCP + skill)
 bin/na-hook-helper.js     # entry helper UAC nội bộ (chỉ đọc JSON config, không tương tác)
-src/cli.js                # REPL + lệnh /..., play, project, package, setup (không bao giờ ghi vào thư mục game)
-src/agent-setup.js        # mcp-config / skills install: nhận diện agent, ghi JSON/TOML, gọi claude/codex CLI, copy skill
-src/mcp-server.js         # MCP server (stdio, 45 tools)
-src/detect.js, profile.js, routes.js  # nhận diện engine, hồ sơ game, hướng dịch theo engine
-src/project.js, project-translation.js, project-skill.js  # project Việt hóa: gắn game, bản dịch theo id/revision, skill riêng
+src/cli/
+  cli.js                  # REPL + lệnh /..., play, project, package, setup (không bao giờ ghi vào thư mục game)
+  agent-setup.js          # mcp-config / skills install: nhận diện agent, ghi JSON/TOML, gọi claude/codex CLI, copy skill
+  autocomplete.js         # gợi ý + tab-complete lệnh REPL
+src/mcp/mcp-server.js     # MCP server (stdio, 45 tools)
+src/core/                 # phần dùng chung cho mọi game/engine
+  detect.js, profile.js, routes.js  # nhận diện engine, hồ sơ game, hướng dịch theo engine
+  project.js, project-translation.js, project-skill.js, project-update.js, project-extractor.js
+                          # project Việt hóa: gắn game, bản dịch theo id/revision, skill riêng, cập nhật nguồn
+  translation-store.js, translate.js  # translations.json: export/merge, CSV/PO/TSV, validate, batch/apply, glossary
+  review.js               # file review .html độc lập; nhập lại CSV / PO / kết quả duyệt
+  inventory.js            # game_inventory: quét 1 lần + cache, manifest ngoài game folder, JSON giới hạn
+  pe.js, fonts.js         # PE import/export table; cmap TTF/OTF/TTC (font tiếng Việt)
+  template-match.js       # template cho chuỗi động (Frida + Node)
+src/engines/              # game offline: xử lý theo engine
+  rpgmaker.js, renpy.js   # RPG Maker MV/MZ, Ren'Py: trích xuất + áp bản dịch vào tệp
+  unreal.js, locres.js    # Unreal: repak, .locres đọc/ghi (Legacy → Optimized_CityHash64_UTF16), patch pak
+src/games/                # code riêng từng game
+  index.js                # danh sách adapter game cho release
+  nikke/                  # NIKKE: nikke.js (lệnh na-hook nikke), nikke-locale.js
+  reverse1999/            # Reverse:1999: reverse1999.js (định dạng dữ liệu), adapter.js (patch/release)
+src/runtime/              # chạy cùng game: Frida, helper UAC, DLL native
+  frida-ctrl.js           # Frida: 3 script slot (capture, inject, mount)
+  elevated-ctrl.js        # broker + remote controller (ElevatedFridaCtrl) cho helper UAC
+  elevated-helper.js      # helper UAC: net server 1 client, dispatch allowlist, launcher PowerShell RunAs
+  elevated-protocol.js    # frame JSON newline, handshake token timing-safe, allowlist op + mount policy
+  native-gen.js           # sinh project runtime native (launcher + DLL)
+  native/                 # nahook_rt.cpp, nahook_launch.cpp, nahook_proxy.cpp, template_match.inc (C++)
+  native/installer/       # bộ cài người chơi (C# WinForms): InstallerForm, InstallTransaction, GameIconReader
+  vendor/minhook/         # MinHook (BSD-2)
+  hooks/
+    unity_text.js         # Unity UI text (IL2CPP + Mono): setters + OnEnable — /hook unity, inject
+    unreal_mount.js       # Unreal mount ảo (kernel32/kernelbase file API)
+    inject_text.js        # inject: Lua, mono_string_new*, GDI *W (+ unity_text)
+    lua.js, unity_mono.js, tag_detect.js, generic.js, unreal.js, godot.js
+src/release/              # đóng gói bản Việt hóa
+  patch-build.js          # dựng release/patch (RPG Maker, Ren'Py, Unreal) + kiểm tra font
+  package-release.js      # manifest + biên dịch bộ cài .exe (csc)
+  proxy-template.js, release.js, release-route.js  # mẫu DLL proxy (adapter/), bằng chứng thử nghiệm, xác minh DLL + phiên bản game
+  game-installer.js       # bộ cài thử nghiệm có thể gỡ cho game
+src/translation/machine-translation.js  # dịch máy offline (Argos)
 src/editor/               # trình sửa + duyệt bản dịch (na-hook translate edit; cũng là giao diện của file review .html)
-src/review.js             # file review .html độc lập; nhập lại CSV / PO / kết quả duyệt
-src/rpgmaker.js, renpy.js # RPG Maker MV/MZ, Ren'Py: trích xuất + áp bản dịch vào tệp
-src/patch-build.js        # dựng release/patch (RPG Maker, Ren'Py, Unreal) + kiểm tra font
-src/package-release.js    # manifest + biên dịch bộ cài .exe (csc)
-src/proxy-template.js, release.js  # mẫu DLL proxy (adapter/), bằng chứng thử nghiệm, xác minh DLL + phiên bản game
-src/pe.js, fonts.js       # PE import/export table; cmap TTF/OTF/TTC (font tiếng Việt)
-src/frida-ctrl.js         # Frida: 3 script slot (capture, inject, mount)
-src/inventory.js          # game_inventory: quét 1 lần + cache, manifest ngoài game folder, JSON giới hạn
-src/elevated-ctrl.js      # broker + remote controller (ElevatedFridaCtrl) cho helper UAC
-src/elevated-helper.js    # helper UAC: net server 1 client, dispatch allowlist, launcher PowerShell RunAs
-src/elevated-protocol.js  # frame JSON newline, handshake token timing-safe, allowlist op + mount policy
-src/translate.js          # translations.json: export/merge, CSV/PO/TSV, validate, batch/apply, glossary
-src/template-match.js     # template cho chuỗi động (Frida + Node)
-src/unreal.js, locres.js  # Unreal: repak, .locres đọc/ghi (Legacy → Optimized_CityHash64_UTF16), patch pak
-src/native-gen.js         # sinh project runtime native (launcher + DLL)
-src/native/               # nahook_rt.cpp, nahook_launch.cpp, nahook_proxy.cpp, template_match.inc (C++)
-src/native/installer/     # bộ cài người chơi (C# WinForms): InstallerForm, InstallTransaction, GameIconReader
-src/vendor/minhook/       # MinHook (BSD-2)
-src/py/unity_extract.py   # UnityPy: TextAsset / MonoBehaviour -> chuỗi cần dịch
-src/py/renpy_extract.py   # Ren'Py: đọc .rpyc / .rpa / .rpy (unpickler giới hạn, không chạy code game)
+src/py/                   # script Python (gọi lẫn nhau theo tên nên để chung một thư mục)
+  unity_extract.py        # UnityPy: TextAsset / MonoBehaviour -> chuỗi cần dịch
+  renpy_extract.py        # Ren'Py: đọc .rpyc / .rpa / .rpy (unpickler giới hạn, không chạy code game)
+  nikke_nkdb.py, nikke_patch.py, extract_story.py, game_payload.py, morimens_extract.py, argos_vi.py
 src/skills/               # bộ skill cho agent: game-translation-workflow (điểm vào), game-discovery, game-text-extraction,
                           # game-runtime-capture, game-translation-review-release, na-hook-setup
-src/hooks/
-  unity_text.js           # Unity UI text (IL2CPP + Mono): setters + OnEnable — /hook unity, inject
-  unreal_mount.js         # Unreal mount ảo (kernel32/kernelbase file API)
-  inject_text.js          # inject: Lua, mono_string_new*, GDI *W (+ unity_text)
-  lua.js, unity_mono.js, tag_detect.js, generic.js, unreal.js, godot.js
-test/                     # agent-setup (mcp-config/skills/plugin), smoke, translate, inject (Frida/IL2CPP/Mono/kernel32 giả lập), inventory, workflow (+MCP),
+test/                     # structure (lưới an toàn cấu trúc: export, đường dẫn, gói npm), agent-setup (mcp-config/skills/plugin), smoke, translate, inject (Frida/IL2CPP/Mono/kernel32 giả lập), inventory, workflow (+MCP),
                           # unreal (repak giả hoặc thật), unity-extract (Python), native-cpp (C++ vs JS + build MinGW),
                           # project-*, rpgmaker, renpy, unreal-release, proxy-template, release, installer,
                           # packaged-release (biên dịch + chạy bộ cài thật), mcp-release (luồng MCP tới bộ cài)
