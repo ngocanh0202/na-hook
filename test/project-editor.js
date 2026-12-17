@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const http = require("node:http");
-const { spawnSync } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const { initProject, writeJsonAtomic } = require("../src/core/project");
 
 assert.ok(fs.existsSync(path.join(__dirname, "../src/editor/server.js")), "project editor server is available");
@@ -85,4 +85,57 @@ async function run() {
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
-run().catch(error => { console.error(error); process.exitCode = 1; });
+const CLI = path.join(__dirname, "..", "bin", "na-hook.js");
+const cliEnv = () => { const env = { ...process.env }; delete env.NA_HOOK_WORKDIR; return env; };
+
+/** `na-hook translate edit --project <dir>` serves the editor until stopped. */
+function cliEditorUrl(args, cwd) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [CLI, "translate", "edit", ...args], { cwd, env: cliEnv() });
+    let out = "", err = "";
+    const timer = setTimeout(() => { child.kill(); reject(new Error("no URL within 15s: " + out + err)); }, 15000);
+    child.stdout.on("data", chunk => {
+      out += chunk;
+      const url = /^http:\/\/127\.0\.0\.1:\d+\/$/m.exec(out);
+      if (url && /Ctrl\+C/.test(out)) { clearTimeout(timer); resolve({ url: url[0], out, child }); }
+    });
+    child.stderr.on("data", chunk => { err += chunk; });
+    child.once("exit", code => { clearTimeout(timer); reject(new Error("exited " + code + ": " + out + err)); });
+  });
+}
+
+async function runCli() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-editor-cli-"));
+  const game = path.join(root, "game"), dir = path.join(root, "project"), empty = path.join(root, "empty");
+  for (const target of [game, dir, empty]) fs.mkdirSync(target);
+  let child;
+  try {
+    initProject(dir, game);
+    const started = await cliEditorUrl(["--project", dir], empty);
+    child = started.child;
+    assert.equal((await request(started.url, "/")).status, 200);
+    assert.match(started.out, /Ctrl\+C/);
+    await new Promise(resolve => { child.once("exit", resolve); child.kill(); });
+
+    // --project wins over the project of the current folder.
+    const otherGame = path.join(root, "other-game"), other = path.join(root, "other");
+    for (const target of [otherGame, other]) fs.mkdirSync(target);
+    initProject(other, otherGame);
+    const fromOther = await cliEditorUrl(["--project", dir], other);
+    child = fromOther.child;
+    assert.equal((await request(fromOther.url, "/")).status, 200);
+
+    for (const args of [[], ["--project", empty]]) {
+      const r = spawnSync(process.execPath, [CLI, "translate", "edit", ...args], { cwd: empty, env: cliEnv(), encoding: "utf8" });
+      assert.equal(r.status, 1, "translate edit " + args.join(" ") + ": " + r.stdout + r.stderr);
+      assert.match(r.stderr, /Không tìm thấy project/);
+      assert.doesNotMatch(r.stderr, /\n\s+at /);
+    }
+    console.log("CLI translate edit --project, friendly missing-project error passed");
+  } finally {
+    if (child && child.exitCode === null && child.signalCode === null) await new Promise(resolve => { child.once("exit", resolve); child.kill(); });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+run().then(runCli).catch(error => { console.error(error); process.exitCode = 1; });

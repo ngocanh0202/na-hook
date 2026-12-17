@@ -1466,8 +1466,17 @@ function main(argv){
   if(["proxy","skill","package"].includes(argv[0])) return releaseCommand(argv);
   if(argv[0]==="patch") return patchCommand(argv.slice(1));
   if(argv[0]==="translate" && argv[1]==="edit"){
-    const project=new App().requireProject();
-    return startEditor(project).then(editor=>{ console.log(editor.url); return 0; });
+    let project=null;
+    try{
+      const opts=commandOptions(argv.slice(2),{values:["project"]});
+      // --project names the project outright: it wins over NA_HOOK_WORKDIR and the current folder.
+      project=opts.project ? projectFiles.readProject(path.resolve(opts.project)) : new App().project;
+    }catch{ project=null; }
+    if(!project){
+      console.error("Không tìm thấy project na-hook. Dùng: na-hook translate edit --project <thư mục project>  (tạo mới: na-hook project init --game <thư mục game>)");
+      return 1;
+    }
+    return startEditor(project).then(editor=>{ console.log(editor.url); console.log("Ctrl+C để dừng trình sửa."); return 0; });
   }
   if(argv[0]==="translate" && ["import","review"].includes(argv[1])) return translateCommand(argv.slice(1));
   const {dir,help,bad,profile,json,play,exe,tr}=parseArgs(argv);
@@ -1493,7 +1502,7 @@ function main(argv){
     console.log('  na-hook project status [--json] | na-hook inventory | na-hook extract');
     console.log('  na-hook nikke --help  # NIKKE PC locale commands');
     console.log('  na-hook translate ai|machine --help  # AI work batch or offline Argos preview');
-    console.log('  na-hook translate edit | translate review [--only unreviewed] | translate import <file>');
+    console.log('  na-hook translate edit [--project <dir>] | translate review [--only unreviewed] | translate import <file>');
     console.log('  na-hook patch build [--require-approved] | na-hook skill export | na-hook package [--proxy <dll> | --game shadow|reverse1999|nikke|offline] [--require-approved]');
     if(bad) console.log(yellow("note: '"+bad+"' is not a directory; use: na-hook run <dir>"));
     return 0;
