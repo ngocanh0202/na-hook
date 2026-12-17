@@ -190,6 +190,18 @@
       "TranslateModule"
     ]
   },
+  "core/translation-guide": {
+    "type": "object",
+    "keys": [
+      "GUIDE_FILE",
+      "GUIDE_LIMIT",
+      "ensureGuide",
+      "guideForBatch",
+      "guideTemplate",
+      "readGuide",
+      "writeGuide"
+    ]
+  },
   "core/translation-store": {
     "type": "object",
     "keys": [
