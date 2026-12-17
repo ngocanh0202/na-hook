@@ -12,6 +12,7 @@ const ROLLBACK = {
   patch: "na-hook never writes into the game folder. The installer backs up every file it replaces; 'Gỡ cài đặt' restores and verifies them. To discard this build, rebuild or delete release/patch.",
   inject: "In memory only: frida_stop (or restarting the game) removes the injected text. No file was changed.",
   native: "The game folder is untouched: stop using play.bat and delete the generated native/<bits>bit folder to undo.",
+  nikke: "Close NIKKE and its launcher, then nikke_restore: one restore per apply, newest first. After a game update the patched catalog is already replaced and restore refuses.",
 };
 
 /** {count, ids} with at most max ids. */

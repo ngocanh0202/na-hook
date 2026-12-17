@@ -278,7 +278,14 @@
   "games/nikke/nikke": {
     "type": "object",
     "keys": [
+      "applyTables",
+      "cachePaths",
+      "catalogState",
       "editsFor",
+      "extractLocale",
+      "importTables",
+      "looksVietnamese",
+      "restoreCatalog",
       "run"
     ]
   },
