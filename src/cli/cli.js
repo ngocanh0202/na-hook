@@ -1466,12 +1466,19 @@ function main(argv){
   if(["proxy","skill","package"].includes(argv[0])) return releaseCommand(argv);
   if(argv[0]==="patch") return patchCommand(argv.slice(1));
   if(argv[0]==="translate" && argv[1]==="edit"){
+    const usage="Dùng: na-hook translate edit --project <thư mục project>";
     let project=null;
     try{
       const opts=commandOptions(argv.slice(2),{values:["project"]});
+      // A bare path would otherwise be ignored and the current folder's project opened instead.
+      if(opts.positional.length){ console.error("Đường dẫn phải đi sau --project. "+usage); return 1; }
       // --project names the project outright: it wins over NA_HOOK_WORKDIR and the current folder.
       project=opts.project ? projectFiles.readProject(path.resolve(opts.project)) : new App().project;
-    }catch{ project=null; }
+    }catch(e){
+      // A project that exists but cannot be opened (game folder moved, bad manifest, location conflict) says why.
+      console.error("Không mở được project: "+e.message+". "+usage);
+      return 1;
+    }
     if(!project){
       console.error("Không tìm thấy project na-hook. Dùng: na-hook translate edit --project <thư mục project>  (tạo mới: na-hook project init --game <thư mục game>)");
       return 1;

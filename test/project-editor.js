@@ -89,9 +89,9 @@ const CLI = path.join(__dirname, "..", "bin", "na-hook.js");
 const cliEnv = () => { const env = { ...process.env }; delete env.NA_HOOK_WORKDIR; return env; };
 
 /** `na-hook translate edit --project <dir>` serves the editor until stopped. */
-function cliEditorUrl(args, cwd) {
+function cliEditorUrl(args, cwd, env = cliEnv()) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [CLI, "translate", "edit", ...args], { cwd, env: cliEnv() });
+    const child = spawn(process.execPath, [CLI, "translate", "edit", ...args], { cwd, env });
     let out = "", err = "";
     const timer = setTimeout(() => { child.kill(); reject(new Error("no URL within 15s: " + out + err)); }, 15000);
     child.stdout.on("data", chunk => {
@@ -107,33 +107,66 @@ function cliEditorUrl(args, cwd) {
 async function runCli() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-editor-cli-"));
   const game = path.join(root, "game"), dir = path.join(root, "project"), empty = path.join(root, "empty");
-  for (const target of [game, dir, empty]) fs.mkdirSync(target);
+  const otherGame = path.join(root, "other-game"), other = path.join(root, "other");
+  for (const target of [game, dir, empty, otherGame, other]) fs.mkdirSync(target);
   let child;
+  const stop = async () => {
+    if (child && child.exitCode === null && child.signalCode === null) await new Promise(resolve => { child.once("exit", resolve); child.kill(); });
+  };
+  // Each project gets one row naming it, so a served page shows which project it opened.
+  const seed = (projectDir, project, id) => writeJsonAtomic(path.join(projectDir, project.outputs.translations),
+    { metadata: { revision: 1 }, strings: [{ id, key: id, value: "", tags: [], status: "untranslated" }] });
+  const servedIds = async url => JSON.parse((await request(url, "/translations?only=all&limit=50")).text).items.map(item => item.id);
+  // A timeout turns "it started a server anyway" into a failure instead of a hang.
+  const editEdit = (args, cwd, env = cliEnv()) => spawnSync(process.execPath, [CLI, "translate", "edit", ...args], { cwd, env, encoding: "utf8", timeout: 15000 });
+  const noStack = r => assert.doesNotMatch(r.stderr, /\n\s+at /, "no stack trace: " + r.stderr);
   try {
-    initProject(dir, game);
+    seed(dir, initProject(dir, game), "row-of-project");
+    seed(other, initProject(other, otherGame), "row-of-other");
+
     const started = await cliEditorUrl(["--project", dir], empty);
     child = started.child;
     assert.equal((await request(started.url, "/")).status, 200);
     assert.match(started.out, /Ctrl\+C/);
-    await new Promise(resolve => { child.once("exit", resolve); child.kill(); });
+    assert.deepEqual(await servedIds(started.url), ["row-of-project"]);
+    await stop();
 
-    // --project wins over the project of the current folder.
-    const otherGame = path.join(root, "other-game"), other = path.join(root, "other");
-    for (const target of [otherGame, other]) fs.mkdirSync(target);
-    initProject(other, otherGame);
+    // --project wins over the project of the current folder ...
     const fromOther = await cliEditorUrl(["--project", dir], other);
     child = fromOther.child;
-    assert.equal((await request(fromOther.url, "/")).status, 200);
+    assert.deepEqual(await servedIds(fromOther.url), ["row-of-project"], "--project beats the cwd project");
+    await stop();
+
+    // ... and over NA_HOOK_WORKDIR.
+    const withEnv = await cliEditorUrl(["--project", dir], empty, { ...cliEnv(), NA_HOOK_WORKDIR: other });
+    child = withEnv.child;
+    assert.deepEqual(await servedIds(withEnv.url), ["row-of-project"], "--project beats NA_HOOK_WORKDIR");
+    await stop();
 
     for (const args of [[], ["--project", empty]]) {
-      const r = spawnSync(process.execPath, [CLI, "translate", "edit", ...args], { cwd: empty, env: cliEnv(), encoding: "utf8" });
+      const r = editEdit(args, empty);
       assert.equal(r.status, 1, "translate edit " + args.join(" ") + ": " + r.stdout + r.stderr);
       assert.match(r.stderr, /Không tìm thấy project/);
-      assert.doesNotMatch(r.stderr, /\n\s+at /);
+      noStack(r);
     }
-    console.log("CLI translate edit --project, friendly missing-project error passed");
+
+    // A path without --project is refused, not silently replaced by the cwd project.
+    const positional = editEdit([dir], other);
+    assert.equal(positional.status, 1, positional.stdout + positional.stderr);
+    assert.match(positional.stderr, /--project/);
+    assert.doesNotMatch(positional.stdout, /http:\/\//);
+    noStack(positional);
+
+    // A broken project reports its real cause, not "not found".
+    fs.rmSync(otherGame, { recursive: true, force: true });
+    const moved = editEdit(["--project", other], empty);
+    assert.equal(moved.status, 1, moved.stdout + moved.stderr);
+    assert.doesNotMatch(moved.stderr, /Không tìm thấy project/);
+    assert.match(moved.stderr, /game root/);
+    noStack(moved);
+    console.log("CLI translate edit --project, precedence, friendly and specific errors passed");
   } finally {
-    if (child && child.exitCode === null && child.signalCode === null) await new Promise(resolve => { child.once("exit", resolve); child.kill(); });
+    await stop();
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
