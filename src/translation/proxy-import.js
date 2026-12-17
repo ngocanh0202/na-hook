@@ -162,4 +162,37 @@ function scanGame(gameRoot) {
   return { candidates, truncated };
 }
 
-module.exports = { FORMATS, MAX_BYTES, parsePairs, detectFormat, vietnameseSide, scanGame };
+/**
+ * proxy_import: no file → list candidates; file → preview; apply → write into the project.
+ * Never writes into the game folder, never overwrites or approves.
+ */
+function proxyImport(project, { file, format, swap = false, apply = false } = {}) {
+  if (!file) {
+    const scan = scanGame(project.game_root);
+    return { ...scan, next: scan.candidates.length
+      ? "Pick a file and preview it with proxy_import {file}. Use swap:true when vietnamese_side is key."
+      : "No translation files found next to DLLs or in a Translation folder. Translations embedded inside a DLL cannot be read." };
+  }
+  const full = path.resolve(project.game_root, file);
+  const rel = path.relative(project.game_root, full);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) throw new Error("file must be inside the game folder: " + file);
+  const stat = fs.statSync(full);
+  if (!stat.isFile()) throw new Error("not a file: " + file);
+  if (stat.size > MAX_BYTES) throw new Error("file exceeds 64 MiB: " + file);
+  const text = fs.readFileSync(full, "utf8");
+  const relative = rel.split(path.sep).join("/");
+  const chosen = format || detectFormat(full, text);
+  if (!chosen) throw new Error("cannot tell the format of " + relative + ": pass format (" + FORMATS.join(", ") + ")");
+  const parsed = parsePairs(text, chosen);
+  const keysOnly = chosen === "nahook_untranslated";
+  const pairs = swap && !keysOnly ? parsed.pairs.map(pair => ({ key: pair.value, value: pair.key })) : parsed.pairs;
+  const { importPairs } = require("../core/project-translation");
+  const result = importPairs(project, pairs, { apply, keysOnly, importedFrom: chosen + ":" + relative });
+  return { file: relative, format: chosen, pairs: parsed.pairs.length, skipped: parsed.skipped, duplicates: parsed.duplicates,
+    vietnamese_side: keysOnly ? "none" : vietnameseSide(parsed.pairs), swapped: Boolean(swap && !keysOnly), ...result,
+    next: result.applied
+      ? "Review imported rows with translation_batch {only: \"unreviewed\"}, then continue with only: \"untranslated\"."
+      : apply ? "Nothing new to write." : "Preview only. Run again with apply:true to write." };
+}
+
+module.exports = { FORMATS, MAX_BYTES, parsePairs, detectFormat, vietnameseSide, scanGame, proxyImport };

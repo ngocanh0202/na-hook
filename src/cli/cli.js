@@ -1478,6 +1478,16 @@ function main(argv){
     });
   }
   if(argv[0]==="nikke") return require("../games/nikke/nikke").run(argv.slice(1));
+  if(argv[0]==="proxy-import"){
+    const opts=commandOptions(argv.slice(1),{switches:["swap","apply","help"],values:["format"]});
+    const usage="na-hook proxy-import <project> [file] [--format nahook_tsv|nahook_untranslated|xunity|tsv|csv|json] [--swap] [--apply]";
+    if(opts.help){ console.log(usage); return 0; }
+    if(!opts.positional.length || opts.positional.length>2) throw new Error(usage);
+    const project=projectFiles.readProject(path.resolve(opts.positional[0]));
+    const result=require("../translation/proxy-import").proxyImport(project,{file:opts.positional[1],format:opts.format,swap:Boolean(opts.swap),apply:Boolean(opts.apply)});
+    console.log(JSON.stringify(result,null,2));
+    return 0;
+  }
   if(argv[0]==="--version"||argv[0]==="-v"||argv[0]==="version"){ console.log(require("../../package.json").version); return 0; }
   if(argv[0]==="mcp"){ mcp.runMcpServer(); return 0; }
   if(argv[0]==="mcp-config"){ return cmdMcpConfig(argv.slice(1)); }
@@ -1553,6 +1563,7 @@ function main(argv){
     console.log('  na-hook project init --game <dir>  # initialize from a separate project directory');
     console.log('  na-hook project status [--json] | na-hook inventory | na-hook extract');
     console.log('  na-hook nikke --help  # NIKKE PC locale commands');
+    console.log('  na-hook proxy-import <project> [file] [--swap] [--apply]  # continue from an installed proxy Việt hóa');
     console.log('  na-hook translate ai|machine --help  # AI work batch or offline Argos preview');
     console.log('  na-hook translate edit [--project <dir>] | translate review [--only unreviewed] | translate import <file>');
     console.log('  na-hook patch build [--require-approved] | na-hook skill export | na-hook package [--proxy <dll> | --game shadow|reverse1999|nikke|offline] [--require-approved]');

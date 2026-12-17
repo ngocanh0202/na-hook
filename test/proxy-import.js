@@ -120,4 +120,34 @@ assert.equal(data.strings.find(r => r.key === "Brand new").status, "untranslated
 assert.equal(importPairs(project, [], { apply: true }).applied, false);
 console.log("proxy import into project OK");
 
+// proxyImport: scan, preview, outside paths, untranslated.txt, swap
+(async () => {
+  const { proxyImport } = require("../src/translation/proxy-import");
+  const listed = proxyImport(project, {});
+  assert.ok(listed.candidates.some(c => c.file === "na-hook-translations.tsv"));
+  const before = readTranslations(store).metadata.revision;
+  const look = proxyImport(project, { file: "na-hook-translations.tsv" });
+  assert.equal(look.format, "nahook_tsv");
+  assert.equal(look.applied, false);
+  assert.equal(look.pairs, 1);
+  assert.match(look.next, /apply:true/);
+  assert.equal(readTranslations(store).metadata.revision, before);
+  assert.throws(() => proxyImport(project, { file: "../x.txt" }), /game folder/);
+  assert.throws(() => proxyImport(project, { file: path.join(tmp, "outside.txt") }), /game folder/);
+  assert.throws(() => proxyImport(project, { file: "notes/readme.txt" }), /format/);
+  const keys = proxyImport(project, { file: "untranslated.txt", apply: true });
+  assert.equal(keys.added, 1);
+  assert.equal(readTranslations(store).strings.find(r => r.key === "Quit").status, "untranslated");
+  write("swapped/strings.tsv", "Thoát\tQuit\nCó\tYes\nKhông được\tNo\n");
+  const swapLook = proxyImport(project, { file: "swapped/strings.tsv" });
+  assert.equal(swapLook.vietnamese_side, "key");
+  const swapped = proxyImport(project, { file: "swapped/strings.tsv", swap: true, apply: true });
+  assert.equal(swapped.swapped, true);
+  const quit = readTranslations(store).strings.find(r => r.key === "Quit");
+  assert.equal(quit.value, "Thoát");
+  assert.equal(quit.imported_from, "tsv:swapped/strings.tsv");
+  assert.match(swapped.next, /unreviewed/);
+  console.log("proxyImport OK");
+})().catch(error => { console.error(error); process.exit(1); });
+
 module.exports = { tmp, game, project };

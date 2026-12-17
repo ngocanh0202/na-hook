@@ -61,6 +61,10 @@ async function main() {
     const notNikke = await call("tools/call", { name: "nikke_apply", arguments: {} });
     assert.equal(notNikke.result.isError, true);
     assert.match(notNikke.result.content[0].text, /NIKKE/);
+    assert.ok(listing.includes("proxy_import"));
+    const proxySchema = (await call("tools/list", {})).result.tools.find(item => item.name === "proxy_import").inputSchema;
+    assert.equal(proxySchema.properties.apply.type, "boolean");
+    assert.ok(proxySchema.properties.format.enum.includes("xunity"));
     assert.match(init.instructions, /translation_guide/);
     const guideSchema = (await call("tools/list", {})).result.tools.find(item => item.name === "translation_guide").inputSchema;
     assert.equal(guideSchema.properties.expected_hash.type, "string", "plain string type for strict clients");
