@@ -84,7 +84,7 @@ function callingAgent(env = process.env) {
 
 /** Command that starts the MCP server, as [command, ...args]. */
 function defaultMcpCommand(dir = __dirname, platform = process.platform, execPath = process.execPath) {
-  const bin = path.resolve(dir, "..", "bin", "na-hook-mcp.js");
+  const bin = path.resolve(dir, "..", "..", "bin", "na-hook-mcp.js");
   // A temporary npx folder disappears: register npx itself (cmd /c on Windows, npx is a .cmd shim).
   if (/[\\/]_npx[\\/]/.test(dir)) return platform === "win32" ? ["cmd", "/c", "npx", "-y", "na-hook", "mcp"] : ["npx", "-y", "na-hook", "mcp"];
   return [execPath, bin];

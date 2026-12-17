@@ -56,6 +56,13 @@ try {
     assert.deepEqual(setup.defaultMcpCommand("/home/u/.npm/_npx/1/node_modules/na-hook/src", "linux"), ["npx", "-y", "na-hook", "mcp"]);
   });
 
+  test("the default MCP command points at the bundled bin/na-hook-mcp.js", () => {
+    const [cmd, bin] = setup.defaultMcpCommand(undefined, "linux", "node");
+    assert.equal(cmd, "node");
+    assert.equal(bin, path.join(__dirname, "..", "bin", "na-hook-mcp.js"));
+    assert.ok(fs.existsSync(bin), bin + " exists");
+  });
+
   test("the calling agent is recognised from its environment", () => {
     assert.equal(setup.callingAgent({ CLAUDECODE: "1" }), "claude-code");
     assert.equal(setup.callingAgent({ CODEX_SANDBOX: "seatbelt" }), "codex");

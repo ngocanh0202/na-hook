@@ -111,7 +111,7 @@ const testJs = fs.readdirSync(__dirname).filter(f => f.endsWith(".js")).map(f =>
 let dirnameCount = 0;
 for (const file of scanJs.concat(testJs)) {
   const text = fs.readFileSync(file, "utf8");
-  for (const m of text.matchAll(/path\.join\(\s*__dirname\s*,/g)) {
+  for (const m of text.matchAll(/path\.(?:join|resolve)\(\s*__dirname\s*,/g)) {
     const args = splitArgs(text.slice(m.index + m[0].length));
     const lits = [];
     for (const a of args) { const s = STR.exec(a); if (!s) break; lits.push(s[2]); }
