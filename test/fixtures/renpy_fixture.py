@@ -47,6 +47,7 @@ Label = node("Label", slots=True)
 Say = node("Say", slots=True)
 Menu = node("Menu", slots=True)
 Translate = node("Translate", slots=True)
+Define = node("Define", slots=True)
 Python = node("Python", slots=True)
 PyCode = node("PyCode")
 Screen = node("Screen", slots=True)
@@ -82,6 +83,7 @@ def main(root):
     os.makedirs(os.path.join(game, "fonts"), exist_ok=True)
     open(os.path.join(game, "fonts", "Story.ttf"), "wb").write(b"font")
     script = [
+        Define(varname="e", store="store", code=PyCode(source=PyExpr('Character("Eileen", color="#c8ffc8")')), linenumber=0),
         Label(name="start", linenumber=1, block=[
             Say(who="e", what="Hello, [player]!", linenumber=3),
             Say(who=None, what="It is {b}late{/b}.", linenumber=4),
@@ -101,7 +103,7 @@ def main(root):
     open(os.path.join(game, "screens.rpyc"), "wb").write(rpyc(screens))
     open(os.path.join(game, "screens.rpy"), "w").write('screen main_menu():\n    text "IGNORED because compiled"\n')
     open(os.path.join(game, "extra.rpy"), "w", encoding="utf-8").write(
-        'label extra:\n    e "Plain script line."\n    "Narration with \\"quotes\\"."\n'
+        'define m = Character(_("Mai"))\nlabel extra:\n    m "Plain script line."\n    "Lan" "Literal speaker line."\n    x "Unknown var line."\n    "Narration with \\"quotes\\"."\n'
         '    play music "theme.ogg"\n    menu:\n        "Left":\n            pass\n'
         'init python:\n    x = "not dialogue"\n')
 

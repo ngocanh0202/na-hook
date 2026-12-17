@@ -34,7 +34,7 @@ function toSources(raw) {
   const map = new Map();
   for (const row of raw.strings) {
     if (!map.has(row.source)) map.set(row.source, []);
-    map.get(row.source).push({ locator: row.locator, value: row.text });
+    map.get(row.source).push({ locator: row.locator, value: row.text, ...(row.speaker ? { context: "Speaker: " + row.speaker } : {}) });
   }
   return [...map].map(([source, entries]) => ({ source, entries }));
 }

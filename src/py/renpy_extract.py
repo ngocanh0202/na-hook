@@ -9,7 +9,7 @@ that have no compiled twin, and lists the player-visible text:
 
 Unpickling is sandboxed: every class reference resolves to an inert placeholder, so no
 game code or Ren'Py code runs. Output JSON:
-  {"strings": [{"source": "game/script.rpyc", "locator": "say@12#0", "text": "...", "kind": "say"}],
+  {"strings": [{"source": "game/script.rpyc", "locator": "say@12#0", "text": "...", "kind": "say", "speaker": "Eileen"}],  (speaker: say rows only, when known)
    "fonts": ["game/fonts/x.ttf", ...], "files": n, "errors": ["..."]}
 
 Usage: renpy_extract.py <game_root> <out.json>
@@ -197,20 +197,55 @@ def looks_like_text(s):
     return True
 
 
+QUOTED = r"""(?:u|r)?("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')"""
+# define e = Character("Eileen", ...) / Character(_("Eileen")): the literal display name only, never evaluated
+CHARACTER_CALL = re.compile(r"^\s*Character\(\s*(?:_\(\s*)?" + QUOTED)
+DEFINE_LINE = re.compile(r"^\s*define\s+([A-Za-z_][\w.]*)\s*=\s*(Character\(.*)$")
+
+
+def code_source(code):
+    """Source text of a pickled PyCode (stand-in attrs, or Ren'Py's (version, source, ...) state tuple)."""
+    if isinstance(code, str):
+        return code
+    attrs = getattr(code, "__dict__", {})
+    if isinstance(attrs.get("source"), str):
+        return attrs["source"]
+    state = attrs.get("_state")
+    if isinstance(state, tuple):
+        for item in state[1:]:
+            if isinstance(item, str):
+                return item
+    return None
+
+
+def character_name(source):
+    match = CHARACTER_CALL.match(source or "")
+    return literal(match.group(1)) if match else None
+
+
 class Collector(object):
-    def __init__(self, source):
+    def __init__(self, source, defines=None):
         self.source = source
         self.out = []
         self.seen_ids = set()
         self.counts = {}
+        self.defines = defines if defines is not None else {}
 
-    def add(self, kind, line, text):
+    def add(self, kind, line, text, who=None):
         if not isinstance(text, str) or not looks_like_text(text):
             return
         base = "%s@%s" % (kind, line if line is not None else "?")
         n = self.counts.get(base, 0)
         self.counts[base] = n + 1
-        self.out.append({"source": self.source, "locator": "%s#%d" % (base, n), "text": str(text), "kind": kind})
+        row = {"source": self.source, "locator": "%s#%d" % (base, n), "text": str(text), "kind": kind}
+        if isinstance(who, str) and who.strip():
+            row["who"] = str(who).strip()
+        self.out.append(row)
+
+    def define(self, varname, source):
+        name = character_name(source)
+        if isinstance(varname, str) and name:
+            self.defines[varname] = name
 
     def strings_in(self, value, line):
         if isinstance(value, str):
@@ -242,8 +277,10 @@ class Collector(object):
         if name in ("Translate", "TranslateBlock", "TranslateEarlyBlock", "TranslateString", "TranslatePython"):
             if attrs.get("language") is not None:
                 return  # an existing translation into another language
+        if name == "Define" and attrs.get("store") in (None, "store"):
+            self.define(attrs.get("varname"), code_source(attrs.get("code")))
         if name in ("Say", "TranslateSay"):
-            self.add("say", line, attrs.get("what"))
+            self.add("say", line, attrs.get("what"), attrs.get("who"))
         elif name == "Menu":
             for item in attrs.get("items") or []:
                 if isinstance(item, (list, tuple)) and item and isinstance(item[0], str):
@@ -266,7 +303,8 @@ class Collector(object):
 
 
 # --------------------------------------------------------------------- plain .rpy ----
-SAY_LINE = re.compile(r"""^(\s*)(?:([A-Za-z_][\w.]*)(?:\s+[\w]+)*\s+)?("(?:[^"\\]|\\.)*")\s*(?:with\s+\S+\s*)?(:)?\s*(?:#.*)?$""")
+# groups: 1 indent, 2 speaker variable, 3 speaker string literal, 4 text, 5 menu colon
+SAY_LINE = re.compile(r"""^(\s*)(?:(?:([A-Za-z_][\w.]*)|("(?:[^"\\]|\\.)*"))(?:\s+[\w]+)*\s+)?("(?:[^"\\]|\\.)*")\s*(?:with\s+\S+\s*)?(:)?\s*(?:#.*)?$""")
 
 
 def rpy_text(raw):
@@ -289,20 +327,35 @@ def scan_rpy(source, text, collector):
         collector.strings_in(line, number)
         if in_python is not None or not stripped or stripped.startswith(("#", "$")):
             continue
+        define = DEFINE_LINE.match(line)
+        if define:
+            collector.define(define.group(1), define.group(2))
+            continue
         match = SAY_LINE.match(line)
         if not match:
             continue
-        who = match.group(2)
-        if who and who.split(".")[0] in STATEMENT_WORDS:
+        who = match.group(2) or match.group(3)
+        if match.group(2) and match.group(2).split(".")[0] in STATEMENT_WORDS:
             continue
-        value = rpy_text(match.group(3))
+        value = rpy_text(match.group(4))
         if value is None:
             continue
-        if match.group(4):
+        if match.group(5):
             if not who:
                 collector.add("menu", number, value)
         else:
-            collector.add("say", number, value)
+            collector.add("say", number, value, who)
+
+
+def resolve_speakers(rows, defines):
+    """Turn each say row's raw who (variable or string literal) into "speaker": display name."""
+    for row in rows:
+        who = row.pop("who", None)
+        if not who:
+            continue
+        name = literal(who) if who[0] in "\"'" or who[:2] in ("u\"", "u'", "r\"", "r'") else defines.get(who, who)
+        if isinstance(name, str) and name.strip():
+            row["speaker"] = name.strip()
 
 
 # ----------------------------------------------------------------------------- main ----
@@ -310,6 +363,7 @@ def extract(root):
     game = os.path.join(root, "game")
     result = {"strings": [], "fonts": [], "files": 0, "errors": []}
     compiled = set()
+    defines = {}
     entries = []
     for dirpath, dirnames, filenames in os.walk(game):
         dirnames[:] = [d for d in dirnames if d not in ("saves", "cache", "tl")]
@@ -341,7 +395,7 @@ def extract(root):
                 except Exception as error:
                     result["errors"].append("%s: %s" % (rel, error))
     for rel, read in entries:
-        collector = Collector(rel)
+        collector = Collector(rel, defines)
         try:
             data = read()
             if rel.lower().endswith(".rpyc"):
@@ -354,6 +408,7 @@ def extract(root):
             result["strings"].extend(collector.out)
         except Exception as error:
             result["errors"].append("%s: %s" % (rel, error))
+    resolve_speakers(result["strings"], defines)
     return result
 
 
