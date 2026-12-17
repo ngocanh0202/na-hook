@@ -6,6 +6,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { parseCsv } = require("../core/review");
+const { resolveWithin } = require("../core/project");
 
 const FORMATS = ["nahook_tsv", "nahook_untranslated", "xunity", "tsv", "csv", "json"];
 const MAX_BYTES = 64 * 1024 * 1024;
@@ -144,7 +145,8 @@ function scanGame(gameRoot) {
       let size;
       try { size = fs.statSync(full).size; } catch { continue; }
       if (size > MAX_BYTES) continue;
-      const text = fs.readFileSync(full, "utf8");
+      let text;
+      try { text = fs.readFileSync(full, "utf8"); } catch { continue; }   // locked or no read access: skip, keep scanning
       const format = detectFormat(entry.name, text);
       if (!format) continue;
       const parsed = parsePairs(text, format);
@@ -173,9 +175,11 @@ function proxyImport(project, { file, format, swap = false, apply = false } = {}
       ? "Pick a file and preview it with proxy_import {file}. Use swap:true when vietnamese_side is key."
       : "No translation files found next to DLLs or in a Translation folder. Translations embedded inside a DLL cannot be read." };
   }
-  const full = path.resolve(project.game_root, file);
-  const rel = path.relative(project.game_root, full);
-  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) throw new Error("file must be inside the game folder: " + file);
+  let full;
+  try { full = resolveWithin(project.game_root, file); }   // real path, so junctions and links cannot lead outside
+  catch (err) { throw /outside|invalid Windows/.test(err.message) ? new Error("file must be inside the game folder: " + file) : err; }
+  const rel = path.relative(fs.realpathSync(project.game_root), full);
+  if (!rel) throw new Error("file must be inside the game folder: " + file);
   const stat = fs.statSync(full);
   if (!stat.isFile()) throw new Error("not a file: " + file);
   if (stat.size > MAX_BYTES) throw new Error("file exceeds 64 MiB: " + file);

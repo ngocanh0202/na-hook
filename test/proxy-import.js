@@ -118,6 +118,17 @@ assert.deepEqual([keys.added, keys.unchanged, keys.filled], [1, 1, 0]);
 data = readTranslations(store);
 assert.equal(data.strings.find(r => r.key === "Brand new").status, "untranslated");
 assert.equal(importPairs(project, [], { apply: true }).applied, false);
+// review fix: duplicate source texts (e.g. after swap) fill a row once; the first wins
+const dupFill = importPairs(project, [{ key: "Dup", value: "A1" }, { key: "Dup", value: "A2" }], {});
+assert.equal(dupFill.added, 1);
+{
+  const d = readTranslations(store);
+  d.strings.push({ id: "d1", key: "Twice", value: "", status: "untranslated", source_fn: "test" });
+  fs.writeFileSync(store, JSON.stringify(d));
+  const r = importPairs(project, [{ key: "Twice", value: "A1" }, { key: "Twice", value: "A2" }], { apply: true });
+  assert.deepEqual([r.filled, r.conflicts_total], [1, 1]);
+  assert.equal(readTranslations(store).strings.find(x => x.id === "d1").value, "A1");
+}
 console.log("proxy import into project OK");
 
 // proxyImport: scan, preview, outside paths, untranslated.txt, swap
@@ -135,6 +146,24 @@ console.log("proxy import into project OK");
   assert.throws(() => proxyImport(project, { file: "../x.txt" }), /game folder/);
   assert.throws(() => proxyImport(project, { file: path.join(tmp, "outside.txt") }), /game folder/);
   assert.throws(() => proxyImport(project, { file: "notes/readme.txt" }), /format/);
+  // review fix: a junction inside the game folder must not lead outside it
+  const outside = path.join(tmp, "outside-dir");
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, "secret.tsv"), "Hi\tChào\n");
+  fs.symlinkSync(outside, path.join(game, "link"), "junction");
+  assert.throws(() => proxyImport(project, { file: "link/secret.tsv" }), /game folder|outside/);
+  // review fix: one unreadable file does not stop the scan
+  const locked = path.join(game, "zlocked.txt");
+  fs.writeFileSync(locked, "a\tb\n");
+  if (process.platform === "win32") require("node:child_process").execFileSync("icacls", [locked, "/deny", os.userInfo().username + ":R"], { stdio: "ignore" });
+  else fs.chmodSync(locked, 0);
+  try { assert.ok(scanGame(game).candidates.some(c => c.file === "na-hook-translations.tsv")); }
+  finally {
+    if (process.platform === "win32") require("node:child_process").execFileSync("icacls", [locked, "/remove:d", os.userInfo().username], { stdio: "ignore" });
+    else fs.chmodSync(locked, 0o644);
+    fs.rmSync(locked);
+  }
+
   const keys = proxyImport(project, { file: "untranslated.txt", apply: true });
   assert.equal(keys.added, 1);
   assert.equal(readTranslations(store).strings.find(r => r.key === "Quit").status, "untranslated");

@@ -460,7 +460,7 @@ function importPairs(project, pairs, { apply = false, importedFrom, keysOnly = f
     data.strings.forEach(row => { if (!byKey.has(row.key)) byKey.set(row.key, []); byKey.get(row.key).push(row); });
     const clip = text => text.length > 120 ? text.slice(0, 120) + "…" : text;
     const result = { filled: 0, unchanged: 0, added: 0, held: 0, conflicts: [], conflicts_total: 0, rejected: [], rejected_total: 0 };
-    const additions = [], fills = [];
+    const additions = [], fills = [], pending = new Map();
     for (const { key, value } of pairs || []) {
       if (typeof key !== "string" || !key.trim() || typeof value !== "string") continue;
       const rows = byKey.get(key) || [];
@@ -486,9 +486,11 @@ function importPairs(project, pairs, { apply = false, importedFrom, keysOnly = f
       for (const row of rows) {
         if (keysOnly) { result.unchanged++; continue; }
         if (row.source_missing) { result.held++; continue; }
-        if (!row.value) { fills.push([row, value]); result.filled++; continue; }
-        if (row.value === value) { result.unchanged++; continue; }
-        if (result.conflicts.length < 20) result.conflicts.push({ id: rowId(row), key: clip(row.key), current: clip(row.value), imported: clip(value) });
+        // A row filled earlier in this import keeps its first value (duplicate source texts, e.g. after swap).
+        const current = row.value || pending.get(row) || "";
+        if (!current) { fills.push([row, value]); pending.set(row, value); result.filled++; continue; }
+        if (current === value) { result.unchanged++; continue; }
+        if (result.conflicts.length < 20) result.conflicts.push({ id: rowId(row), key: clip(row.key), current: clip(current), imported: clip(value) });
         result.conflicts_total++;
       }
     }
