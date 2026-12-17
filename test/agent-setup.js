@@ -154,6 +154,18 @@ try {
     assert.match(r1999, /EN_Language\.json/);
   });
 
+  test("the entry skill opens the editor on request and points at per-game skills", () => {
+    const read = name => fs.readFileSync(path.join(setup.SKILLS_DIR, name, "SKILL.md"), "utf8");
+    const entry = read("game-translation-workflow");
+    const section = entry.indexOf("## See or edit translations at any time");
+    assert.ok(section > 0, "editor section present");
+    assert.ok(section < entry.indexOf("## Steps"), "editor section comes before the steps");
+    for (const text of ["translation_editor", "translate edit --project", "game-nikke", "game-reverse1999"]) assert.ok(entry.includes(text), text);
+    const review = read("game-translation-review-release");
+    assert.match(/^description: (.*)$/m.exec(review)[1], /sửa bản dịch/);
+    assert.match(review, /translate edit --project/);
+  });
+
   test("project init installs the skills into the project folder", () => {
     const game = path.join(root, "game"), proj = path.join(root, "proj-init");
     fs.mkdirSync(game); fs.mkdirSync(proj);

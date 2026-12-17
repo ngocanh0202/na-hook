@@ -23,6 +23,14 @@ Exceptions: the user explicitly asks for Frida / runtime capture, or `project_ex
 
 If you notice yourself reaching for Frida "because the engine is Unity/Lua", stop: Unity assets (TextAsset, MonoBehaviour, I2 Localization, StreamingAssets JSON/CSV) are extracted offline too.
 
+## See or edit translations at any time
+
+When the user asks to see, edit, review or open the translation page (for example "xem bản dịch", "sửa bản dịch", "mở trang review"), at any step and even mid-batch:
+
+1. Call `translation_editor` and give the URL.
+2. In the same message, give the command that reopens the page without you, with the real project path: `na-hook translate edit --project <project_dir>`. The page runs inside your MCP server and stops when you or the session restart; that command keeps it running in the user's own terminal until Ctrl+C.
+3. Hold `translation_apply` until the user says to continue, then fetch a fresh batch from offset 0.
+
 ## Game-specific skills
 
 - NIKKE PC → load skill **game-nikke**.
@@ -41,7 +49,7 @@ If you notice yourself reaching for Frida "because the engine is Unity/Lua", sto
    - Save each batch with `translation_apply` using the revision returned by the batch and entries containing `id`, `value` and `expected_value`. Fix validation rejections and retry those rows. For a conflict, reread the current row, preserve edits already made and apply only against the fresh revision.
    - Fetch from offset 0 after each successful write because the untranslated list shrinks. If deferred rows fill earlier pages, use `next_offset` to reach other rows and reset to 0 after the next write. Continue until a full pass finds no actionable rows. Keep existing translations and use the saved project to resume after interruptions.
    - Report cumulative saved, rejected and deferred counts during long runs. Finish with `validate_translations {translation_file: "translations.json"}` and `font_check`. Report remaining rows with reasons and distinguish translation coverage from in-game display.
-5. **Human review** (skill **game-translation-review-release**): `translation_editor` URL or `translation_review_export` file. Never approve on the user's behalf.
+5. **Human review** (skill **game-translation-review-release**): `translation_editor` URL plus `na-hook translate edit --project <project_dir>`, or `translation_review_export` file. Never approve on the user's behalf.
 6. **Release** (same skill): use `release_prepare {package_installer: true}` for supported offline file patches on Windows. Review its preflight report, then test the installer on a game copy and record observations with `patch_preflight`. For Unity, supply prepared files in `release/patch-extra` or follow the review-and-release skill's verified proxy workflow. Give the user `installer_path` once packaged.
 
 ## Online games / anti-cheat

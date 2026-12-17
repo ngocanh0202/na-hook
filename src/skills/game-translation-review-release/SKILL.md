@@ -1,6 +1,6 @@
 ---
 name: game-translation-review-release
-description: Use when a na-hook game translation needs human review (translation editor, review HTML file, CSV/PO for translators, translation_import) or a release for players (patch_build, proxy DLL, release_package installer).
+description: Use when a na-hook game translation needs human review or editing (translation editor, "sửa bản dịch", "xem bản dịch", "duyệt", "mở trang review/editor", review HTML file, CSV/PO for translators, translation_import) or a release for players (patch_build, proxy DLL, release_package installer).
 ---
 
 # Human review and release (na-hook)
@@ -16,7 +16,7 @@ Before packaging, use `patch_preflight` to choose a route and see unresolved che
 
 Never approve or request changes yourself, and never claim the user approved something they did not.
 
-- User on this machine: `translation_editor` → give them the URL. They filter, search, edit, press **Duyệt** (approve) or **Cần sửa** (request changes, with a note).
+- User on this machine: `translation_editor` → give them the URL, plus `na-hook translate edit --project <project_dir>` to reopen it themselves after an agent restart. They filter, search, edit, press **Duyệt** (approve) or **Cần sửa** (request changes, with a note).
 - Reviewer elsewhere without na-hook: `translation_review_export {only: "unreviewed"}` → give the user `html_path` to send. The reviewer presses **Tải file kết quả** and sends back a `.json` → `translation_import {file}`.
 - Translator in a spreadsheet or Poedit: `export_translations {out_file: "tr.csv", source: "translations.json"}` (or `.po`) → they fill `value` (CSV also has `review`, `note`) → `translation_import {file}`.
 - Report `translation_import` results: `rejected` (placeholder broken), `conflicts` (source or value changed since export; nothing overwritten), `fuzzy_skipped`, `unknown`.

@@ -171,6 +171,7 @@ Agent nạp skill **điểm vào** rồi đi lần lượt các skill sau. Bộ 
 | 3 | `game-text-extraction` | **Trích xuất chữ từ file game** theo engine: RPG Maker, Ren'Py, Unity (UnityPy, StreamingAssets), Unreal (pak + khoá AES), JSON, Lua/native; Godot/Kirikiri qua tool ngoài | `project_extract`, `extract_strings` | dịch (trong skill 1), rồi 5 |
 | 4 | `game-runtime-capture` | **Chỉ khi** bước 3 đã thử hết mà không có chữ **và bạn đồng ý**, hoặc bạn yêu cầu Frida; cũng dùng để thử bản dịch trong game | `frida_spawn`, `load_hook`, `translate_inject`, `native_build` | dịch, rồi 5 |
 | 5 | `game-translation-review-release` | Người duyệt bản dịch, dựng bản vá, đóng gói bộ cài | `translation_editor`, `patch_build`, `release_package` | xong |
+| — | `game-nikke`, `game-reverse1999` | Skill riêng từng game (NIKKE PC, Reverse:1999 PC Global): trích xuất, thứ tự dịch, thử và phát hành. Skill chung trỏ tới khi nhận ra game | `na-hook nikke …`, `project_extract`, `proxy_*` | quay lại skill chung |
 
 Giữa bước 3/4 và bước 5 là vòng dịch của skill 1: `translation_batch` → dịch → `translation_apply` → `validate_translations` → `font_check`. Agent không tự duyệt thay bạn; bạn duyệt trong `translation_editor` (hoặc file `.html` gửi người khác) trước khi đóng gói.
 
@@ -488,7 +489,7 @@ na-hook extract --source 'Content/Localization/base.json'   # hoặc chỉ đị
 ```
 
 - Nhiều EXE ứng viên: xem `exe_candidates` rồi chọn bằng `na-hook profile --exe '<đường-dẫn-tương-đối>' --json`. Danh mục tệp: `next_offset` để sang trang, `--refresh` để quét lại.
-- Dịch: `na-hook translate edit` mở trình sửa cục bộ (in ra địa chỉ). Agent dùng `translation_batch` rồi gửi `id` + `revision` cho `translation_apply`.
+- Dịch: `na-hook translate edit [--project <thư mục project>]` mở trình sửa cục bộ (in ra địa chỉ, chạy tới khi bấm Ctrl+C). Trang do agent mở (`translation_editor`) sẽ tắt khi agent khởi động lại; lệnh này giữ trang trong terminal của bạn. Agent dùng `translation_batch` rồi gửi `id` + `revision` cho `translation_apply`.
 - Chữ bắt bằng Frida (Unity, Lua…): `/project_captures` (MCP `project_import_captures`) đưa vào bản dịch của project, có `id` để duyệt và đóng gói vào DLL proxy.
 - Game có DLC / bản cập nhật: `na-hook project refresh --source '<nguồn-đã-đổi>'` rồi trích xuất lại nguồn đó.
 - `na-hook skill export` in đường dẫn skill riêng của game để nạp lại trong phiên agent sau.
@@ -500,7 +501,7 @@ Mỗi dòng có trạng thái duyệt: **Chờ duyệt** → **Đã duyệt** ho
 
 | Người duyệt | Cách làm |
 |---|---|
-| Ngồi cùng máy | `na-hook translate edit` (MCP `translation_editor`) mở trình sửa: lọc Chưa dịch / Chờ duyệt / Cần sửa / Đã duyệt / Nguồn đã đổi / Có cảnh báo, tìm kiếm, xem file nguồn, ngữ cảnh, thuật ngữ; nút **Lưu**, **Duyệt**, **Cần sửa** |
+| Ngồi cùng máy | `na-hook translate edit --project <dir>` (MCP `translation_editor`) mở trình sửa: lọc Chưa dịch / Chờ duyệt / Cần sửa / Đã duyệt / Nguồn đã đổi / Có cảnh báo, tìm kiếm, xem file nguồn, ngữ cảnh, thuật ngữ; nút **Lưu**, **Duyệt**, **Cần sửa** |
 | Ở nơi khác, không cài na-hook | `na-hook translate review [--only unreviewed]` (MCP `translation_review_export`) tạo **một file .html** có sẵn dữ liệu. Người duyệt mở bằng trình duyệt, duyệt xong bấm **Tải file kết quả** và gửi lại file `.json` → `na-hook translate import <file.json>` (MCP `translation_import`) |
 | Dịch giả dùng bảng tính / Poedit | `/export tr.csv --from translations.json` (hoặc `.po`) → điền cột `value` (CSV còn có cột `review`, `note`) → `na-hook translate import tr.csv` |
 
