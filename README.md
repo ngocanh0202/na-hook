@@ -693,17 +693,17 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 | `search_captures` {pattern} | Tìm trong capture (regex/substring) |
 | `dump_captures` {out_file} | Xuất TSV thô `fn⇥text` |
 | `project_import_captures` {source?} | Đưa chuỗi bắt lúc chạy (`captures`, `untranslated`, hoặc `untranslated.txt` của runtime native) vào bản dịch của project |
-| `translate_inject` {translation_file, font?, font_tmp?} | Validate + inject (Frida); gọi lại để nạp bản dịch mới. `font`: bật ghi đè font tiếng Việt (RAM-only, Windows, game inject được); `font_tmp:false` tắt phần TMP |
+| `translate_inject` {translation_file, font?, font_tmp?} | Validate + inject (Frida); gọi lại để nạp bản dịch mới. `font`: bật ghi đè font tiếng Việt (RAM-only, Windows, game inject được); `font_tmp:false` tắt phần TMP. Dòng sai placeholder hoặc Cần sửa bị bỏ qua (game giữ chữ gốc) và được liệt kê, kèm cách hoàn tác |
 | `translate_list_hooks` {} | Liệt kê hook capture |
 | `unreal_mount` {pak?} | Unreal: mount ảo patch pak (sau `frida_spawn`, trước `frida_resume`) |
-| `native_build` {exe?, translation_file?} | Sinh/làm mới runtime native (launcher + DLL) để chơi không cần Frida |
+| `native_build` {exe?, translation_file?} | Sinh/làm mới runtime native (launcher + DLL) để chơi không cần Frida; trả `left_out` (dòng bị bỏ) và `rollback` |
 
 **Bản vá và bộ cài**
 
 | Tool | Ý nghĩa |
 |---|---|
 | `release_prepare` {font?, icon?, require_approved?, package_installer?} | Luồng bản vá bằng file sau khi dịch: dựng lại bản vá, chạy preflight, và (với `package_installer:true`) tạo bộ cài Windows; trả `installer_path` |
-| `patch_build` {font?, require_approved?} | Dựng `release/patch` từ bản dịch (bỏ dòng Cần sửa; `require_approved` chỉ lấy dòng Đã duyệt): JSON RPG Maker (+ font), `zz_na_hook_vi.rpy` Ren'Py (+ font), `~mods/zz_na-hook_P.pak` Unreal |
+| `patch_build` {font?, require_approved?} | Dựng `release/patch` từ bản dịch (bỏ dòng Cần sửa; `require_approved` chỉ lấy dòng Đã duyệt): JSON RPG Maker (+ font), `zz_na_hook_vi.rpy` Ren'Py (+ font), `~mods/zz_na-hook_P.pak` Unreal. Dòng sai placeholder bị bỏ (giữ chữ gốc) thay vì làm hỏng cả build; `by_source` liệt kê theo từng file id các dòng bị giữ lại và lý do, `rollback` nói cách hoàn tác |
 | `patch_preflight` {proxy?, observed?} | Kiểm tra đường dẫn bản vá và hash tệp gốc; ghi điều người thử thấy trên bản sao game để đánh dấu bản vá này đã kiểm chứng |
 | `proxy_template` {dll?} | Tạo `adapter/`: runtime na-hook dạng DLL proxy (mặc định version.dll) chuyển tiếp mọi export về System32 |
 | `proxy_build` {recipe} | Biên dịch adapter (native: Visual Studio C++; managed: csc) |

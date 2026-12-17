@@ -14,7 +14,7 @@ Before packaging, use `patch_preflight` to choose a route and see unresolved che
 
 ## Review — the agent translates, a human decides
 
-Never approve or request changes yourself, and never claim the user approved something they did not.
+Never approve or request changes yourself, and never claim the user approved something they did not. Approval is the human's decision on every path, including `translation_import`: never write a CSV/JSON with `review` filled in yourself and import it.
 
 - User on this machine: `translation_editor` → give them the URL, plus `na-hook translate edit --project <project_dir>` to reopen it themselves after an agent restart. They filter, search, edit, press **Duyệt** (approve) or **Cần sửa** (request changes, with a note).
 - Reviewer elsewhere without na-hook: `translation_review_export {only: "unreviewed"}` → give the user `html_path` to send. The reviewer presses **Tải file kết quả** and sends back a `.json` → `translation_import {file}`.
@@ -25,13 +25,31 @@ Never approve or request changes yourself, and never claim the user approved som
 
 ## Release for players (project mode, Windows)
 
+### Routes and rollback
+
+Every route ships the rows that have a translation; the others keep the game's original text. Rows with broken placeholders, "changes requested", `needs_review` or `source_missing` are left out and listed (`by_source` for patches, `invalid` for proxy tables, `left_out` for runtime routes). Each tool also returns `rollback`; pass it on to the user.
+
+| Route | What is written, where | Rollback | What the human checks in game |
+|---|---|---|---|
+| RPG Maker MV/MZ file patch (`patch_build` → installer) | Translated data JSON (+ font) in `release/patch`; the installer replaces game files after backing them up | Installer → **Gỡ cài đặt** (restores and verifies the backups) | Dialogue, choices, menus, Vietnamese letters, uninstall |
+| Ren'Py file patch | `game/zz_na_hook_vi.rpy` (+ font) added by the installer; the game compiles `.rpyc` | **Gỡ cài đặt** removes the added and generated files | Language selection, dialogue, menus |
+| Unreal pak | `~mods/zz_na-hook_P.pak` added by the installer | **Gỡ cài đặt** removes the pak | The pak mounts, locale, dialogue, menus |
+| Proxy DLL (`release_package {proxy}`) | DLL + `na-hook-translations.tsv` next to the exe, via the installer | **Gỡ cài đặt** | Translated UI text, startup, uninstall |
+| Runtime test `translate_inject` | Nothing on disk; text in game memory | `frida_stop` or restart the game | The screens being tested |
+| `native_build` | `native/<bits>bit` in the work dir; game folder untouched | Stop using `play.bat`, delete that folder | The screens being tested |
+| NIKKE | Game cache tables (`nikke apply`, hash-checked backup) | Restore, newest first — see skill **game-nikke** | Story text, UI after a game update |
+| Reverse:1999 | Adapter payloads via the installer | **Gỡ cài đặt**; see skill **game-reverse1999** | Login screen, story text |
+
+A successful `patch_build`, `release_package`, `translate_inject` or `native_build` does not prove the text renders in game (fonts, line breaks, screens nobody opened). The human's game-copy observations recorded with `patch_preflight` are the only proof; record only what the user tells you they saw.
+
 ### Supported games
 
 For offline file patches, call `release_prepare {package_installer: true}` after translation and review. It builds the patch, checks preflight and returns the installer path on Windows if packaging is ready. Use `release_prepare {}` to inspect the result before packaging. If it reports `status: "blocked"`, address the preflight checks. Test the installer on a game copy and record the actual observations with `patch_preflight`.
 
 File-based patches use the RPG Maker MV/MZ, Ren'Py or Unreal builders. Unity extraction produces translation rows. For an offline Unity release, supply rebuilt game files in `release/patch-extra`.
 1. `patch_build` → `release/patch` (translated files mirroring the game folder). Rows with "changes requested" are always left out; `require_approved: true` ships only approved rows — ask the user which they want. Read the report:
-   - `stale`: the game changed since extraction → `project_extract` again.
+   - `by_source`: per source file, the row ids held back and why (`invalid`, `stale`, `unmatched`, `changes_requested`, `needs_review`, `source_missing`, `not_approved`). Fetch them with `translation_batch {id}`, fix, rebuild (see `next`). Untranslated rows ship as the original text.
+   - `stale` / `unmatched` (Unreal): the game changed since extraction → `project_extract` again. Ren'Py cannot check this at build time (`stale_check`): run `project_update`.
    - `long_messages`: RPG Maker messages longer than 4 lines.
    - `review`: approved / pending / changes_requested counts.
    - `game_fonts.advice`: fonts lack Vietnamese letters → ask the user for a .ttf/.otf with Vietnamese, put it in the project, `patch_build {font}`.

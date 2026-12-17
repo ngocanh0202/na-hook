@@ -174,6 +174,21 @@ try {
     assert.match(read("game-translation-review-release"), /translation_guide/);
   });
 
+  test("the release skills give a route table, rollback and the render caveat", () => {
+    const read = name => fs.readFileSync(path.join(setup.SKILLS_DIR, name, "SKILL.md"), "utf8");
+    const review = read("game-translation-review-release");
+    const table = review.split(/\r?\n/).filter(line => line.startsWith("|"));
+    assert.match(table[0], /rollback/i, "route table has a rollback column");
+    for (const route of ["RPG Maker", "Ren'Py", "Unreal", "translate_inject", "native_build", "NIKKE", "Reverse:1999"])
+      assert.ok(table.some(line => line.includes(route)), "route table row: " + route);
+    assert.match(review, /does not prove[^.\n]*render/i);
+    assert.match(review, /patch_preflight[^.\n]*only proof|only proof[^.\n]*patch_preflight/i);
+    assert.match(review, /translation_import[^.\n]*(human|user)|(human|user)[^.\n]*translation_import/i);
+    const entry = read("game-translation-workflow");
+    assert.match(entry, /by_source/);
+    assert.match(entry, /translation_batch \{id\}/);
+  });
+
   test("project init installs the skills into the project folder", () => {
     const game = path.join(root, "game"), proj = path.join(root, "proj-init");
     fs.mkdirSync(game); fs.mkdirSync(proj);
