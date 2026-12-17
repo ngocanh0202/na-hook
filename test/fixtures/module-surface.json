@@ -132,6 +132,7 @@
       "REVIEW_STATES",
       "applyProjectTranslations",
       "batchProjectTranslations",
+      "importPairs",
       "importProjectTranslations",
       "isReleasable",
       "mergeCaptures",
@@ -485,6 +486,18 @@
     "keys": [
       "hasFailures",
       "machine"
+    ]
+  },
+  "translation/proxy-import": {
+    "type": "object",
+    "keys": [
+      "FORMATS",
+      "MAX_BYTES",
+      "detectFormat",
+      "parsePairs",
+      "proxyImport",
+      "scanGame",
+      "vietnameseSide"
     ]
   }
 }
