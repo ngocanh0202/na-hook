@@ -21,6 +21,7 @@ Never approve or request changes yourself, and never claim the user approved som
 - Translator in a spreadsheet or Poedit: `export_translations {out_file: "tr.csv", source: "translations.json"}` (or `.po`) → they fill `value` (CSV also has `review`, `note`) → `translation_import {file}`.
 - Report `translation_import` results: `rejected` (placeholder broken), `conflicts` (source or value changed since export; nothing overwritten), `fuzzy_skipped`, `unknown`.
 - Then `translation_batch {only: "changes_requested"}` → read `review.note` → fix → `translation_apply`. A new value sends the row back to "waiting for review".
+- When a review corrects how characters address each other, or a character's gender or role, record it in the project guide with `translation_guide` and fix the other rows of that pair, so later batches follow it.
 
 ## Release for players (project mode, Windows)
 

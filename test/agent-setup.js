@@ -166,6 +166,14 @@ try {
     assert.match(review, /translate edit --project/);
   });
 
+  test("the workflow skill builds and follows the translation guide", () => {
+    const read = name => fs.readFileSync(path.join(setup.SKILLS_DIR, name, "SKILL.md"), "utf8");
+    const entry = read("game-translation-workflow");
+    for (const text of ["translation_guide", "guide", "source_context", "Chờ người dùng xác nhận", "expected_hash"]) assert.ok(entry.includes(text), text);
+    assert.match(entry, /(do not|never) guess[^.\n]*gender|gender[^.\n]*(do not|never) guess/i);
+    assert.match(read("game-translation-review-release"), /translation_guide/);
+  });
+
   test("project init installs the skills into the project folder", () => {
     const game = path.join(root, "game"), proj = path.join(root, "proj-init");
     fs.mkdirSync(game); fs.mkdirSync(proj);
