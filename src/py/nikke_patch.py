@@ -1,4 +1,4 @@
-"""Check or apply one NIKKE English locale table, with reversible catalog switches."""
+"""Check or apply NIKKE English locale tables in one reversible catalog switch."""
 import csv
 import hashlib
 import json
@@ -79,45 +79,73 @@ def check_rows(source, target, table, edits):
         require(verified == len(edits), "Missing translations")
 
 
-def prepare(cache, folder, table, rows):
+def prepare_table(db, cache, folder, table, rows):
+    """Rebuild one locale table. Bad rows are held back; table-level problems raise."""
     require(re.fullmatch(r"Locale_[a-zA-Z0-9_]+", table), "Invalid locale table")
     key = table + ".lsc"
-    catalog = cache / "catalog.ndb"
-    with open_database(catalog) as db:
-        source, assets = [resource(db, name, cache / "raw") for name in (key, ASSET)]
-    edits, changes = {}, []
-    with open_database(source) as db:
+    source = resource(db, key, cache / "raw")
+    edits, changes, held = {}, [], {"invalid": [], "stale": []}
+    seen = set()
+    with open_database(source) as data:
         for locator, original, value in rows:
-            require(locator and locator not in edits and original.strip() and value.strip() and "\0" not in value,
+            require(locator and locator not in seen and original.strip() and value.strip() and "\0" not in value,
                     f"Invalid or duplicate translation at {locator}")
-            require(TOKENS.findall(original) == TOKENS.findall(value), f"Token mismatch at {locator}")
-            current = db.execute(f'SELECT en FROM "{table}" WHERE Key=?', (locator,)).fetchone()
-            require(current in ((original,), (value,)), f"Stale source at {locator}")
+            seen.add(locator)
+            if TOKENS.findall(original) != TOKENS.findall(value):
+                held["invalid"].append(locator)
+                continue
+            current = data.execute(f'SELECT en FROM "{table}" WHERE Key=?', (locator,)).fetchone()
+            if current not in ((original,), (value,)):
+                held["stale"].append(locator)
+                continue
             edits[locator] = value
             if current != (value,):
                 changes.append((f'UPDATE "{table}" SET en=? WHERE Key=? AND en=?', (value, locator, original)))
-    require(edits, "No edits")
+    report = {"table": table, "verified": len(edits), "changes": len(changes), "held": held}
+    if not edits:
+        return {**report, "status": "nothing_to_apply"}, None
     if not changes:
-        return None, 0
+        return {**report, "status": "unchanged"}, None
     locale = rebuild(source, folder, changes)
     check_rows(source, locale, table, edits)
-    info = (digest(locale), locale.stat().st_size)
+    return {**report, "status": "ready"}, (key, source, locale)
+
+
+def prepare(cache, folder, tables):
+    """Rebuild every table, then the asset index and the catalog once. Returns (reports, catalog or None)."""
+    catalog = cache / "catalog.ndb"
+    reports, ready = [], []
+    with open_database(catalog) as db:
+        assets = resource(db, ASSET, cache / "raw")
+        for table, rows in tables.items():
+            try:
+                report, built = prepare_table(db, cache, folder, table, rows)
+            except (ValueError, OSError, sqlite3.Error) as error:
+                report, built = {"table": table, "status": "failed", "verified": 0, "changes": 0,
+                                 "held": {"invalid": [], "stale": []}, "error": str(error)}, None
+            print(f"table {table}: {report['status']} {report['changes']}", file=sys.stderr, flush=True)
+            reports.append(report)
+            if built:
+                ready.append(built)
+    if not ready:
+        return reports, None
     index = rebuild(assets, folder, [
         ("UPDATE FileInfoEntity SET Hash=?,Size=? WHERE RelativePath=? AND Size=?",
-         (*info, key, source.stat().st_size))])
+         (digest(locale), locale.stat().st_size, key, source.stat().st_size)) for key, source, locale in ready])
     updates = []
-    for name, file in [(key, locale), (ASSET, index)]:
+    for name, file in [(key, locale) for key, _, locale in ready] + [(ASSET, index)]:
         address = digest(file, "md5")
         updates.append(("UPDATE files_rawtype SET hash=?,size=? WHERE key=?",
                         (address, file.stat().st_size, name)))
         file.rename(folder / (address.hex() + file.suffix))
     result = rebuild(catalog, folder, updates)
     with open_database(result) as db:
-        packed = resource(db, key, folder)
         with open_database(resource(db, ASSET, folder)) as check:
-            record = check.execute("SELECT Hash,Size FROM FileInfoEntity WHERE RelativePath=?", (key,)).fetchone()
-            require(record == (digest(packed), packed.stat().st_size), "Asset index mismatch")
-    return result, len(changes)
+            for key, _, _ in ready:
+                packed = resource(db, key, folder)
+                record = check.execute("SELECT Hash,Size FROM FileInfoEntity WHERE RelativePath=?", (key,)).fetchone()
+                require(record == (digest(packed), packed.stat().st_size), "Asset index mismatch")
+    return reports, result
 
 
 def switch(catalog, expected, replacement):
@@ -130,7 +158,7 @@ def switch(catalog, expected, replacement):
         os.replace(stage, catalog)
 
 
-def run(action, game, backups, table=None, rows=None):
+def run(action, game, backups, tables=None):
     require((game / "nikke.exe").is_file() and (game / "nikke_Data").is_dir(), "Invalid NIKKE root")
     cache = (game.parents[1] / "Unity/com_proximabeta_NIKKE/com.shiftup.patch/saus").resolve()
     raw, catalog = cache / "raw", cache / "catalog.ndb"
@@ -148,10 +176,12 @@ def run(action, game, backups, table=None, rows=None):
         switch(catalog, before, old)
         return {"restored": True}
     require(action in ("check", "apply"), "Expected check, apply or restore")
+    require(isinstance(tables, dict) and tables, "Expected {tables: {Locale_X: rows}}")
     with TemporaryDirectory() as tmp:
         folder = Path(tmp).resolve()
-        result, count = prepare(cache, folder, table, rows)
-        if action == "apply" and count:
+        reports, result = prepare(cache, folder, tables)
+        installed = False
+        if action == "apply" and result:
             closed()
             backup = backups / digest(result).hex()
             backup.mkdir(parents=True, exist_ok=True)
@@ -161,7 +191,8 @@ def run(action, game, backups, table=None, rows=None):
             require(digest(old) == before, "Conflicting backup")
             (backup / "sha256").write_text(before.hex())
             with open_database(result) as db:
-                for name in (table + ".lsc", ASSET):
+                names = [report["table"] + ".lsc" for report in reports if report["status"] == "ready"] + [ASSET]
+                for name in names:
                     file = resource(db, name, folder)
                     target = raw / file.name
                     if not target.exists():
@@ -169,14 +200,15 @@ def run(action, game, backups, table=None, rows=None):
                             shutil.copyfileobj(src, out)
                     require(target.resolve().parent == raw and digest(target) == digest(file), "Resource conflict")
             switch(catalog, before, result)
-    return {"table": table, "verified": len(rows), "changes": count,
-            "installed": action == "apply" and bool(count), "in_game_verified": False}
+            installed = True
+    return {"tables": reports, "changes": sum(report["changes"] for report in reports if report["status"] == "ready"),
+            "installed": installed, "catalog_sha256": digest(catalog).hex(), "in_game_verified": False}
 
 
 if __name__ == "__main__":
-    action, game, backups, *args = sys.argv[1:]
+    action, game, backups = sys.argv[1:]
     try:
-        print(json.dumps(run(action, Path(game).resolve(), Path(backups).resolve(),
-                             args[0] if args else None, json.load(sys.stdin) if args else None)))
+        tables = json.load(sys.stdin)["tables"] if action in ("check", "apply") else None
+        print(json.dumps(run(action, Path(game).resolve(), Path(backups).resolve(), tables)))
     except (ValueError, OSError, sqlite3.Error) as error:
         sys.exit(str(error))
