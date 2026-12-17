@@ -195,10 +195,13 @@ def run(action, game, backups, tables=None):
                 for name in names:
                     file = resource(db, name, folder)
                     target = raw / file.name
-                    if not target.exists():
-                        with target.open("xb") as out, file.open("rb") as src:
-                            shutil.copyfileobj(src, out)
-                    require(target.resolve().parent == raw and digest(target) == digest(file), "Resource conflict")
+                    require(target.resolve().parent == raw, "Resource conflict")
+                    if not target.exists() or digest(target) != digest(file):
+                        # Content-addressed name: a file with other bytes is an interrupted copy.
+                        stage = raw / (file.name + ".na-hook-tmp")
+                        shutil.copyfile(file, stage)
+                        os.replace(stage, target)
+                    require(digest(target) == digest(file), "Resource conflict")
             switch(catalog, before, result)
             installed = True
     return {"tables": reports, "changes": sum(report["changes"] for report in reports if report["status"] == "ready"),

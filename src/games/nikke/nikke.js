@@ -167,11 +167,26 @@ async function applyTables(project, { tables, apply = false, runPython } = {}) {
     if (!TABLE.test(table)) throw new Error("invalid locale table: " + table);
     picked[table] = selectTable(rows, table);
   }
+  const readLast = () => fs.existsSync(lastApplyFile(project)) ? JSON.parse(fs.readFileSync(lastApplyFile(project), "utf8")) : undefined;
+  // On a catalog na-hook already patched, the game holds earlier translations: a revised row would
+  // look stale. Restore first, then check and apply every table again (one switch).
+  if (catalogState(project).patched) {
+    const note = "the game has an earlier na-hook patch: nikke_restore first (repeat until catalog_patched is false), then check and apply again";
+    if (apply) throw new Error(note);
+    return { tables: [], changes: 0, installed: false, catalog_patched: true, note, last_apply: readLast(), in_game_verified: false, rollback: ROLLBACK.nikke };
+  }
   const send = Object.fromEntries(Object.entries(picked).filter(([, pick]) => pick.edits.length).map(([table, pick]) => [table, pick.edits]));
   const { game_root } = project;
-  const result = Object.keys(send).length
-    ? JSON.parse(await python(runPython, "nikke_patch.py", [apply ? "apply" : "check", game_root, backupsDir(project)], JSON.stringify({ tables: send })))
-    : { tables: [], changes: 0, installed: false };
+  if (apply) writeJsonAtomic(lastApplyFile(project), { at: new Date().toISOString(), in_progress: true, tables: Object.keys(send) });
+  let result;
+  try {
+    result = Object.keys(send).length
+      ? JSON.parse(await python(runPython, "nikke_patch.py", [apply ? "apply" : "check", game_root, backupsDir(project)], JSON.stringify({ tables: send })))
+      : { tables: [], changes: 0, installed: false };
+  } catch (error) {
+    if (apply) writeJsonAtomic(lastApplyFile(project), { at: new Date().toISOString(), tables: Object.keys(send), error: error.message });
+    throw error;
+  }
   const reports = names.map(table => {
     const pick = picked[table];
     const done = result.tables.find(item => item.table === table) ||
@@ -187,7 +202,7 @@ async function applyTables(project, { tables, apply = false, runPython } = {}) {
   const out = { tables: reports, changes: result.changes, installed: Boolean(result.installed),
     catalog_patched: catalogState(project).patched, in_game_verified: false, rollback: ROLLBACK.nikke };
   if (apply) writeJsonAtomic(lastApplyFile(project), { at: new Date().toISOString(), ...out });
-  else if (fs.existsSync(lastApplyFile(project))) out.last_apply = JSON.parse(fs.readFileSync(lastApplyFile(project), "utf8"));
+  else if (readLast()) out.last_apply = readLast();
   return out;
 }
 

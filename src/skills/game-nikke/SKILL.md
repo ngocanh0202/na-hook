@@ -25,7 +25,8 @@ Requirements: Node 22.13+ (node:sqlite), Python 3.11+ with PyCryptodome.
   - `status`: `ready` (will change), `unchanged`, `nothing_to_apply`, `failed` (with `error`; the other tables are unaffected).
   - `held`: row ids left out, by reason — `invalid` (tokens differ), `stale` (the game's English changed), `needs_review`, `changes_requested`, `source_missing`, `untranslated`. Fetch them with `translation_batch {id}`, fix, check again. Those rows keep the original English in game.
 - Call `nikke_apply {apply: true}` only when the user asks, after they close NIKKE and its launcher (and keep other mod managers idle). All selected tables are installed in one catalog switch with one backup in `story/nikke-backups`. Preserve that folder.
-- If the call times out, do not apply again blindly: `nikke_apply {}` returns `catalog_patched` and `last_apply` (from `story/nikke-last-apply.json`).
+- To install revised translations on a game na-hook already patched, `nikke_restore` first (repeat until `catalog_patched` is false), then check and apply every table again. While `catalog_patched` is true, `nikke_apply` does not check and `apply: true` is refused.
+- If the call times out, do not apply again blindly: `nikke_apply {}` returns `catalog_patched` and `last_apply` (from `story/nikke-last-apply.json`: `in_progress`, an `error`, or the finished result).
 - A successful apply does not prove the text renders. Ask the user to select English in game and check accents, clipping, dynamic values and story; record only screens they actually saw.
 
 ## Restore

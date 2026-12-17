@@ -117,6 +117,18 @@ class LocaleTest(unittest.TestCase):
         self.assertTrue(result["installed"])
         self.assertEqual(self.text("Locale_System")[0], ("A", self.edit[2]))
 
+    @patch("nikke_patch.closed")
+    def test_truncated_raw_file_is_replaced(self, closed):
+        before = set(self.raw.iterdir())
+        self.invoke("apply")
+        self.invoke("restore")
+        written = [file for file in self.raw.iterdir() if file not in before]
+        self.assertEqual(len(written), 2)
+        for file in written:
+            file.write_bytes(file.read_bytes()[:10])  # an interrupted copy
+        self.assertTrue(self.invoke("apply")["installed"])
+        self.assertEqual(self.text("Locale_System")[0], ("A", self.edit[2]))
+
     def test_shared_failure_aborts(self):
         with patch("nikke_patch.closed", side_effect=ValueError("running")):
             with self.assertRaises(ValueError):

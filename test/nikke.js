@@ -113,6 +113,29 @@ if (Number(process.versions.node.split(".")[0]) >= 22 && require("node:module").
     assert.equal(checked.last_apply.changes, 1);
     assert.equal(checked.catalog_patched, false);
     await assert.rejects(nikke.restoreCatalog(project, { runPython: async () => ({ status: 1, stdout: "", stderr: "No matching backup for this catalog" }) }), /not produced by na-hook/);
+    // A failed apply is recorded (the client may have timed out); a started apply shows as in progress.
+    let during = null;
+    await assert.rejects(nikke.applyTables(project, { apply: true, runPython: async () => {
+      during = JSON.parse(fs.readFileSync(path.join(root, "story/nikke-last-apply.json"), "utf8"));
+      return { status: 1, stdout: "", stderr: "Close NIKKE and launcher first" };
+    } }), /Close NIKKE/);
+    assert.equal(during.in_progress, true);
+    assert.deepEqual(during.tables.sort(), ["Locale_Other", "Locale_System"]);
+    const afterFail = await nikke.applyTables(project, { runPython: async () => ({ status: 0, stderr: "", stdout: JSON.stringify({ tables: [], changes: 0, installed: false, catalog_sha256: "0", in_game_verified: false }) }) });
+    assert.match(afterFail.last_apply.error, /Close NIKKE/);
+    assert.equal(afterFail.last_apply.installed, undefined, "the earlier successful apply is not shown as the last one");
+
+    // On a catalog na-hook already patched, revised rows would look stale: restore first.
+    const current = nikke.catalogState(project).catalog_sha256;
+    fs.mkdirSync(path.join(root, "story/nikke-backups", current), { recursive: true });
+    let ran = false;
+    const onPatched = await nikke.applyTables(project, { runPython: async () => { ran = true; return { status: 0, stdout: "{}", stderr: "" }; } });
+    assert.equal(ran, false);
+    assert.equal(onPatched.catalog_patched, true);
+    assert.deepEqual(onPatched.tables, []);
+    assert.match(onPatched.note, /nikke_restore/);
+    await assert.rejects(nikke.applyTables(project, { apply: true, runPython: async () => { ran = true; return { status: 0, stdout: "{}", stderr: "" }; } }), /nikke_restore first/);
+    assert.equal(ran, false);
     console.log("NIKKE import, update guards, batch apply report and restore message OK");
   })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => fs.rmSync(tmp, { recursive: true, force: true }));
 }
