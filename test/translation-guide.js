@@ -160,11 +160,12 @@ try {
     assert.ok(JSON.parse(run.stdout).guide.content.includes("## Xưng hô"));
   });
 
-  test("README lists 50 tools including translation_guide", () => {
+  test("README lists 54 tools including translation_guide and the NIKKE tools", () => {
     const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
-    assert.ok(readme.includes("#### Tools (50)"));
+    assert.ok(readme.includes("#### Tools (54)"));
     assert.ok(readme.includes("`translation_guide` {"));
-    assert.ok(!/\b49 tools\b/.test(readme));
+    assert.ok(!/\b50 tools\b/.test(readme));
+    for (const name of ["nikke_extract", "nikke_import", "nikke_apply", "nikke_restore"]) assert.ok(readme.includes("`" + name + "` {"), name);
   });
 
   console.log("translation guide passed");

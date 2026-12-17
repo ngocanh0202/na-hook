@@ -54,6 +54,13 @@ async function main() {
     const extracted = await tool("project_extract", {});
     assert.equal(extracted.engine, "RPG Maker MV");
     assert.ok(listing.includes("translation_guide"));
+    for (const name of ["nikke_extract", "nikke_import", "nikke_apply", "nikke_restore"]) assert.ok(listing.includes(name), name);
+    const nikkeSchema = (await call("tools/list", {})).result.tools.find(item => item.name === "nikke_apply").inputSchema;
+    assert.equal(nikkeSchema.properties.apply.type, "boolean");
+    assert.equal(nikkeSchema.properties.tables.type, "array");
+    const notNikke = await call("tools/call", { name: "nikke_apply", arguments: {} });
+    assert.equal(notNikke.result.isError, true);
+    assert.match(notNikke.result.content[0].text, /NIKKE/);
     assert.match(init.instructions, /translation_guide/);
     const guideSchema = (await call("tools/list", {})).result.tools.find(item => item.name === "translation_guide").inputSchema;
     assert.equal(guideSchema.properties.expected_hash.type, "string", "plain string type for strict clients");

@@ -472,7 +472,7 @@ OpenCode / MCP (không admin)
 - **Áp bản dịch**: Frida (`translate_inject`, `na-hook play`) hoặc **runtime native** không cần Frida (`native_build`: launcher + DLL MinHook, nạp DLL từ thư mục làm việc vào tiến trình game)
 - **Bộ cài cho người chơi** (`release_prepare` / `release_package`): một file `.exe` chỉ để **cài bản dịch vào game** (chọn thư mục game → Cài đặt / Gỡ cài đặt), không dùng để mở game; kiểm tra đúng phiên bản game, sao lưu và khôi phục tệp gốc. Unity / Lua đi kèm DLL proxy (`proxy_template` → `proxy_build`) được chép cạnh exe game, tự nạp khi mở game bằng exe gốc
 - **Kiểm tra font** tiếng Việt (đọc `cmap` TTF/OTF/TTC; font đưa vào bản vá phải đủ 134 chữ cái tiếng Việt)
-- **MCP Server** (stdio, 50 tools) + **bộ skill** (có skill riêng cho NIKKE, Reverse:1999) + **plugin Claude Code**: Claude Code, Codex, Claude Desktop, VS Code, Cursor, opencode, Gemini CLI, Windsurf… điều khiển toàn bộ quy trình; skill bắt agent **trích xuất chữ từ file game trước**, Frida chỉ là phương án cuối
+- **MCP Server** (stdio, 54 tools) + **bộ skill** (có skill riêng cho NIKKE, Reverse:1999) + **plugin Claude Code**: Claude Code, Codex, Claude Desktop, VS Code, Cursor, opencode, Gemini CLI, Windsurf… điều khiển toàn bộ quy trình; skill bắt agent **trích xuất chữ từ file game trước**, Frida chỉ là phương án cuối
 - **Game inventory** (`game_inventory` MCP tool + `/inventory` REPL): quét game một lần → manifest toàn bộ file (ngoài game folder) → JSON giới hạn + lọc/paging trên snapshot đã cache
 
 ### Chạy CLI / REPL trực tiếp
@@ -633,7 +633,7 @@ args = ["<đường-dẫn>/bin/na-hook-mcp.js"]
 
 **Hermes / client MCP khác**: mọi client hỗ trợ transport **stdio** đều dùng cùng cấu hình `command + args` ở trên.
 
-#### Tools (50)
+#### Tools (54)
 
 Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` để agent biết dừng lại.
 
@@ -710,6 +710,10 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 | `proxy_evidence` {file, observed} | Ghi bằng chứng người chơi thử đã thấy chữ dịch (chỉ sau khi người dùng xác nhận) |
 | `proxy_verify` {file} | Đối chiếu DLL với bằng chứng + phiên bản game, chọn để đóng gói |
 | `release_package` {proxy?, icon?, require_approved?} | Tạo bộ cài `release/na-hook-<id>.exe` (chọn thư mục game, Cài đặt / Gỡ cài đặt; không phải launcher, người chơi vẫn mở game bằng exe gốc) |
+| `nikke_extract` {} | NIKKE PC: đọc bảng locale tiếng Anh từ cache đã tải vào `story/locale.sqlite3` (cần Python 3.11+ và PyCryptodome); từ chối khi game còn bản vá tiếng Việt của na-hook |
+| `nikke_import` {tables?} | NIKKE PC: gộp các bảng locale vào bản dịch của project (mặc định: tất cả); dòng đổi → `needs_review`, dòng mất → `source_missing` |
+| `nikke_apply` {tables?, apply?} | NIKKE PC: mặc định chỉ kiểm tra; `apply:true` cài mọi bảng trong **một** lần đổi catalog, một bản sao lưu. Báo theo từng bảng, kèm id các dòng bị giữ lại; bảng lỗi bị bỏ, bảng khác vẫn áp |
+| `nikke_restore` {} | NIKKE PC: hoàn tác lần `nikke_apply` gần nhất (mỗi lần apply một lần restore, mới nhất trước) |
 
 #### Game inventory (`game_inventory`)
 
@@ -778,7 +782,7 @@ src/cli/
   cli.js                  # REPL + lệnh /..., play, project, package, setup (không bao giờ ghi vào thư mục game)
   agent-setup.js          # mcp-config / skills install: nhận diện agent, ghi JSON/TOML, gọi claude/codex CLI, copy skill
   autocomplete.js         # gợi ý + tab-complete lệnh REPL
-src/mcp/mcp-server.js     # MCP server (stdio, 50 tools)
+src/mcp/mcp-server.js     # MCP server (stdio, 54 tools)
 src/core/                 # phần dùng chung cho mọi game/engine
   detect.js, profile.js, routes.js  # nhận diện engine, hồ sơ game, hướng dịch theo engine
   project.js, project-translation.js, project-skill.js, project-update.js, project-extractor.js
