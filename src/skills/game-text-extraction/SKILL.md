@@ -22,30 +22,12 @@ Run the checklist for the engine `game_profile` reported. Record each attempt (c
 | Kirikiri (`.xp3`), RPG Maker XP/VX/Ace (`Game.rgss*a`) | External unpackers (GARbro / KrkrExtract, RGSS decrypter) into a folder outside the game, then translate the scripts with the user's tool of choice. Explain the steps; do not run unknown downloaded tools yourself. |
 | Lua / native / unknown | `game_inventory {min_size: 100000, sort: "size"}` → `extract_strings {file}` on the big data files and on `.lua` / `.luac` / `.txt` / `.dat`. Readable sentences = a plain text table: if it is JSON, `project_extract {source}`; otherwise show the user where the text is. Only unreadable/encrypted data with no known format counts as "offline exhausted". |
 
-## GODDESS OF VICTORY: NIKKE (PC)
+## Game-specific skills
 
-- Use the directory containing `nikke.exe` and `nikke_Data` as the game root. Run the default Unity extraction for assets and check the result's `nikke_locale_cache` field. The downloader stores candidate `.lsc` files at `<install-root>/Unity/com_proximabeta_NIKKE/com.shiftup.patch/saus/raw`. na-hook counts files with the `NKDB` header separately from Unity assets. An explicit loose NKDB `.lsc` source reports the unsupported format.
-- Use Node 22.13+ with node:sqlite. Run `na-hook nikke extract <project>` from an unmodified install and preserve the clean export. Extracting again after applying Vietnamese can replace English source text. Run `na-hook nikke import <project> Locale_System` for UI. Substitute `Locale_MainScenario` for campaign, `Locale_SubScenario` for subplots or `Locale_Character` for character lines. Import one downloaded table at a time. Only nonempty English text is imported. Use translation_batch and translation_apply. Keep table keys distinct even when labels repeat, and preserve tags, variables and line breaks.
-- The extract command uses the offline NKDB reader at `src/py/extract_story.py` or the NIKKE project's copy under `extractors/`. It needs Python 3.11+ with SQLite deserialize support and PyCryptodome. Run `python src/py/extract_story.py --game <game-root> --out <project>/story/locale.sqlite3 --report <project>/story/coverage.json` with an existing output directory. It resolves logical locale files through `saus/catalog.ndb` and exports the text tables with their original keys. The NIKKE project importer accepts locale table names so translation can proceed in batches.
-- Reconcile `nikke_Data/StreamingAssets/sd.bin#CampaignStageTable.json` dialogue IDs to locale scenes. Verify `d_main_01_01_s`, which has 35 keys in the tested installation. Some Chapter 26 stage IDs use zero-padded numbers while their locale keys omit the zero. Match those aliases while retaining the original key such as `Locale_MainScenario:d_main_26_1_s_1`. Track field talk separately from the stage-dialogue total.
-- Prioritize player-facing UI from verified sources. `DefaultKeySettings.json` contains Unity input-action identifiers and bindings. Leave those rows, diagnostic templates and font data out of the translation batch.
-
-## Reverse:1999 (PC Global)
-
-- For the main English locale table, call `project_extract` with `source: "reverse1999_Data/StreamingAssets/PersistentRoot/configs/language/json_language_en.json.dat"`. If needed, call it again with `json_language_server_en.json.dat` in the same directory. The reader was verified against PC Global 3.9.1 and uses Node.js only. Use `Windows/configs/language` under `StreamingAssets` if the files are there.
-- These tables contain a mix of dialogue, UI and other text. Rows keep their original `language_<id>` in `source_ref.locator`. The locale tables do not provide story order. Chapter and dialogue references live in separate `datacfg_*.dat` tables, such as `json_episode`, `json_chapter_map_element_dialog` and `json_hero_story_plot`.
-- Extract `reverse1999_Data/StreamingAssets/EN_Language.json` separately for login/account text. This file is base64-encoded JSON and uses the regular JSON source route.
+- NIKKE PC → load skill **game-nikke**.
+- Reverse:1999 PC Global → load skill **game-reverse1999**.
 
 ## Reading the result
-
-### Order and group Reverse:1999 translations
-
-1. Translate verified UI first. Start with the login/account JSON. Use `json_language_prefab` and `json_language_coder` references to identify other UI candidates and check their context before grouping them.
-2. For story, join `language_<id>` references from `json_chapter` and `json_episode` to the English locale table. Keep chapter and episode IDs with their text. Use verified chapter/episode relationships and in-game order. Follow scene/dialogue links only where the source establishes them. The numeric language IDs alone do not establish chapter membership or dialogue order.
-3. Keep main story, event story and character story separate when the data identifies them. Track unlinked dialogue separately with its original ID and source. Mention gaps in the chapter report and continue translating the known rows.
-4. Keep one project translation store so a shared language ID retains its translation across chapters. Record UI and chapter batches in the project progress notes. If the user requests separate deliverables, export per-section translation files or reports that retain IDs. The verified runtime reads one TSV and looks up original text, so report duplicate English strings with conflicting Vietnamese values before packaging. Chapter grouping does not create separate installable patches.
-
-For Reverse:1999, follow `game-translation-review-release` for the verified Unity/Lua proxy and TSV workflow. The login sidecar and locale JSON are development outputs.
 
 - `added` > 0 → continue with the translate loop (skill **game-translation-workflow**, step 4).
 - `errors` / `complete: false` → report them; try the next candidate source before giving up.

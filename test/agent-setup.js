@@ -110,7 +110,7 @@ try {
 
   test("skills install copies every bundled skill (offline-first workflow included)", () => {
     const skills = setup.bundledSkills();
-    for (const name of ["game-translation-workflow", "game-text-extraction", "game-discovery", "game-runtime-capture", "game-translation-review-release", "na-hook-setup"]) {
+    for (const name of ["game-translation-workflow", "game-text-extraction", "game-discovery", "game-runtime-capture", "game-translation-review-release", "na-hook-setup", "game-nikke", "game-reverse1999"]) {
       assert.ok(skills.includes(name), name);
     }
     const dir = path.join(root, "skills-proj");
@@ -131,9 +131,27 @@ try {
       assert.ok(fm, name);
       assert.match(fm[1], new RegExp("^name: " + name + "$", "m"));
       assert.match(fm[1], /^description: .{40,}/m);
+      // An unquoted YAML value may not contain ": " (the skill would fail to load).
+      const description = /^description: (.*)$/m.exec(fm[1])[1];
+      if (!/^["']/.test(description)) assert.doesNotMatch(description, /: /, name + ": quote a description that contains ': '");
     }
     const entry = fs.readFileSync(path.join(setup.SKILLS_DIR, "game-translation-workflow", "SKILL.md"), "utf8");
     assert.match(entry, /offline first, Frida last/i);
+  });
+
+  test("game-specific content lives in per-game skills", () => {
+    const read = name => fs.readFileSync(path.join(setup.SKILLS_DIR, name, "SKILL.md"), "utf8");
+    for (const name of ["game-text-extraction", "game-translation-review-release", "game-translation-workflow"]) {
+      const text = read(name);
+      assert.doesNotMatch(text, /^#+ .*(NIKKE|Reverse:1999)/m, name + " has no game-specific section");
+      assert.match(text, /game-nikke|game-reverse1999/, name + " points at the per-game skills");
+    }
+    const nikke = read("game-nikke");
+    assert.match(nikke, /na-hook nikke apply/);
+    assert.match(nikke, /nikke restore/);
+    const r1999 = read("game-reverse1999");
+    assert.match(r1999, /json_language_en/);
+    assert.match(r1999, /EN_Language\.json/);
   });
 
   test("project init installs the skills into the project folder", () => {

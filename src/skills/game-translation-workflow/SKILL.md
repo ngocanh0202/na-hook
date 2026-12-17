@@ -7,8 +7,6 @@ description: "Use when the user asks to translate / localize / Việt hóa / d�
 
 Host-agnostic: the steps use na-hook MCP tool names; every tool has a CLI equivalent (`na-hook --help`). If no `na-hook` MCP tools are available, load the **na-hook-setup** skill first.
 
-For NIKKE PC use the downloaded locale workflow in game-text-extraction and `na-hook nikke --help`. Follow game-translation-review-release for catalog checks and rollback. Track UI, lobby and story coverage separately.
-
 Every tool returns `isError: true` on failure: stop, read the message, fix the cause. Never continue as if it worked.
 
 ## The one rule: offline first, Frida last
@@ -25,6 +23,11 @@ Exceptions: the user explicitly asks for Frida / runtime capture, or `project_ex
 
 If you notice yourself reaching for Frida "because the engine is Unity/Lua", stop: Unity assets (TextAsset, MonoBehaviour, I2 Localization, StreamingAssets JSON/CSV) are extracted offline too.
 
+## Game-specific skills
+
+- NIKKE PC → load skill **game-nikke**.
+- Reverse:1999 PC Global → load skill **game-reverse1999**.
+
 ## Steps
 
 0. **Project.** `project_status`. If it says "project required": `project_init {game_dir: "<path the user gave>"}` (optional `project_dir`, `exe`). Tell the user the project path and that `NA_HOOK_WORKDIR=<project>` reopens it later. Never write into the game folder; na-hook refuses anyway.
@@ -34,11 +37,10 @@ If you notice yourself reaching for Frida "because the engine is Unity/Lua", sto
 4. **Translate all extracted player-visible text by default.** A request to Việt hóa the game authorizes the full translation loop. Start translating as soon as extraction yields rows. Keep working after the first sample, progress update or successful batch. Honor an explicit scope such as UI only.
    - Choose the translation method from the user's request. For story, humor, names and short UI labels default to the current AI agent. Use translation_batch with context and glossary and save through translation_apply. `na-hook translate ai --project <dir> --limit 50` only exports a work batch for the agent.
    - For offline English to Vietnamese via MCP, preview with `translation_machine {limit: 50}` and save requested drafts with `translation_machine {limit: 50, save: true}`. For a full machine pass use `translation_machine {all:true, save:true}` or `na-hook translate machine --project <dir> --all --save`. With all enabled, limit sets page size only. Use source/query to keep the requested scope. Report scanned, translated, saved, skipped and error counts from the summary, not the length of the samples. If stopped, check conflicts and reload before resuming. Use `translation_batch {only: "machine_drafts"}` to fetch saved drafts for AI revision. Pass id, expected_value and batch revision to translation_apply. For CLI, preview `na-hook translate machine --project <dir> --limit 50` using the installed Argos en-to-vi model. Add `--save` to write requested drafts. Follow next_offset with --offset, reload on conflicts and report partial failures. Keep machine_provider drafts unapproved. Use `na-hook translate ai --project <dir> --drafts` to fetch unreviewed machine drafts, then use translation_apply with their current expected_value. Review broken sentences, names, punctuation, glossary matches, UI length and uppercase labels with the agent. Never silently substitute a machine pass for a requested AI translation. Neither mode installs into the game.
-   - For Reverse:1999, process UI first, then story in part → chapter → episode order wherever the extracted data establishes that order. Follow the Reverse:1999 section in `game-text-extraction`. Track translation and testing by chapter. Use one combined runtime release for a game copy, since the installer writes shared DLL and TSV paths.
    - Work in units of 50 with `translation_batch {only: "untranslated", limit: 50, offset: 0}`. Use the glossary, source path and neighboring entries for context. Translate player-visible text into Vietnamese. Keep placeholders, markup and required line breaks. Keep UI labels short. Leave technical data and genuinely ambiguous rows unchanged and record their IDs and reasons.
    - Save each batch with `translation_apply` using the revision returned by the batch and entries containing `id`, `value` and `expected_value`. Fix validation rejections and retry those rows. For a conflict, reread the current row, preserve edits already made and apply only against the fresh revision.
    - Fetch from offset 0 after each successful write because the untranslated list shrinks. If deferred rows fill earlier pages, use `next_offset` to reach other rows and reset to 0 after the next write. Continue until a full pass finds no actionable rows. Keep existing translations and use the saved project to resume after interruptions.
-   - Report cumulative saved, rejected and deferred counts during long runs. Finish with `validate_translations {translation_file: "translations.json"}` and `font_check`. Report remaining rows with reasons and distinguish translation coverage from in-game display. For Reverse:1999, follow the verified Unity/Lua proxy and TSV route in the release skill when testing translated UI.
+   - Report cumulative saved, rejected and deferred counts during long runs. Finish with `validate_translations {translation_file: "translations.json"}` and `font_check`. Report remaining rows with reasons and distinguish translation coverage from in-game display.
 5. **Human review** (skill **game-translation-review-release**): `translation_editor` URL or `translation_review_export` file. Never approve on the user's behalf.
 6. **Release** (same skill): use `release_prepare {package_installer: true}` for supported offline file patches on Windows. Review its preflight report, then test the installer on a game copy and record observations with `patch_preflight`. For Unity, supply prepared files in `release/patch-extra` or follow the review-and-release skill's verified proxy workflow. Give the user `installer_path` once packaged.
 
