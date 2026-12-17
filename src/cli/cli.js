@@ -17,6 +17,7 @@ const templateMatch=require("../core/template-match");
 const {flattenMap}=require("../runtime/frida-ctrl");
 const inventory=require("../core/inventory");
 const projectFiles=require("../core/project");
+const translationGuide=require("../core/translation-guide");
 const { buildProfile, readProfile }=require("../core/profile");
 const { mergeJsonSource, mergeSourceEntries, mergeSources, batchProjectTranslations, applyProjectTranslations, mergeCaptures, importProjectTranslations, readTranslations, BATCH_FILTERS }=require("../core/project-translation");
 const review=require("../core/review");
@@ -232,8 +233,9 @@ class App{
     const persistent=process.env.NA_HOOK_WORKDIR&&path.resolve(process.env.NA_HOOK_WORKDIR)===project.root;
     let agentSkills=null;
     try{ agentSkills=agentSetup.installSkills({dir:project.root}).roots; }catch(e){ agentSkills={error:e.message}; }
+    const guide=translationGuide.ensureGuide(project);
     return { created, project_root:project.root, game_root:project.game_root, selected_exe:project.selected_exe||null,
-      translations_path:this._work(project.outputs.translations), agent_skills:agentSkills,
+      translations_path:this._work(project.outputs.translations), translation_guide:guide.path, agent_skills:agentSkills,
       note:persistent?null:"This session is bound to the project. To reopen it automatically later, set NA_HOOK_WORKDIR="+project.root+" in the MCP config (or start in that folder), or call project_init with project_dir again." };
   }
 
@@ -1293,6 +1295,7 @@ async function projectCommand(argv){
     const saved=projectFiles.initProject(process.cwd(),options.game,{exe:options.exe});
     console.log("Project: "+saved.root);
     console.log("Game: "+saved.game_root);
+    console.log("Translation guide: "+translationGuide.ensureGuide(saved).path);
     if(!options["no-skills"]){
       const r=agentSetup.installSkills({dir:saved.root});
       console.log("Agent skills: "+r.roots.join(", "));

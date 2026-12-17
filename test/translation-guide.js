@@ -97,6 +97,40 @@ try {
     assert.match(g.hint, /translation_guide/);
   });
 
+  const { spawnSync } = require("node:child_process");
+  const bin = path.join(__dirname, "..", "bin", "na-hook.js");
+  delete process.env.NA_HOOK_WORKDIR;
+  const { App } = require("../src/cli/cli");
+  const quiet = fn => { const log = console.log; console.log = () => {}; try { return fn(); } finally { console.log = log; } };
+
+  test("project_init creates the guide", () => {
+    const game = path.join(root, "init-game"), dir = path.join(root, "init-project");
+    fs.mkdirSync(game);
+    const result = quiet(() => new App().projectInit({ game, dir }));
+    assert.equal(result.translation_guide, path.join(dir, "translation-guide.md"));
+    assert.ok(fs.existsSync(result.translation_guide));
+  });
+
+  test("project_init on an old project adds the guide only", () => {
+    const project = freshProject();
+    const manifest = path.join(project.root, "na-hook.project.json");
+    const before = fs.readFileSync(manifest);
+    const result = quiet(() => new App().projectInit({ dir: project.root }));
+    assert.ok(fs.existsSync(path.join(project.root, "translation-guide.md")));
+    assert.equal(result.translation_guide, path.join(project.root, "translation-guide.md"));
+    assert.deepEqual(fs.readFileSync(manifest), before);
+  });
+
+  test("CLI project init creates the guide", () => {
+    const game = path.join(root, "cli-game"), dir = path.join(root, "cli-project");
+    fs.mkdirSync(game);
+    fs.mkdirSync(dir);
+    const run = spawnSync(process.execPath, [bin, "project", "init", "--game", game, "--no-skills"], { cwd: dir, encoding: "utf8", timeout: 15000 });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /Translation guide:/);
+    assert.ok(fs.existsSync(path.join(dir, "translation-guide.md")));
+  });
+
   console.log("translation guide passed");
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
