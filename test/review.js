@@ -8,11 +8,11 @@ const path = require("node:path");
 const http = require("node:http");
 const readline = require("node:readline");
 const { spawn } = require("node:child_process");
-const { initProject, readProject, writeJsonAtomic } = require("../src/project");
-const pt = require("../src/project-translation");
-const review = require("../src/review");
-const { TranslateModule } = require("../src/translate");
-const { App } = require("../src/cli");
+const { initProject, readProject, writeJsonAtomic } = require("../src/core/project");
+const pt = require("../src/core/project-translation");
+const review = require("../src/core/review");
+const { TranslateModule } = require("../src/core/translate");
+const { App } = require("../src/cli/cli");
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-review-"));
 const game = path.join(root, "Game");

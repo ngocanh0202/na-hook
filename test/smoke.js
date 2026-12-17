@@ -9,7 +9,7 @@ let pass = 0, fail = 0;
 function ok(cond, msg) { if (cond) { pass++; console.log("  ok   " + msg); } else { fail++; console.log("  FAIL " + msg); } }
 
 // ---- autocomplete ----------------------------------------------------
-const a = require("../src/autocomplete");
+const a = require("../src/cli/autocomplete");
 ok(a.complete("/sc").join() === "/scan", "autocomplete: /sc -> /scan");
 ok(a.complete("/h").includes("/hook") && a.complete("/h").includes("/help"), "autocomplete: /h -> hook + help");
 ok(a.complete("/prof").join() === "/profile", "autocomplete: /prof -> /profile");
@@ -21,7 +21,7 @@ ok(a.hintFor("/") === "Tab = complete   /help = all commands", "hint: bare / sho
 ok(a.hintFor("/zzz") === "no matching command", "hint: no match");
 
 // ---- pe --------------------------------------------------------------
-const pe = require("../src/pe");
+const pe = require("../src/core/pe");
 function makePe(bits) {
   const b = Buffer.alloc(0x200); b.write("MZ", 0);
   const lf = 0x80; b.writeUInt32LE(lf, 0x3C); b.write("PE\0\0", lf);
@@ -41,7 +41,7 @@ fs.writeFileSync(sfile, Buffer.concat([Buffer.from("HelloTimekeeper"), Buffer.al
 ok(pe.fileStrings(sfile, 5).includes("HelloTimekeeper"), "pe: extract ascii string");
 
 // ---- detect ----------------------------------------------------------
-const det = require("../src/detect");
+const det = require("../src/core/detect");
 const gdir = fs.mkdtempSync(path.join(os.tmpdir(), "nafr-game-"));
 fs.mkdirSync(path.join(gdir, "MonoBleedingEdge"));
 fs.writeFileSync(path.join(gdir, "game.exe"), makePe(64));

@@ -4,17 +4,17 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { execFileSync } = require("node:child_process");
-const { resolveWithin } = require("./project");
+const { resolveWithin } = require("../core/project");
 const { gameFingerprint, hashFile } = require("./release");
 const { assemble, compile, packageRelease } = require("./package-release");
 const { approvedBySource, buildPatch } = require("./patch-build");
-const { isReleasable, readTranslations } = require("./project-translation");
-const { TranslateModule } = require("./translate");
-const reverse = require("./reverse1999");
+const { isReleasable, readTranslations } = require("../core/project-translation");
+const { TranslateModule } = require("../core/translate");
+const reverse = require("../games/reverse1999/reverse1999");
 
 function python(args, edits) {
   const result = execFileSync(process.env.NA_HOOK_PYTHON || process.env.PYTHON || "python",
-    ["-X", "utf8", path.join(__dirname, "py", "game_payload.py"), ...args],
+    ["-X", "utf8", path.join(__dirname, "..", "py", "game_payload.py"), ...args],
     { input: JSON.stringify(edits), encoding: "utf8", windowsHide: true });
   return JSON.parse(result).result;
 }

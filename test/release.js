@@ -3,10 +3,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { initProject, writeJsonAtomic } = require("../src/project");
+const { initProject, writeJsonAtomic } = require("../src/core/project");
 
-assert.ok(fs.existsSync(path.join(__dirname, "../src/package-release.js")), "package manifest is available");
-const { prepareRelease } = require("../src/package-release");
+assert.ok(fs.existsSync(path.join(__dirname, "../src/release/package-release.js")), "package manifest is available");
+const { prepareRelease } = require("../src/release/package-release");
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-release-"));
 try {
   const game = path.join(root, "game");
@@ -39,7 +39,7 @@ try {
   assert.deepEqual(fs.readdirSync(game), ["Game.exe"]);
 
   // Patch files mirror the game folder: new files are added, existing ones are replaced.
-  const { collectPatch } = require("../src/package-release");
+  const { collectPatch } = require("../src/release/package-release");
   const { makePeImage } = require("./fixtures/pe-images");
   fs.writeFileSync(exe, makePeImage(64));
   project.selected_exe = "Game.exe";

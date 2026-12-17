@@ -17,7 +17,7 @@ assert.ok(fs.existsSync(compiler), "Windows C# compiler is available");
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-installer-"));
 const game = path.join(scratch, "game");
 const journal = path.join(scratch, "journal");
-const source = path.join(__dirname, "..", "src", "native", "installer");
+const source = path.join(__dirname, "..", "src", "runtime", "native", "installer");
 const fixture = path.join(scratch, "manifest.json");
 const harness = path.join(scratch, "Harness.exe");
 const hash = data => createHash("sha256").update(data).digest("hex");
@@ -184,7 +184,7 @@ try {
     ...resourceFiles.map((file, idx) => "/resource:" + file + ",payload." + idx),
     path.join(source, "InstallTransaction.cs"), path.join(source, "InstallerForm.cs")], { encoding: "utf8" });
   assert.equal(uiCompilation.status, 0, uiCompilation.stdout + uiCompilation.stderr);
-  assert.equal(require("../src/pe").readPeInfo(installer).subsystem, "Windows GUI");
+  assert.equal(require("../src/core/pe").readPeInfo(installer).subsystem, "Windows GUI");
   assert.ok(fs.readFileSync(installer).includes(icon.subarray(22)), "The fixture icon is embedded");
   const runtime = spawnSync(harness, [game, installer, journal, "package"], { encoding: "utf8" });
   assert.equal(runtime.status, 0, runtime.stderr);

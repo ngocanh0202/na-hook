@@ -6,10 +6,10 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { compileOfflineApp } = require("./fixtures/offline-localization");
-const { initProject, writeJsonAtomic } = require("../src/project");
-const { verifyProxy, gameFingerprint, hashFile } = require("../src/release");
-const { buildProxy, TSV_NAME } = require("../src/native-gen");
-const { packageRelease, patchPreflight } = require("../src/package-release");
+const { initProject, writeJsonAtomic } = require("../src/core/project");
+const { verifyProxy, gameFingerprint, hashFile } = require("../src/release/release");
+const { buildProxy, TSV_NAME } = require("../src/runtime/native-gen");
+const { packageRelease, patchPreflight } = require("../src/release/package-release");
 
 const compiler = path.join(process.env.SystemRoot || "C:/Windows", "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
 if (process.platform !== "win32" || !fs.existsSync(compiler)) {
@@ -77,7 +77,7 @@ try {
   writeJsonAtomic(reused + ".compatibility.json", { ...evidence, destination: adapterName });
   writeJsonAtomic(path.join(projectRoot, project.outputs.translations), { strings: [{ key: "Hello", value: "Xin chao" }] });
   const testHarness = path.join(root, "PackagedReleaseCheck.exe");
-  const installerSources = path.join(__dirname, "../src/native/installer");
+  const installerSources = path.join(__dirname, "../src/runtime/native/installer");
   inspect(compiler, ["/nologo", "/out:" + testHarness, "/r:System.Drawing.dll", "/r:System.Web.Extensions.dll",
     path.join(installerSources, "InstallTransaction.cs"), path.join(__dirname, "fixtures/packaged-release-check.cs")], root);
 

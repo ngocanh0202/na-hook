@@ -5,10 +5,10 @@
 let pass = 0, fail = 0;
 function ok(cond, msg) { if (cond) { pass++; console.log("  ok   " + msg); } else { fail++; console.log("  FAIL " + msg); } }
 
-const { FridaCtrl, describeFridaError } = require("../src/frida-ctrl");
+const { FridaCtrl, describeFridaError } = require("../src/runtime/frida-ctrl");
 
 // ---- describeFridaError (pure Windows error mapping) ---------------------
-ok(typeof describeFridaError === "function", "describeFridaError: exported from src/frida-ctrl");
+ok(typeof describeFridaError === "function", "describeFridaError: exported from src/runtime/frida-ctrl");
 
 (async () => {
   const e740 = describeFridaError(Object.assign(new Error("Cannot attach to pid 1234: access denied"), { code: 740 }), { operation: "attach", target: "My Game.exe" });
@@ -165,8 +165,8 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
   ok(fc.session.scripts.length === 5, "injectData: unknown encoding rejects before script load");
 
   // ---------------- Task 2: local helper protocol + operation allowlist ----------------
-  const proto = require("../src/elevated-protocol");
-  const helperMod = require("../src/elevated-helper");
+  const proto = require("../src/runtime/elevated-protocol");
+  const helperMod = require("../src/runtime/elevated-helper");
   const { EventEmitter } = require("events");
 
   ok(proto && proto.ELEVATED_PROTOCOL_VERSION === 1, "elevated protocol: ELEVATED_PROTOCOL_VERSION is 1");
@@ -244,7 +244,7 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
 
   const fakeCtl = makeFakeController();
   const helper = new helperMod.ElevatedHelper({ controller: fakeCtl, net: { createServer: () => null }, token: "secret", version: proto.ELEVATED_PROTOCOL_VERSION });
-  ok(helper instanceof helperMod.ElevatedHelper, "ElevatedHelper: exported from src/elevated-helper");
+  ok(helper instanceof helperMod.ElevatedHelper, "ElevatedHelper: exported from src/runtime/elevated-helper");
   let dh = await helper.dispatch({ op: "handshake", version: proto.ELEVATED_PROTOCOL_VERSION, token: "bad" });
   ok(dh.ok === false && dh.error && dh.error.code === "BAD_TOKEN", "ElevatedHelper: dispatch rejects wrong token");
   ok(fakeCtl.calls.length === 0, "ElevatedHelper: wrong token never reaches controller");
@@ -392,12 +392,12 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
   ok(outcome && outcome.code === 1223, "UAC launcher: helper exit code 1223 (denial) surfaced");
 
   // ---------------- Task 3: remote controller (ElevatedFridaCtrl) + broker lifecycle ----------------
-  const elevatedMod = require("../src/elevated-ctrl");
+  const elevatedMod = require("../src/runtime/elevated-ctrl");
   const netReal = require("net");
   const fsReal = require("fs");
   const pathReal = require("path");
   const osReal = require("os");
-  ok(typeof elevatedMod.ElevatedFridaCtrl === "function", "ElevatedFridaCtrl: exported from src/elevated-ctrl");
+  ok(typeof elevatedMod.ElevatedFridaCtrl === "function", "ElevatedFridaCtrl: exported from src/runtime/elevated-ctrl");
 
   class FakeCtrl extends FridaCtrl {
     constructor() { super(); this.calls = []; }
@@ -659,7 +659,7 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
   }
 
   // ---------------- Task 4: App orchestration (explicit elevation only) + CLI flags ----------------
-  const { App } = require("../src/cli");
+  const { App } = require("../src/cli/cli");
   {
     // Default: the ordinary local controller, no helper.
     const app = new App(tmpDir("nahook-app-"));

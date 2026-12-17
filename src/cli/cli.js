@@ -1,39 +1,39 @@
 "use strict";
 const fs=require("fs"), path=require("path"), os=require("os");
 const readline=require("readline");
-const detect=require("./detect");
-const pe=require("./pe");
-const {FridaCtrl,loadFrida,isFridaOk}=require("./frida-ctrl");
-const {ElevatedFridaCtrl}=require("./elevated-ctrl");
+const detect=require("../core/detect");
+const pe=require("../core/pe");
+const {FridaCtrl,loadFrida,isFridaOk}=require("../runtime/frida-ctrl");
+const {ElevatedFridaCtrl}=require("../runtime/elevated-ctrl");
 const auto=require("./autocomplete");
 const {spawnSync}=require("child_process");
-const mcp=require("./mcp-server");
-const {TranslateModule}=require("./translate");
-const nativeGen=require("./native-gen");
-const {recommendRoutes}=require("./routes");
-const fonts=require("./fonts");
-const unreal=require("./unreal");
-const templateMatch=require("./template-match");
-const {flattenMap}=require("./frida-ctrl");
-const inventory=require("./inventory");
-const projectFiles=require("./project");
-const { buildProfile, readProfile }=require("./profile");
-const { mergeJsonSource, mergeSourceEntries, mergeSources, batchProjectTranslations, applyProjectTranslations, mergeCaptures, importProjectTranslations, readTranslations, BATCH_FILTERS }=require("./project-translation");
-const review=require("./review");
-const { materializeEditor, startEditor }=require("./editor/server");
-const { exportProjectSkill }=require("./project-skill");
-const { verifyProxy, getVerifiedProxy }=require("./release");
-const { packageRelease, patchPreflight }=require("./package-release");
-const { buildPatch }=require("./patch-build");
-const { createProxyTemplate, writeEvidence }=require("./proxy-template");
-const rpgmaker=require("./rpgmaker");
-const renpy=require("./renpy");
-const { hasNkdbHeader, inspectNikkeLocaleCache }=require("./nikke-locale");
-const adapters=require("./game-adapters");
-const { runProjectExtractor }=require("./project-extractor");
+const mcp=require("../mcp/mcp-server");
+const {TranslateModule}=require("../core/translate");
+const nativeGen=require("../runtime/native-gen");
+const {recommendRoutes}=require("../core/routes");
+const fonts=require("../core/fonts");
+const unreal=require("../engines/unreal");
+const templateMatch=require("../core/template-match");
+const {flattenMap}=require("../runtime/frida-ctrl");
+const inventory=require("../core/inventory");
+const projectFiles=require("../core/project");
+const { buildProfile, readProfile }=require("../core/profile");
+const { mergeJsonSource, mergeSourceEntries, mergeSources, batchProjectTranslations, applyProjectTranslations, mergeCaptures, importProjectTranslations, readTranslations, BATCH_FILTERS }=require("../core/project-translation");
+const review=require("../core/review");
+const { materializeEditor, startEditor }=require("../editor/server");
+const { exportProjectSkill }=require("../core/project-skill");
+const { verifyProxy, getVerifiedProxy }=require("../release/release");
+const { packageRelease, patchPreflight }=require("../release/package-release");
+const { buildPatch }=require("../release/patch-build");
+const { createProxyTemplate, writeEvidence }=require("../release/proxy-template");
+const rpgmaker=require("../engines/rpgmaker");
+const renpy=require("../engines/renpy");
+const { hasNkdbHeader, inspectNikkeLocaleCache }=require("../games/nikke/nikke-locale");
+const adapters=require("../games");
+const { runProjectExtractor }=require("../core/project-extractor");
 const agentSetup=require("./agent-setup");
-const translationStore=require("./translation-store");
-const { updateProject }=require("./project-update");
+const translationStore=require("../core/translation-store");
+const { updateProject }=require("../core/project-update");
 
 // ---- minimal colour (plain when not a TTY) -------------------------
 const USE_COLOR=process.stdout.isTTY;
@@ -328,7 +328,7 @@ class App{
     return { project_root:project.root, game_root:project.game_root, project_id:project.project_id,
       selected_exe:profile?.selected_exe || project.selected_exe, outputs, game_skills:skills,
       translation_store:translationStore.storeInfo(outputs.translations.path),
-      discovery_skill:path.join(__dirname,"skills","game-discovery","SKILL.md") };
+      discovery_skill:path.join(__dirname,"..","skills","game-discovery","SKILL.md") };
   }
 
   async getProfile({dir,exe}={}){
@@ -496,7 +496,7 @@ class App{
   // ---- auto-install frida -----------------------------------------
   async _ensureFrida(){
     if(isFridaOk()) return true;
-    const pkgRootHint=path.join(__dirname,"..");
+    const pkgRootHint=path.join(__dirname,"..","..");
     // Never install silently: only on an interactive terminal, after a yes.
     if(process.env.NA_HOOK_NO_AUTOINSTALL||!process.stdin.isTTY||!process.stdout.isTTY){
       console.log(yellow("frida chưa được cài — các lệnh /attach, /spawn, /hook, /inject sẽ không chạy.")+dim('  Cài: cd "'+pkgRootHint+'" && npm install frida'));
@@ -505,7 +505,7 @@ class App{
     const answer=await new Promise(res=>{ const rl=readline.createInterface({input:process.stdin,output:process.stdout}); rl.question(yellow("frida chưa được cài. Cài ngay bằng npm (vài chục MB)? [y/N] "),a=>{ rl.close(); res(a); }); });
     if(!/^(y|yes|c|có|co)$/i.test(String(answer).trim())){ console.log(dim("bỏ qua — các lệnh phân tích tĩnh vẫn dùng được.")); return false; }
     console.log(yellow("đang cài frida..."));
-    const pkgRoot=path.join(__dirname,"..");
+    const pkgRoot=path.join(__dirname,"..","..");
     const pkgs=["frida","pe-library"];
     const npmCmd=process.platform==="win32"?"npm.cmd":"npm";
     console.log(dim("  $ "+npmCmd+" install "+pkgs.join(" ")+"   (trong "+pkgRoot+")"));
@@ -647,7 +647,7 @@ class App{
   // ---- dynamic commands -------------------------------------------
   /** Factory for the elevated remote controller (tests override this to inject the helper transport). */
   _newElevatedCtrl(){
-    return new ElevatedFridaCtrl({ workDir:this.workDir, gameRoot:this.gameDir, pkg:require("../package.json").version });
+    return new ElevatedFridaCtrl({ workDir:this.workDir, gameRoot:this.gameDir, pkg:require("../../package.json").version });
   }
   /**
    * One target session per App, elevation is explicit only:
@@ -932,7 +932,7 @@ class App{
     const py=this._python();
     if(!py) throw new Error("Python 3 not found (set NA_HOOK_PYTHON). Then: pip install UnityPy");
     const outJson=this._workOut(path.join("unity","extract.json"));
-    const r=spawnSync(py[0],py.slice(1).concat([path.join(__dirname,"py","unity_extract.py"),src,outJson]),{encoding:"utf8",maxBuffer:256*1024*1024});
+    const r=spawnSync(py[0],py.slice(1).concat([path.join(__dirname,"..","py","unity_extract.py"),src,outJson]),{encoding:"utf8",maxBuffer:256*1024*1024});
     if(r.status===3) throw new Error("UnityPy is not installed for "+py.join(" ")+": run  "+py.join(" ")+" -m pip install UnityPy");
     if(r.status!==0) throw new Error("unity_extract failed: "+(r.stderr||r.stdout||"").trim().slice(0,800));
     const res=JSON.parse(fs.readFileSync(outJson,"utf8"));
@@ -1160,7 +1160,7 @@ function parseArgs(argv){
   return {help:true,bad:first};
 }
 
-// ---- agent setup: MCP config + skills (see src/agent-setup.js) --------
+// ---- agent setup: MCP config + skills (see src/cli/agent-setup.js) --------
 
 function flagValues(args,name){
   const out=[];
@@ -1390,7 +1390,7 @@ async function releaseCommand(argv){
   }else if(action==="package"){
     if(opts.game){
       if(opts.proxy || opts.icon) throw new Error("--game builds a standalone game installer");
-      const built=require("./game-installer").buildInstaller(project,opts.game,!!opts["require-approved"]);
+      const built=require("../release/game-installer").buildInstaller(project,opts.game,!!opts["require-approved"]);
       console.log(JSON.stringify(built,null,2));
       return 0;
     }
@@ -1426,14 +1426,14 @@ function main(argv){
       console.log(JSON.stringify({mode, ...batchProjectTranslations(project,{...filters,machineDrafts:opts.drafts})}));
       return 0;
     }
-    const {machine,hasFailures}=require("./machine-translation");
+    const {machine,hasFailures}=require("../translation/machine-translation");
     return machine(project,{...filters,save:opts.save,all:opts.all}).then(result=>{
       console.log(JSON.stringify(result));
       return hasFailures(result)?1:0;
     });
   }
-  if(argv[0]==="nikke") return require("./nikke").run(argv.slice(1));
-  if(argv[0]==="--version"||argv[0]==="-v"||argv[0]==="version"){ console.log(require("../package.json").version); return 0; }
+  if(argv[0]==="nikke") return require("../games/nikke/nikke").run(argv.slice(1));
+  if(argv[0]==="--version"||argv[0]==="-v"||argv[0]==="version"){ console.log(require("../../package.json").version); return 0; }
   if(argv[0]==="mcp"){ mcp.runMcpServer(); return 0; }
   if(argv[0]==="mcp-config"){ return cmdMcpConfig(argv.slice(1)); }
   if(argv[0]==="skills") return skillsCommand(argv.slice(1));

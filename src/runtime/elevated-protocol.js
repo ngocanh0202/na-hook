@@ -1,7 +1,7 @@
 "use strict";
 // Task 2: local elevated helper protocol — newline-delimited JSON frames, handshake
 // validation (protocol version + timing-safe session token), and the fixed operation
-// allowlist. Pure module: no sockets, no controller. The ElevatedHelper (src/elevated-helper.js)
+// allowlist. Pure module: no sockets, no controller. The ElevatedHelper (src/runtime/elevated-helper.js)
 // and bin/na-hook-helper.js consume these validators; Frida failures are mapped to actionable
 // errors through describeFridaError from src/frida-ctrl.
 

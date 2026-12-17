@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
-const reverse = require("../src/reverse1999");
+const reverse = require("../src/games/reverse1999/reverse1999");
 const table = ["language_en", [["language_1","Start"],["language_2",""]]];
 const cipher = crypto.createCipheriv("aes-256-cbc", Buffer.from("@_#*&Reverse2806                "), Buffer.from("!_#@2022_Skyfly)"));
 const input = Buffer.concat([Buffer.alloc(48, 7), cipher.update(JSON.stringify(table)), cipher.final()]);
@@ -15,7 +15,7 @@ assert.throws(()=>reverse.patchLanguage(input,"language_fr",rows));
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { buildInstaller } = require("../src/game-installer");
+const { buildInstaller } = require("../src/release/game-installer");
 const tmp = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "nikke-version-"));
 try {
   const project = { root: path.join(tmp,"project"), game_root: path.join(tmp,"NIKKE/game"), selected_exe: "nikke.exe" };

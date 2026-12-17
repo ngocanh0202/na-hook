@@ -6,7 +6,7 @@ let pass = 0, fail = 0;
 function ok(cond, msg) { if (cond) { pass++; console.log("  ok   " + msg); } else { fail++; console.log("  FAIL " + msg); } }
 async function throwsAsync(fn) { try { await fn(); return null; } catch (e) { return e; } }
 
-const inventory = require("../src/inventory");
+const inventory = require("../src/core/inventory");
 
 // ---------------- temp corpus: root + nested dir with spaces and Vietnamese chars ----------------
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "nahook inv "));
@@ -340,7 +340,7 @@ function synthManifest(files) {
   {
     process.env.NA_HOOK_WORKDIR = path.join(root, "work dir");
     const workDir2 = path.join(root, "work dir");
-    const { App } = require("../src/cli");
+    const { App } = require("../src/cli/cli");
     const app = new App(game);
     const realLog = console.log;
     let captured = "";
@@ -430,13 +430,13 @@ function synthManifest(files) {
   {
     const projectDir = path.join(root, "persisted project");
     fs.mkdirSync(projectDir);
-    const project = require("../src/project").initProject(projectDir, game);
+    const project = require("../src/core/project").initProject(projectDir, game);
     const fingerprint = { executable: { path: "Game.EXE", size: 1234 }, revision: 1 };
     ok(typeof inventory.projectInventory === "function", "project inventory exposes a persistent query");
     if (inventory.projectInventory) {
       const first = await inventory.projectInventory(project, fingerprint, { limit: 1 });
       const child = require("node:child_process").spawnSync(process.execPath, ["-e", `
-        const inv = require(${JSON.stringify(require.resolve("../src/inventory"))});
+        const inv = require(${JSON.stringify(require.resolve("../src/core/inventory"))});
         inv.projectInventory(${JSON.stringify(project)}, ${JSON.stringify(fingerprint)},
           { offset: 1, name_contains: "readme", maxBytes: 2000 })
           .then(page => process.stdout.write(JSON.stringify(page))).catch(err => { throw err; });

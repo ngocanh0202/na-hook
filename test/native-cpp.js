@@ -1,6 +1,6 @@
 "use strict";
 // Cross-checks the C++ template matcher of the native runtime
-// (src/native/template_match.inc) against the JS one (src/template-match.js).
+// (src/runtime/native/template_match.inc) against the JS one (src/core/template-match.js).
 // Needs a native C++ compiler (g++ / clang++); skipped when none is found.
 const fs = require("fs"), os = require("os"), path = require("path");
 const { execFileSync, spawnSync } = require("child_process");
@@ -10,8 +10,8 @@ function ok(cond, msg) { if (cond) { pass++; console.log("  ok   " + msg); } els
 const cxx = ["g++", "clang++"].find((c) => spawnSync(c, ["--version"], { stdio: "ignore", shell: false }).status === 0);
 if (!cxx) { console.log("  skip proxy-cpp: no g++/clang++ on PATH\n\n0 passed, 0 failed"); process.exit(0); }
 
-const tm = require("../src/template-match");
-const MATCHER_CPP_PATH = require("path").join(require("../src/native-gen").NATIVE_DIR, "template_match.inc");
+const tm = require("../src/core/template-match");
+const MATCHER_CPP_PATH = require("path").join(require("../src/runtime/native-gen").NATIVE_DIR, "template_match.inc");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nahook-cpp-"));
 fs.writeFileSync(path.join(dir, "harness.cpp"), `#include <string>
 #include <vector>
@@ -70,7 +70,7 @@ if (uiBuild.status === 0) {
 }
 
 // Full native runtime build (launcher + DLL + MinHook) when a MinGW-w64 cross/native compiler exists.
-const nativeGen = require("../src/native-gen");
+const nativeGen = require("../src/runtime/native-gen");
 for (const [bits, tri] of [[64, "x86_64-w64-mingw32"], [32, "i686-w64-mingw32"]]) {
   if (spawnSync(tri + "-g++", ["--version"], { stdio: "ignore" }).status !== 0) { console.log("  skip native build " + bits + "-bit: no " + tri + "-g++"); continue; }
   const out = path.join(dir, "native" + bits);

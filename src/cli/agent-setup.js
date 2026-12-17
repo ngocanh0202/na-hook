@@ -10,7 +10,7 @@ const path = require("path");
 const { spawnSync } = require("child_process");
 
 const SERVER = "na-hook";
-const SKILLS_DIR = path.join(__dirname, "skills");
+const SKILLS_DIR = path.join(__dirname, "..", "skills");
 
 const exists = p => { try { return fs.existsSync(p); } catch (e) { return false; } };
 

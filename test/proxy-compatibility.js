@@ -6,8 +6,8 @@ const path = require("node:path");
 const os = require("node:os");
 const { spawnSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
-const { initProject } = require("../src/project");
-const native = require("../src/native-gen");
+const { initProject } = require("../src/core/project");
+const native = require("../src/runtime/native-gen");
 const { compileOfflineApp } = require("./fixtures/offline-localization");
 
 if (process.platform !== "win32") {
@@ -16,7 +16,7 @@ if (process.platform !== "win32") {
 }
 
 assert.equal(typeof native.buildProxy, "function", "project proxy builds should be supported");
-const { verifyProxy, getVerifiedProxy } = require("../src/release");
+const { verifyProxy, getVerifiedProxy } = require("../src/release/release");
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-proxy-fixture-"));
 const game = path.join(sandbox, "Game Fixture");
 const work = path.join(sandbox, "Translation Work");

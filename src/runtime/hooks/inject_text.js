@@ -6,7 +6,7 @@
 var TRANSLATION_MAP = __TRANSLATION_MAP__;
 var ENC_MODE = __ENC_MODE__;
 // Keys with placeholders ("Score: %d", "{0} joined") also match dynamic text.
-// nahookCompileTemplates/nahookMatchTemplate come from src/template-match.js,
+// nahookCompileTemplates/nahookMatchTemplate come from src/core/template-match.js,
 // prepended by buildInjectScript.
 var TEMPLATES = nahookCompileTemplates(TRANSLATION_MAP);
 var count = 0;

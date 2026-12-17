@@ -12,9 +12,9 @@ const readline = require("readline");
 const path = require("path");
 // NOTE: App from ./cli is required lazily inside runMcpServer()
 // (cli.js requires this module for `na-hook mcp` -> circular dependency).
-const { isFridaOk } = require("./frida-ctrl");
+const { isFridaOk } = require("../runtime/frida-ctrl");
 
-const SERVER_INFO = { name: "na-hook", version: require("../package.json").version };
+const SERVER_INFO = { name: "na-hook", version: require("../../package.json").version };
 const SUPPORTED_PROTOCOLS = ["2024-11-05", "2025-03-26", "2025-06-18"];
 const BATCH_PROTOCOL = "2025-03-26";
 const STRUCTURED_PROTOCOL = "2025-06-18";
@@ -351,7 +351,7 @@ async function handleTool(app, name, args){
       return result.ok ? { ok: true, data: result.value } : result;
     }
     case "project_status": return { ok: true, data: await app.projectStatus() };
-    case "project_update": return { ok: true, data: require("./project-update").updateProject(app.requireProject(), args) };
+    case "project_update": return { ok: true, data: require("../core/project-update").updateProject(app.requireProject(), args) };
     case "project_refresh": return { ok: true, data: await app.projectRefresh({ sources: args.sources }) };
     case "game_profile": {
       const result = await captureText(() => app.cmd_profile({ dir: args.dir, exe: args.exe }));
@@ -362,10 +362,10 @@ async function handleTool(app, name, args){
       const result = await captureText(() => app.projectExtract({ source: args.source, aesKey: args.aes_key, culture: args.culture, projectExtractor: args.project_extractor }));
       return result.ok ? { ok: true, data: result.value } : result;
     }
-    case "patch_preflight": return { ok: true, data: require("./package-release").patchPreflight(app.requireProject(), { proxy: args.proxy, observed: args.observed }) };
+    case "patch_preflight": return { ok: true, data: require("../release/package-release").patchPreflight(app.requireProject(), { proxy: args.proxy, observed: args.observed }) };
     case "patch_build": return { ok: true, data: await app.patchBuild({ font: args.font, requireApproved: args.require_approved === true }) };
     case "translation_editor": {
-      const { startEditor } = require("./editor/server");
+      const { startEditor } = require("../editor/server");
       if (args.stop) {
         const running = app.editor;
         app.editor = null;
@@ -392,13 +392,13 @@ async function handleTool(app, name, args){
       const result = await captureText(() => app.importCaptures({ from: args.source || "captures" }));
       return result.ok ? { ok: true, data: result.value } : result;
     }
-    case "proxy_template": return { ok: true, data: require("./proxy-template").createProxyTemplate(app.requireProject(), { dll: args.dll }) };
-    case "proxy_build": return { ok: true, data: await require("./native-gen").buildProxy(app.requireProject(), need("recipe")) };
-    case "proxy_evidence": return { ok: true, data: require("./proxy-template").writeEvidence(app.requireProject(), need("file"), need("observed")) };
-    case "proxy_verify": return { ok: true, data: require("./release").verifyProxy(app.requireProject(), need("file")) };
+    case "proxy_template": return { ok: true, data: require("../release/proxy-template").createProxyTemplate(app.requireProject(), { dll: args.dll }) };
+    case "proxy_build": return { ok: true, data: await require("../runtime/native-gen").buildProxy(app.requireProject(), need("recipe")) };
+    case "proxy_evidence": return { ok: true, data: require("../release/proxy-template").writeEvidence(app.requireProject(), need("file"), need("observed")) };
+    case "proxy_verify": return { ok: true, data: require("../release/release").verifyProxy(app.requireProject(), need("file")) };
     case "release_prepare": {
       const project = app.requireProject();
-      const { patchPreflight, packageRelease } = require("./package-release");
+      const { patchPreflight, packageRelease } = require("../release/package-release");
       const requireApproved = args.require_approved === true;
       const build = await app.patchBuild({ font: args.font, requireApproved });
       const preflight = patchPreflight(project);
@@ -416,7 +416,7 @@ async function handleTool(app, name, args){
       } };
     }
     case "release_package": {
-      const { packageRelease } = require("./package-release");
+      const { packageRelease } = require("../release/package-release");
       const result = packageRelease(app.requireProject(), args.proxy || null, { icon: args.icon || undefined, requireApproved: args.require_approved === true });
       return { ok: true, data: { installer_path: result.installer_path, release_id: result.release_id, summary: result.summary, files: result.manifest.files.length } };
     }
@@ -427,7 +427,7 @@ async function handleTool(app, name, args){
       return captureText(() => {
         const p = app._resolve(need("file"));
         if (!fs.existsSync(p)) throw new Error("no file: " + p);
-        const pe = require("./pe");
+        const pe = require("../core/pe");
         const minlen = Number(args.minlen) > 0 ? Number(args.minlen) : 4;
         const strs = pe.fileStrings(p, minlen);
         console.log(strs.length + " strings in " + path.basename(p) + " (minlen=" + minlen + ")");
@@ -485,7 +485,7 @@ async function handleTool(app, name, args){
         if (!["save","all","limit","offset","source","query"].includes(key)) throw new Error("Unsupported translation_machine option: " + key);
       }
       if (args.save !== undefined && typeof args.save !== "boolean") throw new Error("save must be boolean");
-      const { machine, hasFailures } = require("./machine-translation");
+      const { machine, hasFailures } = require("../translation/machine-translation");
       const data = await machine(app.requireProject(), args);
       return { data, ok: !hasFailures(data) };
     }
@@ -516,7 +516,7 @@ async function handleTool(app, name, args){
 }
 
 function runMcpServer(){
-  const { App }=require("./cli"); // lazy: both modules fully loaded by now
+  const { App }=require("../cli/cli"); // lazy: both modules fully loaded by now
   let app;
   const send = (o) => process.stdout.write(JSON.stringify(o) + "\n");
   const respond = (id, result) => ({ jsonrpc: "2.0", id, result });

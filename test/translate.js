@@ -1,10 +1,10 @@
 "use strict";
-// Tests for src/translate.js — Task 1: Translation I/O Module
+// Tests for src/core/translate.js — Task 1: Translation I/O Module
 const fs = require("fs"), os = require("os"), path = require("path");
 let pass = 0, fail = 0;
 function ok(cond, msg) { if (cond) { pass++; console.log("  ok   " + msg); } else { fail++; console.log("  FAIL " + msg); } }
 
-const { TranslateModule } = require("../src/translate");
+const { TranslateModule } = require("../src/core/translate");
 ok(typeof TranslateModule === "function", "export: TranslateModule is a constructor");
 const t = new TranslateModule();
 ok(typeof t.createMap === "function", "api: createMap is function");

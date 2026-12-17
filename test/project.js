@@ -5,8 +5,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-assert.ok(fs.existsSync(require.resolve("../package.json").replace(/package\.json$/, "src/project.js")), "project support is available");
-const projectApi = require("../src/project");
+assert.ok(fs.existsSync(require.resolve("../package.json").replace(/package\.json$/, "src/core/project.js")), "project support is available");
+const projectApi = require("../src/core/project");
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-project-"));
 const work = path.join(root, "Vietnamese project");

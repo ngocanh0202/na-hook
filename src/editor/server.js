@@ -4,8 +4,8 @@ const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomBytes } = require("node:crypto");
-const { resolveWithin } = require("../project");
-const { batchProjectTranslations, applyProjectTranslations } = require("../project-translation");
+const { resolveWithin } = require("../core/project");
+const { batchProjectTranslations, applyProjectTranslations } = require("../core/project-translation");
 
 const ASSETS = { "/": ["index.html", "text/html; charset=utf-8"], "/editor.js": ["editor.js", "text/javascript; charset=utf-8"] };
 

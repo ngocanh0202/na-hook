@@ -4,10 +4,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { initProject } = require("../src/project");
+const { initProject } = require("../src/core/project");
 const { makePeImage } = require("./fixtures/pe-images");
-const rpgmaker = require("../src/rpgmaker");
-const { TranslateModule } = require("../src/translate");
+const rpgmaker = require("../src/engines/rpgmaker");
+const { TranslateModule } = require("../src/core/translate");
 const { vietnameseTtf, latinTtf } = require("./fixtures/fonts");
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-rpgmaker-"));
@@ -66,9 +66,9 @@ try {
   fs.mkdirSync(path.join(root, "project-mv"));
   const project = initProject(path.join(root, "project-mv"), mvGame, { exe: "Game.exe" });
   process.env.NA_HOOK_WORKDIR = project.root;
-  const { App } = require("../src/cli");
-  const { readTranslations } = require("../src/project-translation");
-  const { prepareRelease } = require("../src/package-release");
+  const { App } = require("../src/cli/cli");
+  const { readTranslations } = require("../src/core/project-translation");
+  const { prepareRelease } = require("../src/release/package-release");
   const app = new App();
   return (async () => {
     const extracted = await app.projectExtract({});

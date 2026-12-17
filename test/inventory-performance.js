@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
-const { scanInventory, queryInventory, DEFAULT_MAX_BYTES } = require("../src/inventory");
+const { scanInventory, queryInventory, DEFAULT_MAX_BYTES } = require("../src/core/inventory");
 
 async function main() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "na-hook-inventory-workers-"));

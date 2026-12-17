@@ -3,12 +3,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { createHash, randomUUID } = require("node:crypto");
-const { resolveWithin, withProjectLock, writeJsonAtomic } = require("./project");
+const { resolveWithin, withProjectLock, writeJsonAtomic } = require("../core/project");
 const { getVerifiedProxy, inspectTestProxy, gameFingerprint, hashFile } = require("./release");
-const { readTranslations, isReleasable } = require("./project-translation");
-const { TranslateModule } = require("./translate");
+const { readTranslations, isReleasable } = require("../core/project-translation");
+const { TranslateModule } = require("../core/translate");
 const { routeGuidance } = require("./release-route");
-const { TSV_NAME } = require("./native-gen");
+const { TSV_NAME } = require("../runtime/native-gen");
 
 const INSTALLER_SOURCES = ["InstallTransaction.cs", "InstallerForm.cs"];
 // Files under <project>/release/patch mirror the game folder: each one is added to the
@@ -96,7 +96,7 @@ function patchPreflight(project, { observed, proxy } = {}) {
   if (!files.length) blockers.push("no staged offline patch files");
   if (build?.counts?.stale) blockers.push("source values are stale; refresh translations before verifying");
   try {
-    for (const adapter of require("./game-adapters")) adapter.validateRelease?.(patch, null);
+    for (const adapter of require("../games")) adapter.validateRelease?.(patch, null);
   } catch (error) { blockers.push(error.message); }
   const evidence = resolveWithin(project.root, path.join(project.outputs.release, "patch-evidence.json"));
   const snapshot = { files, fingerprint: guidance.fingerprint };
@@ -148,7 +148,7 @@ function proxyPayloads(project, verified, { requireApproved = false, testTransla
  * patch: result of collectPatch (defaults to the project's release/patch folder).
  */
 function prepareRelease(project, verified, patch = collectPatch(project), { requireApproved = false, testTranslations } = {}) {
-  for (const adapter of require("./game-adapters")) adapter.validateRelease?.(patch, testTranslations && !verified?.evidence ? null : verified);
+  for (const adapter of require("../games")) adapter.validateRelease?.(patch, testTranslations && !verified?.evidence ? null : verified);
   if (patch.length) checkPatchBuild(project, describePatch(patch));
   const entries = verified ? proxyPayloads(project, verified, { requireApproved, testTranslations }) : [];
   for (const item of patch) entries.push({ path: item.path, data: fs.readFileSync(item.source), replace_sha256: item.replace_sha256 });
@@ -197,7 +197,7 @@ function compiler() {
 }
 
 function copyIcon(gameExe, target, stage) {
-  const source = path.join(__dirname, "native", "installer", "GameIconReader.cs");
+  const source = path.join(__dirname, "..", "runtime", "native", "installer", "GameIconReader.cs");
   execute(compiler(), ["/nologo", "/out:icon-reader.exe", source], { cwd: stage });
   execute(path.join(stage, "icon-reader.exe"), [gameExe, target]);
 }
@@ -222,7 +222,7 @@ function compile(project, { manifest, payloads, previous }, icon) {
   fs.mkdirSync(release, { recursive: true });
   const stage = fs.mkdtempSync(path.join(release, ".na-hook-package-"));
   try {
-    for (const source of INSTALLER_SOURCES) fs.copyFileSync(path.join(__dirname, "native", "installer", source), path.join(stage, source));
+    for (const source of INSTALLER_SOURCES) fs.copyFileSync(path.join(__dirname, "..", "runtime", "native", "installer", source), path.join(stage, source));
     const iconFile = path.join(stage, "game.ico");
     if (icon) fs.copyFileSync(resolveWithin(project.root, icon), iconFile);
     else copyIcon(resolveWithin(project.game_root, manifest.fingerprint.executable.path), iconFile, stage);

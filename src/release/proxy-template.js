@@ -5,10 +5,10 @@
 // System32 DLL, and recipe.json for `na-hook proxy build --recipe adapter/recipe.json`.
 const fs = require("node:fs");
 const path = require("node:path");
-const { resolveWithin, withProjectLock, writeJsonAtomic } = require("./project");
-const { getExports, inspectPe } = require("./pe");
+const { resolveWithin, withProjectLock, writeJsonAtomic } = require("../core/project");
+const { getExports, inspectPe } = require("../core/pe");
 const { gameFingerprint, hashFile } = require("./release");
-const { NATIVE_DIR, MINHOOK_DIR } = require("./native-gen");
+const { NATIVE_DIR, MINHOOK_DIR } = require("../runtime/native-gen");
 
 const ADAPTER_DIR = "adapter";
 const MH_C = ["src/buffer.c", "src/hook.c", "src/trampoline.c", "src/hde/hde32.c", "src/hde/hde64.c"];

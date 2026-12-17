@@ -41,7 +41,7 @@ class ElevatedFridaCtrl extends FridaCtrl {
     this.workDir = options.workDir || null;
     this.gameRoot = options.gameRoot || null;
     this.startupTimeoutMs = Number(options.startupTimeoutMs) > 0 ? Number(options.startupTimeoutMs) : 30000;
-    this.helperPath = options.helperPath || path.join(__dirname, "..", "bin", "na-hook-helper.js");
+    this.helperPath = options.helperPath || path.join(__dirname, "..", "..", "bin", "na-hook-helper.js");
     this.nodePath = options.nodePath || process.execPath;
     this.platform = options.platform || process.platform;
     this._net = options.net || net;

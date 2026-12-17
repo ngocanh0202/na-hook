@@ -5,8 +5,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
-const { initProject } = require("../src/project");
-const { applyProjectTranslations } = require("../src/project-translation");
+const { initProject } = require("../src/core/project");
+const { applyProjectTranslations } = require("../src/core/project-translation");
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-extractor-"));
 try {

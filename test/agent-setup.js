@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const setup = require("../src/agent-setup");
+const setup = require("../src/cli/agent-setup");
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-agent-setup-"));
 const cli = path.join(__dirname, "..", "bin", "na-hook.js");

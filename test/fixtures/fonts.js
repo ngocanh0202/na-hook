@@ -1,6 +1,6 @@
 "use strict";
 // Minimal TrueType file with only a cmap (format 12) for coverage checks. Not renderable.
-const { VI_CHARS } = require("../../src/fonts");
+const { VI_CHARS } = require("../../src/core/fonts");
 
 function makeTtf(codepoints) {
   const cps = [...new Set(codepoints)].sort((a, b) => a - b);

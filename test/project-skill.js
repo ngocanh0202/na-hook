@@ -3,10 +3,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { initProject } = require("../src/project");
-const { mergeJsonSource } = require("../src/project-translation");
-assert.ok(fs.existsSync(path.join(__dirname, "../src/project-skill.js")), "project skill export is available");
-const { exportProjectSkill } = require("../src/project-skill");
+const { initProject } = require("../src/core/project");
+const { mergeJsonSource } = require("../src/core/project-translation");
+assert.ok(fs.existsSync(path.join(__dirname, "../src/core/project-skill.js")), "project skill export is available");
+const { exportProjectSkill } = require("../src/core/project-skill");
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-skill-"));
 try {
   const game = path.join(root, "Offline Fixture");

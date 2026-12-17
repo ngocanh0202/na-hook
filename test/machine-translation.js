@@ -2,10 +2,10 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { initProject } = require("../src/project");
-const { batchProjectTranslations, mergeSourceEntries, readTranslations, applyProjectTranslations } = require("../src/project-translation");
-const { migrateStore } = require("../src/translation-store");
-const { machine } = require("../src/machine-translation");
+const { initProject } = require("../src/core/project");
+const { batchProjectTranslations, mergeSourceEntries, readTranslations, applyProjectTranslations } = require("../src/core/project-translation");
+const { migrateStore } = require("../src/core/translation-store");
+const { machine } = require("../src/translation/machine-translation");
 
 (async () => {
 for (const multipart of [false,true]) {

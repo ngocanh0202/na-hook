@@ -4,15 +4,15 @@
 // by hand in <project>/release/patch-extra are copied in last.
 const fs = require("node:fs");
 const path = require("node:path");
-const { resolveWithin, withProjectLock, writeJsonAtomic } = require("./project");
-const { readTranslations, isReleasable, reviewSummary } = require("./project-translation");
-const { TranslateModule } = require("./translate");
+const { resolveWithin, withProjectLock, writeJsonAtomic } = require("../core/project");
+const { readTranslations, isReleasable, reviewSummary } = require("../core/project-translation");
+const { TranslateModule } = require("../core/translate");
 const { patchRoot, generatedPath, collectPatch, describePatch } = require("./package-release");
-const rpgmaker = require("./rpgmaker");
-const fonts = require("./fonts");
-const unreal = require("./unreal");
-const renpy = require("./renpy");
-const adapters = require("./game-adapters");
+const rpgmaker = require("../engines/rpgmaker");
+const fonts = require("../core/fonts");
+const unreal = require("../engines/unreal");
+const renpy = require("../engines/renpy");
+const adapters = require("../games");
 
 const FONT_EXT = /\.(ttf|otf|woff2?)$/i;
 

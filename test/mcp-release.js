@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const readline = require("node:readline");
 const { makePeImage } = require("./fixtures/pe-images");
-const { initProject } = require("../src/project");
+const { initProject } = require("../src/core/project");
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-mcp-release-"));
 const game = path.join(root, "RPG Game");

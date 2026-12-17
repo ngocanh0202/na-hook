@@ -2,14 +2,14 @@
 // Native runtime project generator: nahook_launch.exe + nahook_rt.dll (MinHook).
 // Play translated games WITHOUT Frida and WITHOUT adding any file to the game folder:
 // the launcher starts the game suspended and loads the runtime DLL from the project
-// folder (inside the na-hook work dir) into the process. See src/native/*.cpp.
+// folder (inside the na-hook work dir) into the process. See src/runtime/native/*.cpp.
 const fs = require("fs");
 const path = require("path");
-const { TranslateModule } = require("./translate");
+const { TranslateModule } = require("../core/translate");
 const { spawnSync } = require("node:child_process");
-const { resolveWithin, withProjectLock, writeJsonAtomic } = require("./project");
-const { readPeInfo } = require("./pe");
-const { hashFile } = require("./release");
+const { resolveWithin, withProjectLock, writeJsonAtomic } = require("../core/project");
+const { readPeInfo } = require("../core/pe");
+const { hashFile } = require("../release/release");
 
 const NATIVE_DIR = path.join(__dirname, "native");
 const MINHOOK_DIR = path.join(__dirname, "vendor", "minhook");

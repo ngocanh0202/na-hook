@@ -5,8 +5,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const L = require("../src/locres");
-const { initProject } = require("../src/project");
+const L = require("../src/engines/locres");
+const { initProject } = require("../src/core/project");
 const { makePeImage } = require("./fixtures/pe-images");
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-ue-release-"));
@@ -27,9 +27,9 @@ const E = (ns, k, t, h) => ({ namespace: ns, key: k, text: t, sourceHash: h, nsH
   fs.mkdirSync(path.join(root, "project"));
   const project = initProject(path.join(root, "project"), game, { exe: "MyGame/Binaries/Win64/MyGame-Win64-Shipping.exe" });
   process.env.NA_HOOK_WORKDIR = project.root;
-  const { App } = require("../src/cli");
-  const { readTranslations } = require("../src/project-translation");
-  const { prepareRelease } = require("../src/package-release");
+  const { App } = require("../src/cli/cli");
+  const { readTranslations } = require("../src/core/project-translation");
+  const { prepareRelease } = require("../src/release/package-release");
   const app = new App();
   const quiet = async fn => { const log = console.log; console.log = () => {}; try { return await fn(); } finally { console.log = log; } };
 

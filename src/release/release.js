@@ -3,9 +3,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
-const { readPeInfo } = require("./pe");
-const { resolveWithin, withProjectLock, writeJsonAtomic } = require("./project");
-const { readProfile } = require("./profile");
+const { readPeInfo } = require("../core/pe");
+const { resolveWithin, withProjectLock, writeJsonAtomic } = require("../core/project");
+const { readProfile } = require("../core/profile");
 
 function hashFile(filename) {
   const hash = createHash("sha256");

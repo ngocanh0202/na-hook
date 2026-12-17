@@ -5,7 +5,7 @@
 const fs = require("fs"), os = require("os"), path = require("path");
 let pass = 0, fail = 0;
 function ok(cond, msg) { if (cond) { pass++; console.log("  ok   " + msg); } else { fail++; console.log("  FAIL " + msg); } }
-const L = require("../src/locres");
+const L = require("../src/engines/locres");
 
 // ---- .locres format ----
 const E = (ns, k, t, h) => ({ namespace: ns, key: k, text: t, sourceHash: h, nsHash: 7, keyHash: h + 1 });
@@ -51,10 +51,10 @@ if (real) {
 }
 const before = fs.readdirSync(game, { recursive: true }).sort().join("|");
 
-const { App } = require("../src/cli");
+const { App } = require("../src/cli/cli");
 const quiet = (fn) => { const o = console.log; console.log = () => {}; try { return fn(); } finally { console.log = o; } };
 const app = new App(game);
-const unreal = require("../src/unreal");
+const unreal = require("../src/engines/unreal");
 ok(unreal.paksDir(game) === paks, "unreal: Paks folder located");
 const ex = quiet(() => app.unrealExtract({}));
 ok(ex.version === "V11" && ex.cultures.en === 4 && ex.cultures.de === 1, "unreal_extract: pak version + cultures counted (" + (real ? "real repak" : "fake repak") + ")");

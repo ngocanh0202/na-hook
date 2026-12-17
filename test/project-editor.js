@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const http = require("node:http");
 const { spawnSync } = require("node:child_process");
-const { initProject, writeJsonAtomic } = require("../src/project");
+const { initProject, writeJsonAtomic } = require("../src/core/project");
 
 assert.ok(fs.existsSync(path.join(__dirname, "../src/editor/server.js")), "project editor server is available");
 const { startEditor } = require("../src/editor/server");

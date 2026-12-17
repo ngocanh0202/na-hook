@@ -3,9 +3,9 @@
 const path = require("node:path");
 const fs = require("node:fs");
 const { spawnSync } = require("node:child_process");
-const { readProject, resolveWithin } = require("./project");
-const { mergeSources, readTranslations } = require("./project-translation");
-const { migrateStore, readEntry } = require("./translation-store");
+const { readProject, resolveWithin } = require("../../core/project");
+const { mergeSources, readTranslations } = require("../../core/project-translation");
+const { migrateStore, readEntry } = require("../../core/translation-store");
 
 function importTable(project, filename, table) {
   const { DatabaseSync } = require("node:sqlite");
@@ -69,7 +69,7 @@ function run([action, root, table, ...extra]) {
       input = JSON.stringify(editsFor(readTranslations(filename).strings, table));
     }
   }
-  const script = path.join(__dirname, "py", args.shift());
+  const script = path.join(__dirname, "..", "..", "py", args.shift());
   const result = spawnSync(process.env.NA_HOOK_PYTHON || process.env.PYTHON || (process.platform === "win32" ? "python" : "python3"),
     ["-X", "utf8", script, ...args], { input, stdio: ["pipe","inherit","inherit"] });
   if (result.error) throw result.error;

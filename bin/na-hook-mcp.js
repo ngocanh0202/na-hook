@@ -1,4 +1,4 @@
 #!/usr/bin/env node
 "use strict";
-const { runMcpServer } = require("../src/mcp-server.js");
+const { runMcpServer } = require("../src/mcp/mcp-server.js");
 runMcpServer();

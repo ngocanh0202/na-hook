@@ -4,11 +4,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
 const { resolveWithin } = require("./project");
-const { hashFile } = require("./release");
+const { hashFile } = require("../release/release");
 const { runProjectExtractor } = require("./project-extractor");
 const { readTranslations, sourceEntries, mergeSources, revisionOf } = require("./project-translation");
 
-const version = require("../package.json").version;
+const version = require("../../package.json").version;
 const digest = value => createHash("sha256").update(value).digest("hex");
 
 function discover(root, directory, sources) {

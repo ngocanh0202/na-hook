@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-const { editsFor, run } = require("../src/nikke");
+const { editsFor, run } = require("../src/games/nikke/nikke");
 const table = "Locale_System";
 const row = {
   source_fn: "nikke-nkdb", source_ref: { path: "nikke-locale/download/Locale_System.lsc", locator: "Locale_System:OK" },
@@ -16,8 +16,8 @@ if (Number(process.versions.node.split(".")[0]) >= 22 && require("node:module").
   const fs = require("node:fs");
   const path = require("node:path");
   const { DatabaseSync } = require("node:sqlite");
-  const { initProject } = require("../src/project");
-  const { readTranslations } = require("../src/project-translation");
+  const { initProject } = require("../src/core/project");
+  const { readTranslations } = require("../src/core/project-translation");
   const tmp = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "nikke-import-"));
   try {
     const game = path.join(tmp, "game");

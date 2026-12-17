@@ -10,7 +10,7 @@
 // Host-provided globals (see frida-ctrl.js):
 //   TRANSLATION_MAP  { original: translated }   ({} in capture mode)
 //   NAHOOK_MODE      "capture" | "inject"
-//   nahookCompileTemplates / nahookMatchTemplate  (src/template-match.js)
+//   nahookCompileTemplates / nahookMatchTemplate  (src/core/template-match.js)
 (function () {
   var MAP = (typeof TRANSLATION_MAP !== "undefined") ? TRANSLATION_MAP : {};
   var MODE = (typeof NAHOOK_MODE !== "undefined") ? NAHOOK_MODE : "capture";

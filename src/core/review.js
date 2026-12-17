@@ -10,7 +10,7 @@ const { TranslateModule, TAG_RE_SRC } = require("./translate");
 const { rowId, rowIssues, revisionOf, REVIEW_STATES } = require("./project-translation");
 
 const REVIEW_FORMAT = "na-hook-review";
-const EDITOR_DIR = path.join(__dirname, "editor");
+const EDITOR_DIR = path.join(__dirname, "..", "editor");
 const MAX_IMPORT_BYTES = 64 * 1024 * 1024;
 
 // ---- CSV --------------------------------------------------------------------------------

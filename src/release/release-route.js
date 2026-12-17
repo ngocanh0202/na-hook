@@ -2,11 +2,11 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { resolveWithin } = require("./project");
+const { resolveWithin } = require("../core/project");
 const { gameFingerprint, getVerifiedProxy } = require("./release");
-const rpgmaker = require("./rpgmaker");
-const renpy = require("./renpy");
-const unreal = require("./unreal");
+const rpgmaker = require("../engines/rpgmaker");
+const renpy = require("../engines/renpy");
+const unreal = require("../engines/unreal");
 
 function routeGuidance(project, { proxy, files = [] } = {}) {
   const config = resolveWithin(project.root, "release-policy.json");

@@ -5,16 +5,16 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { initProject, writeJsonAtomic } = require("../src/project");
+const { initProject, writeJsonAtomic } = require("../src/core/project");
 const { makePeImage } = require("./fixtures/pe-images");
 
 if (process.platform !== "win32") {
   console.log("Skipped proxy template checks (Windows system DLLs required)");
   process.exit(0);
 }
-const { createProxyTemplate, writeEvidence } = require("../src/proxy-template");
-const { verifyProxy, getVerifiedProxy } = require("../src/release");
-const { prepareRelease } = require("../src/package-release");
+const { createProxyTemplate, writeEvidence } = require("../src/release/proxy-template");
+const { verifyProxy, getVerifiedProxy } = require("../src/release/release");
+const { prepareRelease } = require("../src/release/package-release");
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-proxy-template-"));
 try {

@@ -1,6 +1,6 @@
 "use strict";
 const path=require("path"), fs=require("fs");
-const { VI_CHARS }=require("./fonts");
+const { VI_CHARS }=require("../core/fonts");
 
 let frida=null, FRIDA_OK=false;
 function loadFrida(){ try{ frida=require("frida"); FRIDA_OK=true; }catch(e){ frida=null; FRIDA_OK=false; } return FRIDA_OK; }
@@ -166,7 +166,7 @@ function buildInjectScript(mapData, encMode="utf8", font=null){
   return { js, count:Object.keys(flat).length };
 }
 
-function readLib(name){ return fs.readFileSync(path.join(__dirname,name),"utf8"); }
+function readLib(name){ return fs.readFileSync(path.join(__dirname,"..","core",name),"utf8"); }
 
 /** Capture-only Unity UI text hook (IL2CPP + Mono). */
 function buildUnityCaptureScript(){

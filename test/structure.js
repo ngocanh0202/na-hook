@@ -11,9 +11,35 @@ const { spawnSync } = require("child_process");
 const ROOT = path.join(__dirname, "..");
 const SRC = path.join(ROOT, "src");
 const SURFACE_FILE = path.join(__dirname, "fixtures", "module-surface.json");
-// Paths that must no longer appear anywhere after a restructure (see OLD_PATH_SCAN).
-const OLD_PATHS = [];
-const OLD_PATH_SCAN = ["src/**/*.js", "bin/*.js", "test/*.js", "test/*.py", "package.json",
+// The src/ restructure of issue #34 (old -> new, relative to src/). Directories end in "/".
+const MOVES = [
+  ["cli.js", "cli/cli.js"], ["autocomplete.js", "cli/autocomplete.js"], ["agent-setup.js", "cli/agent-setup.js"],
+  ["mcp-server.js", "mcp/mcp-server.js"],
+  ["project.js", "core/project.js"], ["project-translation.js", "core/project-translation.js"],
+  ["project-update.js", "core/project-update.js"], ["project-extractor.js", "core/project-extractor.js"],
+  ["project-skill.js", "core/project-skill.js"], ["translation-store.js", "core/translation-store.js"],
+  ["translate.js", "core/translate.js"], ["review.js", "core/review.js"], ["routes.js", "core/routes.js"],
+  ["detect.js", "core/detect.js"], ["inventory.js", "core/inventory.js"], ["profile.js", "core/profile.js"],
+  ["fonts.js", "core/fonts.js"], ["pe.js", "core/pe.js"], ["template-match.js", "core/template-match.js"],
+  ["unreal.js", "engines/unreal.js"], ["locres.js", "engines/locres.js"],
+  ["rpgmaker.js", "engines/rpgmaker.js"], ["renpy.js", "engines/renpy.js"],
+  ["game-adapters/index.js", "games/index.js"], ["game-adapters/reverse1999.js", "games/reverse1999/adapter.js"],
+  ["reverse1999.js", "games/reverse1999/reverse1999.js"],
+  ["nikke.js", "games/nikke/nikke.js"], ["nikke-locale.js", "games/nikke/nikke-locale.js"],
+  ["frida-ctrl.js", "runtime/frida-ctrl.js"], ["elevated-ctrl.js", "runtime/elevated-ctrl.js"],
+  ["elevated-helper.js", "runtime/elevated-helper.js"], ["elevated-protocol.js", "runtime/elevated-protocol.js"],
+  ["native-gen.js", "runtime/native-gen.js"],
+  ["hooks/", "runtime/hooks/"], ["native/", "runtime/native/"], ["vendor/", "runtime/vendor/"],
+  ["release.js", "release/release.js"], ["release-route.js", "release/release-route.js"],
+  ["package-release.js", "release/package-release.js"], ["patch-build.js", "release/patch-build.js"],
+  ["proxy-template.js", "release/proxy-template.js"], ["game-installer.js", "release/game-installer.js"],
+  ["machine-translation.js", "translation/machine-translation.js"],
+];
+// Paths that must no longer appear anywhere after the restructure (see OLD_PATH_SCAN):
+// "src/<old>" and, for modules, the extension-less require form "src/<old>" + quote.
+const OLD_PATHS = MOVES.flatMap(([from]) => from.endsWith("/") ? ["src/" + from, "src/game-adapters"]
+  : ["src/" + from, "src/" + from.slice(0, -3) + '"']).filter((p, i, a) => a.indexOf(p) === i);
+const OLD_PATH_SCAN = ["src/**/*.js", "bin/*.js", "test/*.js", "test/fixtures/*.js", "test/*.py", "package.json",
   ".claude-plugin/plugin.json", ".github/workflows/*.yml"];
 
 let pass = 0, fail = 0;
@@ -79,8 +105,11 @@ function splitArgs(s) { // top-level commas of a call's argument list (no nested
   out.push(cur);
   return out;
 }
+const FIXTURES = path.join(__dirname, "fixtures");
+const testJs = fs.readdirSync(__dirname).filter(f => f.endsWith(".js")).map(f => path.join(__dirname, f))
+  .concat(fs.readdirSync(FIXTURES).filter(f => f.endsWith(".js")).map(f => path.join(FIXTURES, f)));
 let dirnameCount = 0;
-for (const file of scanJs) {
+for (const file of scanJs.concat(testJs)) {
   const text = fs.readFileSync(file, "utf8");
   for (const m of text.matchAll(/path\.join\(\s*__dirname\s*,/g)) {
     const args = splitArgs(text.slice(m.index + m[0].length));
@@ -90,7 +119,8 @@ for (const file of scanJs) {
     dirnameCount++;
     const target = path.join(path.dirname(file), ...lits);
     const line = text.slice(0, m.index).split("\n").length;
-    ok(fs.existsSync(target), "resource: " + rel(file) + ":" + line + " -> " + rel(target));
+    // Nothing needs bare src/: a path landing there climbed one level too few (e.g. the package root).
+    ok(fs.existsSync(target) && target !== SRC, "resource: " + rel(file) + ":" + line + " -> " + (rel(target) || "."));
   }
 }
 ok(dirnameCount >= 15, "resource: found " + dirnameCount + " literal __dirname paths (expected >= 15)");
@@ -114,7 +144,7 @@ function surfaceKey(base) {
 }
 
 // ---- 2b. relative requires resolve ------------------------------------
-const requireFiles = scanJs.concat(fs.readdirSync(__dirname).filter(f => f.endsWith(".js")).map(f => path.join(__dirname, f)));
+const requireFiles = scanJs.concat(testJs);
 // Requires that live inside generated-code strings, not real requires of the file.
 const GENERATED_REQUIRES = new Set(["test/project-extractor.js ./decoder"]);
 let requireCount = 0;
@@ -146,6 +176,14 @@ const help = node(["--help"]);
 ok(help.status === 0, "bin: na-hook --help exits 0" + (help.status ? " (" + (help.stderr || "").trim().split("\n")[0] + ")" : ""));
 const ver = node(["--version"]);
 ok(ver.status === 0 && ver.stdout.trim() === pkg.version, "bin: na-hook --version prints " + pkg.version);
+
+// Claude plugin manifest points at bundled folders.
+{
+  const plugin = JSON.parse(fs.readFileSync(path.join(ROOT, ".claude-plugin", "plugin.json"), "utf8"));
+  const local = [].concat(plugin.skills || []).filter(p => typeof p === "string" && p.startsWith("./"));
+  ok(local.length > 0, "plugin: plugin.json lists bundled skills");
+  for (const p of local) ok(fs.existsSync(path.join(ROOT, p)), "plugin: " + p + " exists");
+}
 
 // ---- 4. no references to old paths ------------------------------------
 function globFiles(pattern) {

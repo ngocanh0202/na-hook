@@ -2,8 +2,8 @@
 
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { TAG_RE_SRC, TranslateModule } = require("./translate");
-const { batchProjectTranslations, applyProjectTranslations } = require("./project-translation");
+const { TAG_RE_SRC, TranslateModule } = require("../core/translate");
+const { batchProjectTranslations, applyProjectTranslations } = require("../core/project-translation");
 
 const token = new RegExp([
   String.raw`\[\[[^\]\r\n]+\]\]|\{[^{}\r\n]+\}|<[^<>\r\n]+>`,
@@ -14,7 +14,7 @@ const token = new RegExp([
 // One model per run. Request one page at a time to bound memory.
 function argosWorker() {
   const python = process.env.NA_HOOK_PYTHON || (process.platform === "win32" ? "python" : "python3");
-  const child = spawn(python, ["-I", "-X", "utf8", path.join(__dirname, "py/argos_vi.py")], { windowsHide: true });
+  const child = spawn(python, ["-I", "-X", "utf8", path.join(__dirname, "..", "py", "argos_vi.py")], { windowsHide: true });
   const lines = require("node:readline").createInterface({ input: child.stdout });
   let stderr = "", failure, pending;
   child.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-1200); });

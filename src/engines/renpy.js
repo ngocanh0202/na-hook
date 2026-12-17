@@ -22,7 +22,7 @@ function detect(gameRoot) {
 function extract(python, gameRoot, outJson) {
   if (!python) throw new Error("Python 3 not found (set NA_HOOK_PYTHON)");
   fs.mkdirSync(path.dirname(outJson), { recursive: true });
-  const proc = spawnSync(python[0], python.slice(1).concat([path.join(__dirname, "py", "renpy_extract.py"), gameRoot, outJson]),
+  const proc = spawnSync(python[0], python.slice(1).concat([path.join(__dirname, "..", "py", "renpy_extract.py"), gameRoot, outJson]),
     { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout: 600000 });
   if (proc.error) throw proc.error;
   if (proc.status !== 0) throw new Error("renpy_extract failed: " + (proc.stderr || proc.stdout || "").trim().slice(0, 800));

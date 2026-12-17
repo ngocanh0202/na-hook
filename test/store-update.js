@@ -4,11 +4,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { initProject, withProjectLock } = require("../src/project");
-const { updateProject } = require("../src/project-update");
-const { migrateStore, readEntry } = require("../src/translation-store");
-const { applyProjectTranslations, readTranslations, batchProjectTranslations } = require("../src/project-translation");
-const { TranslateModule } = require("../src/translate");
+const { initProject, withProjectLock } = require("../src/core/project");
+const { updateProject } = require("../src/core/project-update");
+const { migrateStore, readEntry } = require("../src/core/translation-store");
+const { applyProjectTranslations, readTranslations, batchProjectTranslations } = require("../src/core/project-translation");
+const { TranslateModule } = require("../src/core/translate");
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-store-update-"));
 try {

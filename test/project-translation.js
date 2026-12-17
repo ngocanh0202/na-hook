@@ -6,8 +6,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { createCipheriv } = require("node:crypto");
-const { initProject, withProjectLock } = require("../src/project");
-const { batchProjectTranslations, applyProjectTranslations, mergeJsonSource } = require("../src/project-translation");
+const { initProject, withProjectLock } = require("../src/core/project");
+const { batchProjectTranslations, applyProjectTranslations, mergeJsonSource } = require("../src/core/project-translation");
 
 const temp = fs.realpathSync(os.tmpdir());
 const root = fs.mkdtempSync(path.join(temp, "na-hook-project-translation-"));
@@ -36,8 +36,8 @@ try {
   const login = read();
   login.strings.find(row => row.source_ref?.locator === "/801").value = "Bắt đầu ";
   fs.writeFileSync(file, JSON.stringify(login));
-  const { buildPatch } = require("../src/patch-build");
-  const { prepareRelease } = require("../src/package-release");
+  const { buildPatch } = require("../src/release/patch-build");
+  const { prepareRelease } = require("../src/release/package-release");
   const patch = buildPatch(project);
   const sidecar = path.join(patch.patch_dir, loginSource.replace(".json", "_vi.json"));
   assert.deepEqual(JSON.parse(Buffer.from(fs.readFileSync(sidecar, "utf8"), "base64")), { 801: "Bắt đầu ", 107: "Confirm" });

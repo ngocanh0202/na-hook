@@ -7,9 +7,9 @@ let pass = 0, fail = 0;
 function ok(cond, msg) { if (cond) { pass++; console.log("  ok   " + msg); } else { fail++; console.log("  FAIL " + msg); } }
 async function throwsAsync(fn) { try { await fn(); return null; } catch (e) { return e; } }
 
-const { App, splitArgs } = require("../src/cli");
-const nativeGen = require("../src/native-gen");
-const pe = require("../src/pe");
+const { App, splitArgs } = require("../src/cli/cli");
+const nativeGen = require("../src/runtime/native-gen");
+const pe = require("../src/core/pe");
 const { makePeImage } = require("./fixtures/pe-images");
 const { createUnrealLayout, createUnityLayout, writeDlcSources } = require("./fixtures/game-layouts");
 
@@ -146,7 +146,7 @@ function fakeSession() {
 
   // ---- detect: main exe ranking, IL2CPP, engine false positives ----
   {
-    const det = require("../src/detect");
+    const det = require("../src/core/detect");
     const mk = (f, extra) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, Buffer.concat([fs.readFileSync(FIXTURE), Buffer.alloc(extra || 0)])); };
     const u = path.join(root, "Unity Game");
     mk(path.join(u, "Unity Game.exe")); mk(path.join(u, "UnityCrashHandler64.exe"), 2000000); mk(path.join(u, "_CommonRedist", "vc_redist.x64.exe"), 9000000);
@@ -174,8 +174,8 @@ function fakeSession() {
 
   // Controlled layout fixtures carry different PE architectures and distinct runtime evidence.
   {
-    const det = require("../src/detect");
-    const { recommendRoutes } = require("../src/routes");
+    const det = require("../src/core/detect");
+    const { recommendRoutes } = require("../src/core/routes");
     const unreal = det.detect(unrealLayout.root);
     ok(unreal.engines.includes("Unreal") && unreal.main_exe === unrealLayout.executable && unreal.arch === 64,
       "detect: Unreal PE32+ shipping client beats x86 uninstaller and launcher");
@@ -231,7 +231,7 @@ function fakeSession() {
 
   // ---- fonts: Vietnamese coverage from the cmap table ----
   {
-    const fonts = require("../src/fonts");
+    const fonts = require("../src/core/fonts");
     // Minimal sfnt with only a cmap (format 4): one segment per code point -> glyph 1.
     function buildFont(chars, ttc) {
       const cps = [...new Set(Array.from(chars).map((c) => c.codePointAt(0)))].sort((x, y) => x - y).concat(0xFFFF);
@@ -267,20 +267,20 @@ function fakeSession() {
 
   // ---- routes per engine ----
   {
-    const { recommendRoutes } = require("../src/routes");
+    const { recommendRoutes } = require("../src/core/routes");
     const r1 = recommendRoutes({ engines: ["Unity"], il2cpp: true, runtimes: [] });
     ok(r1[0].engine === "Unity-IL2CPP" && /XUnity/.test(r1[0].tools.join()), "routes: IL2CPP -> XUnity.AutoTranslator");
     const r2 = recommendRoutes({ engines: ["RPG Maker MZ"], runtimes: [] });
     ok(r2[0].route === "files" && /\\C\[2\]/.test(r2[0].steps.join(" ")), "routes: RPG Maker -> translate data/*.json, keep \\C[n] codes");
     ok(recommendRoutes({ engines: [], runtimes: ["Lua"] })[0].engine === "Lua" && recommendRoutes({ engines: [], runtimes: [] })[0].engine === "Native", "routes: Lua / Native fallbacks");
-    const det = require("../src/detect");
+    const det = require("../src/core/detect");
     const rp = path.join(root, "RenPy"); fs.mkdirSync(path.join(rp, "renpy"), { recursive: true }); fs.mkdirSync(path.join(rp, "game")); fs.writeFileSync(path.join(rp, "game", "script.rpyc"), "x");
     ok(det.detect(rp).engines.includes("Ren'Py"), "detect: Ren'Py");
   }
 
   // ---- mcp-config never destroys a config ----
   {
-    const { mergeMcpConfig, normalizeMcpCommand, detectMcpClients } = require("../src/cli");
+    const { mergeMcpConfig, normalizeMcpCommand, detectMcpClients } = require("../src/cli/cli");
     const m = mergeMcpConfig('{"mcpServers":{"other":{"command":"x"}},"theme":"dark"}', { type: "mcpServers", configPath: "c.json" }, ["node", "C:\\a b\\na-hook-mcp.js"]);
     const j = JSON.parse(m.text);
     ok(m.ok && j.theme === "dark" && j.mcpServers.other && j.mcpServers["na-hook"].args[0] === "C:\\a b\\na-hook-mcp.js", "mcp-config: merge keeps other servers/settings, path with spaces intact");
@@ -303,11 +303,11 @@ function fakeSession() {
 function mcp(unityLayout) {
   return new Promise((resolve) => {
     const setup = `
-      const { App } = require(${JSON.stringify(require.resolve("../src/cli"))});
+      const { App } = require(${JSON.stringify(require.resolve("../src/cli/cli"))});
       App.prototype._newElevatedCtrl = function () {
         return { attach: async () => { throw new Error("Windows elevated helper declined"); }, stop: async () => {} };
       };
-      require(${JSON.stringify(require.resolve("../src/mcp-server"))}).runMcpServer();
+      require(${JSON.stringify(require.resolve("../src/mcp/mcp-server"))}).runMcpServer();
     `;
     const child = spawn(process.execPath, ["-e", setup], { env: Object.assign({}, process.env, { NA_HOOK_DIR: game }), stdio: ["pipe", "pipe", "pipe"] });
     let buf = ""; const waiters = {}; let id = 0;

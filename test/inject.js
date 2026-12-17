@@ -5,7 +5,7 @@ const fs = require("fs"), os = require("os"), path = require("path"), vm = requi
 let pass = 0, fail = 0;
 function ok(cond, msg) { if (cond) { pass++; console.log("  ok   " + msg); } else { fail++; console.log("  FAIL " + msg); } }
 
-const { FridaCtrl, buildInjectScript, buildUnityCaptureScript, buildMountScript, flattenMap } = require("../src/frida-ctrl");
+const { FridaCtrl, buildInjectScript, buildUnityCaptureScript, buildMountScript, flattenMap } = require("../src/runtime/frida-ctrl");
 
 // ---------------------------------------------------------------------------
 // Fake Frida JS runtime: flat memory made of Buffers addressed by integers.
@@ -239,7 +239,7 @@ ok(flattenMap(MAP)["Gold: $1"] === "Vàng: $' $& $$ $C$", "flattenMap: keeps $-s
 let threw = false; try { buildInjectScript({ nope: 1 }); } catch (e) { threw = true; } ok(threw, "buildInjectScript: rejects file without strings[]");
 
 // ---- font option plumbing ---------------------------------------------------
-const { normalizeFontSpec } = require("../src/frida-ctrl");
+const { normalizeFontSpec } = require("../src/runtime/frida-ctrl");
 ok(normalizeFontSpec() === null && normalizeFontSpec(false) === null, "normalizeFontSpec: off by default");
 ok(JSON.stringify(normalizeFontSpec(true)) === '{"name":"Segoe UI","tmp":true}', "normalizeFontSpec: true -> default font");
 ok(JSON.stringify(normalizeFontSpec("Arial")) === '{"name":"Arial","tmp":true}', "normalizeFontSpec: string name");
@@ -301,7 +301,7 @@ function ptr0(r) { return r.sandbox.ptr(0); }
   ok(rt.sent.some((m) => m.type === "miss" && m.text === "Score: lots"), "unmatched dynamic text is reported as untranslated");
 }
 {
-  const tm = require("../src/template-match");
+  const tm = require("../src/core/template-match");
   const L = tm.compileTemplates({ "%2$s gives %1$d gold": "%2$s tặng %1$d vàng", "Progress: %d%%": "Tiến độ: %d%%", "Plain": "Thường" });
   ok(L.length === 2, "template-match: keys without placeholders are not templates");
   ok(tm.matchTemplate(L, "Bob gives 50 gold") === "Bob tặng 50 vàng", "template-match: positional printf (%1$d/%2$s)");
@@ -333,7 +333,7 @@ function ptr0(r) { return r.sandbox.ptr(0); }
 // ---- Lua capture hook reads *len correctly (C7) --------------------------------
 {
   const r2 = makeRuntime(["lua_tolstring"]);
-  run(fs.readFileSync(path.join(__dirname, "..", "src", "hooks", "lua.js"), "utf8"), r2);
+  run(fs.readFileSync(path.join(__dirname, "..", "src", "runtime", "hooks", "lua.js"), "utf8"), r2);
   call(r2.hooks.lua_tolstring, [ptr0(r2), ptr0(r2), r2.sizeT(11)], r2.retval(r2.cstr("Hello worldXXXX")));
   const cap = r2.sent.find((m) => m.type === "string");
   ok(cap && cap.text === "Hello world", "lua.js: capture length read from size_t* out-param");
@@ -519,7 +519,7 @@ for (const kind of ["il2cpp", "mono"]) {
 
 // ---- capture hooks: tag_detect GDI arguments, honest unreal/godot reports ----
 {
-  const hooksDir = path.join(__dirname, "..", "src", "hooks");
+  const hooksDir = path.join(__dirname, "..", "src", "runtime", "hooks");
   const r3 = makeRuntime(["TextOutW", "lua_tolstring"]);
   run(fs.readFileSync(path.join(hooksDir, "tag_detect.js"), "utf8"), r3);
   call(r3.hooks.TextOutW, [ptr0(r3), ptr0(r3), ptr0(r3), r3.wstr("Score: {0} points"), r3.sandbox.ptr(17)]);

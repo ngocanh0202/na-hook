@@ -1,6 +1,6 @@
 "use strict";
 const fs = require("fs");
-const fonts = require("../src/fonts");
+const fonts = require("../src/core/fonts");
 let passed = 0, failed = 0;
 function ok(c, m) { if (c) { passed++; console.log("  ok   " + m); } else { failed++; console.log("  FAIL " + m); } }
 const all = fonts.VI_CHARS.map(c => c.codePointAt(0));

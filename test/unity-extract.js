@@ -5,8 +5,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("path");
-const { App } = require("../src/cli");
-const { inspectNikkeLocaleCache } = require("../src/nikke-locale");
+const { App } = require("../src/cli/cli");
+const { inspectNikkeLocaleCache } = require("../src/games/nikke/nikke-locale");
 
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nahook-nikke-"));
 try {

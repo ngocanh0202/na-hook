@@ -5,8 +5,8 @@
 // elevated helper: net server -> one authenticated client -> controller dispatch.
 const fs = require("fs");
 const net = require("net");
-const { ElevatedHelper } = require("../src/elevated-helper");
-const { FridaCtrl } = require("../src/frida-ctrl");
+const { ElevatedHelper } = require("../src/runtime/elevated-helper");
+const { FridaCtrl } = require("../src/runtime/frida-ctrl");
 
 async function run(configPath) {
   const config = JSON.parse(fs.readFileSync(configPath, "utf8"));

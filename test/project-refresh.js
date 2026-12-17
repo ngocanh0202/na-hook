@@ -5,10 +5,10 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
-const inv = require("../src/inventory");
-const { initProject } = require("../src/project");
+const inv = require("../src/core/inventory");
+const { initProject } = require("../src/core/project");
 const { writeDlcSources } = require("./fixtures/game-layouts");
-const { mergeJsonSource, readTranslations } = require("../src/project-translation");
+const { mergeJsonSource, readTranslations } = require("../src/core/project-translation");
 
 async function run() {
   assert.equal(typeof inv.refreshProjectInventory, "function", "scoped refresh is available");
@@ -77,7 +77,7 @@ async function run() {
 }
 
 async function benchmark(project, changedSources) {
-  const { buildProfile } = require("../src/profile");
+  const { buildProfile } = require("../src/core/profile");
   const assets = path.join(project.game_root, "Content", "Archive");
   fs.mkdirSync(assets, { recursive: true });
   const filler = Buffer.from("fixture");

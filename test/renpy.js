@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { initProject } = require("../src/project");
+const { initProject } = require("../src/core/project");
 const { makePeImage } = require("./fixtures/pe-images");
 
 const python = process.env.NA_HOOK_PYTHON ? [process.env.NA_HOOK_PYTHON] : process.platform === "win32" ? ["py", "-3"] : ["python3"];
@@ -29,9 +29,9 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-renpy-"));
   fs.mkdirSync(path.join(root, "project"));
   const project = initProject(path.join(root, "project"), game, { exe: "VisualNovel.exe" });
   process.env.NA_HOOK_WORKDIR = project.root;
-  const { App } = require("../src/cli");
-  const { readTranslations } = require("../src/project-translation");
-  const { prepareRelease } = require("../src/package-release");
+  const { App } = require("../src/cli/cli");
+  const { readTranslations } = require("../src/core/project-translation");
+  const { prepareRelease } = require("../src/release/package-release");
   const app = new App();
 
   const extracted = await app.projectExtract({});

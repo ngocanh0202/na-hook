@@ -1,7 +1,7 @@
 "use strict";
 
-const reverse1999 = require("../reverse1999");
-const { resolveWithin } = require("../project");
+const reverse1999 = require("./reverse1999");
+const { resolveWithin } = require("../../core/project");
 
 function buildPatch(project, bySource, write) {
   const loginRows = bySource.get(reverse1999.LOGIN_SOURCE);
