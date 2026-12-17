@@ -884,6 +884,20 @@ class App{
     return r;
   }
 
+  /** Read the project's translation guide, or replace it when content is given (expected_hash from the last read). */
+  translationGuide({ content, expected_hash }={}){
+    const project=this.requireProject();
+    if(content===undefined){ const r=translationGuide.readGuide(project); console.log(JSON.stringify(r)); return r; }
+    try{
+      const r=translationGuide.writeGuide(project,{content,expected_hash});
+      console.log(JSON.stringify(r));
+      return r;
+    }catch(e){
+      if(e.code==="GUIDE_CONFLICT") console.log("Current guide (hash "+e.current.hash+"):\n"+e.current.content);
+      throw e;
+    }
+  }
+
   /** Write translations / glossary into the file. opts: {file, entries:[{key|index,value}], glossary:[{term,translation,note}]} */
   translationApply({ file, entries=[], glossary=null, revision }){
     if(this.project){

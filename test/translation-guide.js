@@ -131,6 +131,41 @@ try {
     assert.ok(fs.existsSync(path.join(dir, "translation-guide.md")));
   });
 
+  const { batchProjectTranslations, mergeSourceEntries } = require("../src/core/project-translation");
+  const withRow = project => mergeSourceEntries(project, "data.json", [{ locator: "a", value: "Hello." }]);
+
+  test("batch includes the guide", () => {
+    const project = freshProject();
+    withRow(project);
+    guide.ensureGuide(project);
+    const batch = batchProjectTranslations(project, {});
+    assert.equal(batch.items.length, 1);
+    assert.equal(batch.guide.hash, guide.readGuide(project).hash);
+    assert.equal(batch.guide.content, guide.readGuide(project).content);
+  });
+
+  test("batch on an old project reports the missing guide", () => {
+    const project = freshProject();
+    withRow(project);
+    assert.equal(batchProjectTranslations(project, {}).guide.missing, true);
+  });
+
+  test("translate ai prints the guide", () => {
+    const project = freshProject();
+    withRow(project);
+    guide.ensureGuide(project);
+    const run = spawnSync(process.execPath, [bin, "translate", "ai", "--project", project.root, "--limit", "1"], { encoding: "utf8", timeout: 15000 });
+    assert.equal(run.status, 0, run.stderr);
+    assert.ok(JSON.parse(run.stdout).guide.content.includes("## Xưng hô"));
+  });
+
+  test("README lists 50 tools including translation_guide", () => {
+    const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
+    assert.ok(readme.includes("#### Tools (50)"));
+    assert.ok(readme.includes("`translation_guide` {"));
+    assert.ok(!/\b49 tools\b/.test(readme));
+  });
+
   console.log("translation guide passed");
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

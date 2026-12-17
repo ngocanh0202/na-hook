@@ -127,6 +127,8 @@ Agent nạp skill **điểm vào** rồi đi lần lượt các skill sau. Bộ 
 | 5 | `game-translation-review-release` | Xem, sửa, duyệt bản dịch; dựng bản vá, đóng gói bộ cài | `translation_editor`, `release_prepare`, `release_package` | xong |
 | — | `game-nikke`, `game-reverse1999` | Skill riêng từng game (NIKKE PC, Reverse:1999 PC Global): trích xuất, thứ tự dịch, thử và phát hành. Skill chung trỏ tới khi nhận ra game | `na-hook nikke …`, `project_extract`, `proxy_*` | quay lại skill chung |
 
+**Hướng dẫn dịch:** `project init` tạo `translation-guide.md` trong thư mục dự án: bảng nhân vật, cặp xưng hô (ai gọi ai là gì, tự xưng là gì), giọng văn. Mỗi lô dịch đều kèm file này nên agent không quên; agent điền bảng từ tên người nói và **hỏi bạn** khi chưa rõ giới tính hay quan hệ, thay vì đoán. Bạn sửa file bằng trình soạn thảo bất kỳ.
+
 Giữa bước 3/4 và bước 5 là vòng dịch của skill 1: `translation_batch` → dịch → `translation_apply` → `validate_translations` → `font_check`. Agent không tự duyệt thay bạn; bạn duyệt trong trang sửa bản dịch (hoặc file `.html` gửi người khác) trước khi đóng gói.
 
 **Chọn AI hay dịch máy:**
@@ -470,7 +472,7 @@ OpenCode / MCP (không admin)
 - **Áp bản dịch**: Frida (`translate_inject`, `na-hook play`) hoặc **runtime native** không cần Frida (`native_build`: launcher + DLL MinHook, nạp DLL từ thư mục làm việc vào tiến trình game)
 - **Bộ cài cho người chơi** (`release_prepare` / `release_package`): một file `.exe` chỉ để **cài bản dịch vào game** (chọn thư mục game → Cài đặt / Gỡ cài đặt), không dùng để mở game; kiểm tra đúng phiên bản game, sao lưu và khôi phục tệp gốc. Unity / Lua đi kèm DLL proxy (`proxy_template` → `proxy_build`) được chép cạnh exe game, tự nạp khi mở game bằng exe gốc
 - **Kiểm tra font** tiếng Việt (đọc `cmap` TTF/OTF/TTC; font đưa vào bản vá phải đủ 134 chữ cái tiếng Việt)
-- **MCP Server** (stdio, 49 tools) + **bộ skill** (có skill riêng cho NIKKE, Reverse:1999) + **plugin Claude Code**: Claude Code, Codex, Claude Desktop, VS Code, Cursor, opencode, Gemini CLI, Windsurf… điều khiển toàn bộ quy trình; skill bắt agent **trích xuất chữ từ file game trước**, Frida chỉ là phương án cuối
+- **MCP Server** (stdio, 50 tools) + **bộ skill** (có skill riêng cho NIKKE, Reverse:1999) + **plugin Claude Code**: Claude Code, Codex, Claude Desktop, VS Code, Cursor, opencode, Gemini CLI, Windsurf… điều khiển toàn bộ quy trình; skill bắt agent **trích xuất chữ từ file game trước**, Frida chỉ là phương án cuối
 - **Game inventory** (`game_inventory` MCP tool + `/inventory` REPL): quét game một lần → manifest toàn bộ file (ngoài game folder) → JSON giới hạn + lọc/paging trên snapshot đã cache
 
 ### Chạy CLI / REPL trực tiếp
@@ -631,7 +633,7 @@ args = ["<đường-dẫn>/bin/na-hook-mcp.js"]
 
 **Hermes / client MCP khác**: mọi client hỗ trợ transport **stdio** đều dùng cùng cấu hình `command + args` ở trên.
 
-#### Tools (49)
+#### Tools (50)
 
 Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` để agent biết dừng lại.
 
@@ -667,6 +669,7 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 | `translation_batch` {translation_file, limit?, offset?, only?, query?} | Lô entry (JSON) kèm ngữ cảnh câu trước/sau, tag bắt buộc, thuật ngữ glossary, gợi ý độ dài, trạng thái duyệt. `only`: `untranslated` (mặc định), `flagged` (lỗi/cảnh báo hoặc nguồn đổi/mất), `needs_review` (nguồn đã đổi), `unreviewed`, `changes_requested`, `approved`, `machine_drafts`, `all`; `query`: tìm chuỗi |
 | `translation_apply` {translation_file, entries, glossary?, revision?} | Ghi bản dịch vào file (client không ghi file được vẫn dùng được); entry sai placeholder bị **từ chối** và báo lại; glossary được lưu trong file và kiểm tra trên mọi entry. Không nhận quyết định duyệt |
 | `translation_machine` {all?, save?, limit?, offset?, source?, query?} | Dịch máy offline Argos Anh → Việt cho dòng chưa dịch (chỉ trong project). `save:true` lưu bản nháp, không duyệt |
+| `translation_guide` {content?, expected_hash?} | Đọc hoặc ghi `translation-guide.md` của dự án: bảng nhân vật (giới tính, vai trò), cặp xưng hô, giọng văn, nhân vật chờ người dùng xác nhận. Ghi cần `expected_hash` của lần đọc trước (sai → `GUIDE_CONFLICT`); tối đa 12 KiB. Mọi lô `translation_batch` của dự án đều trả kèm hướng dẫn này (trường `guide`) |
 | `translation_editor` {stop?} | Mở (hoặc dùng lại) trang sửa/duyệt cục bộ, trả URL `http://127.0.0.1:<port>/`. Trang tắt khi MCP server dừng; người dùng tự mở lại bằng `na-hook translate edit --project <dir>` |
 | `translation_review_export` {out_file?, only?, query?, translation_file?} | Xuất một file `.html` độc lập để người khác duyệt, không cần na-hook |
 | `translation_import` {file, translation_file?} | Nhập file kết quả duyệt `.json`, hoặc CSV / PO người dịch đã điền |
@@ -775,11 +778,12 @@ src/cli/
   cli.js                  # REPL + lệnh /..., play, project, package, setup (không bao giờ ghi vào thư mục game)
   agent-setup.js          # mcp-config / skills install: nhận diện agent, ghi JSON/TOML, gọi claude/codex CLI, copy skill
   autocomplete.js         # gợi ý + tab-complete lệnh REPL
-src/mcp/mcp-server.js     # MCP server (stdio, 49 tools)
+src/mcp/mcp-server.js     # MCP server (stdio, 50 tools)
 src/core/                 # phần dùng chung cho mọi game/engine
   detect.js, profile.js, routes.js  # nhận diện engine, hồ sơ game, hướng dịch theo engine
   project.js, project-translation.js, project-skill.js, project-update.js, project-extractor.js
                           # project Việt hóa: gắn game, bản dịch theo id/revision, skill riêng, cập nhật nguồn
+  translation-guide.js    # translation-guide.md của dự án (mẫu ở core/templates/), đi kèm mọi lô dịch
   translation-store.js, translate.js  # translations.json: export/merge, CSV/PO/TSV, validate, batch/apply, glossary
   review.js               # file review .html độc lập; nhập lại CSV / PO / kết quả duyệt
   inventory.js            # game_inventory: quét 1 lần + cache, manifest ngoài game folder, JSON giới hạn

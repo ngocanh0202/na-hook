@@ -6,6 +6,7 @@ const multipartStore = require("./translation-store");
 const { createHash } = require("node:crypto");
 const { TranslateModule } = require("./translate");
 const { resolveWithin, withProjectLock } = require("./project");
+const { guideForBatch } = require("./translation-guide");
 
 const digest = text => createHash("sha256").update(text).digest("hex");
 
@@ -237,10 +238,11 @@ function batchProjectTranslations(project, {
     };
   });
   const review = reviewSummary(data.strings);
+  const guide = guideForBatch(project);
   const response = count => {
     const next = offset + count < page.matched ? offset + count : null;
     return {
-      ...page, revision, review, items: items.slice(0, count), next_offset: next,
+      ...page, revision, review, guide, items: items.slice(0, count), next_offset: next,
       ...(multipart || cursor ? { next_cursor: next === null ? null : Buffer.from(JSON.stringify({
         revision, filters, offset: next,
       })).toString("base64url") } : {}),
