@@ -1,27 +1,48 @@
 ---
 name: game-nikke
-description: "Use when the game is GODDESS OF VICTORY: NIKKE on PC (nikke.exe, nikke_Data) and you extract, translate, apply or restore its locale tables with na-hook (na-hook nikke extract/import/check/apply/restore)."
+description: "Use when the game is GODDESS OF VICTORY: NIKKE on PC (nikke.exe, nikke_Data) and you extract, translate, apply or restore its locale tables with na-hook (nikke_extract / nikke_import / nikke_apply / nikke_restore, or na-hook nikke ...)."
 ---
 
 # GODDESS OF VICTORY: NIKKE (PC) with na-hook
 
-Use the downloaded locale workflow below and `na-hook nikke --help`. Follow the test section below for catalog checks and rollback. Track UI, lobby and story coverage separately. The general translate loop and review rules are in **game-translation-workflow** and **game-translation-review-release**.
+Use the MCP tools below (project mode). The CLI does the same: `na-hook nikke extract <project>`, `na-hook nikke import|check <project> --all` (or table names), `na-hook nikke apply <project> --all`, `na-hook nikke restore <project>`. Track UI, lobby and story coverage separately. The general translate loop and review rules are in **game-translation-workflow** and **game-translation-review-release**.
 
-## Extract
+Requirements: Node 22.13+ (node:sqlite), Python 3.11+ with PyCryptodome.
 
-- Use the directory containing `nikke.exe` and `nikke_Data` as the game root. Run the default Unity extraction for assets and check the result's `nikke_locale_cache` field. The downloader stores candidate `.lsc` files at `<install-root>/Unity/com_proximabeta_NIKKE/com.shiftup.patch/saus/raw`. na-hook counts files with the `NKDB` header separately from Unity assets. An explicit loose NKDB `.lsc` source reports the unsupported format.
-- Use Node 22.13+ with node:sqlite. Run `na-hook nikke extract <project>` from an unmodified install and preserve the clean export. Extracting again after applying Vietnamese can replace English source text. Run `na-hook nikke import <project> Locale_System` for UI. Substitute `Locale_MainScenario` for campaign, `Locale_SubScenario` for subplots or `Locale_Character` for character lines. Import one downloaded table at a time. Only nonempty English text is imported. Use translation_batch and translation_apply. Keep table keys distinct even when labels repeat, and preserve tags, variables and line breaks.
-- The extract command uses the offline NKDB reader at `src/py/extract_story.py` or the NIKKE project's copy under `extractors/`. It needs Python 3.11+ with SQLite deserialize support and PyCryptodome. Run `python src/py/extract_story.py --game <game-root> --out <project>/story/locale.sqlite3 --report <project>/story/coverage.json` with an existing output directory. It resolves logical locale files through `saus/catalog.ndb` and exports the text tables with their original keys. The NIKKE project importer accepts locale table names so translation can proceed in batches.
-- Reconcile `nikke_Data/StreamingAssets/sd.bin#CampaignStageTable.json` dialogue IDs to locale scenes. Verify `d_main_01_01_s`, which has 35 keys in the tested installation. Some Chapter 26 stage IDs use zero-padded numbers while their locale keys omit the zero. Match those aliases while retaining the original key such as `Locale_MainScenario:d_main_26_1_s_1`. Track field talk separately from the stage-dialogue total.
-- Prioritize player-facing UI from verified sources. `DefaultKeySettings.json` contains Unity input-action identifiers and bindings. Leave those rows, diagnostic templates and font data out of the translation batch.
+## Extract and import
 
-## Test and release (local)
+- Game root = the directory containing `nikke.exe` and `nikke_Data`. The downloaded locale tables live in `<install-root>/Unity/com_proximabeta_NIKKE/com.shiftup.patch/saus` (`catalog.ndb` + `raw/`). The default Unity extraction reports them in `nikke_locale_cache`.
+- `nikke_extract {}` reads every downloaded English table into `<project>/story/locale.sqlite3` and records the catalog hash. It refuses while the game still has na-hook's Vietnamese patch: `nikke_restore` first, or use an unmodified install. If it lists `vietnamese_tables`, that extract came from a patched game; do not import those tables.
+- `nikke_import {}` (or `{tables: ["Locale_System", ...]}`) merges the tables in one write. Only non-empty English rows are imported. It refuses a `locale.sqlite3` extracted from a patched catalog or with Vietnamese in the English column. A `warning` that the game changed since extraction means: run `nikke_extract` again first.
+- Tables: `Locale_System` (UI), `Locale_MainScenario` (campaign), `Locale_SubScenario` (subplots), `Locale_Character` (character lines), and the others the extract lists.
+- Translate with `translation_batch` / `translation_apply`. Keep table keys distinct even when labels repeat; preserve tags, variables (`{0}`, `%s`, `@name`) and line breaks.
+- Reconcile `nikke_Data/StreamingAssets/sd.bin#CampaignStageTable.json` dialogue IDs to locale scenes. Verify `d_main_01_01_s` (35 keys in the tested installation). Some Chapter 26 stage IDs are zero-padded while their locale keys are not; keep the original key such as `Locale_MainScenario:d_main_26_1_s_1`. Track field talk separately from stage dialogue.
+- Leave `DefaultKeySettings.json` (input bindings), diagnostic templates and font data out of translation.
 
-- Run `na-hook nikke check <project> Locale_System` or substitute the exact downloaded locale table. Report verified and changed counts separately. Temporary NKDB rebuilds check the source text, tokens, unchanged rows and both catalogs.
-- For a requested local installation close NIKKE and its launcher, keep other mod managers idle and run `na-hook nikke apply <project> Locale_System`. Preserve `story/nikke-backups`. Never overwrite an installed LSC with a loose copy.
-- Select English in game. Verify accents, clipping, dynamic values and story separately. Record only screens actually observed. For missing text or revisions, close both processes and run `na-hook nikke restore <project>` once per applied table, newest first. Stop on an unknown catalog after an update.
-- For the separate local UI snapshot workflow, run `na-hook package --game nikke` from the project only when `story/UI-vi/catalog.before` and `story/UI-vi/package` match this build. This experimental EXE uses the prepared snapshot, not editor rows. Select the parent containing NIKKE and Unity. Uninstall with the same EXE. Do not mix its rollback with `nikke restore` or reuse an older catalog after game updates.
-- This CLI flow is local. Keep game resources and project backups out of toolkit releases.
+## Check and apply
+
+- `nikke_apply {}` only CHECKS (nothing written): every table is rebuilt in a temporary folder and verified. Read the result per table:
+  - `status`: `ready` (will change), `unchanged`, `nothing_to_apply`, `failed` (with `error`; the other tables are unaffected).
+  - `held`: row ids left out, by reason — `invalid` (tokens differ), `stale` (the game's English changed), `needs_review`, `changes_requested`, `source_missing`, `untranslated`. Fetch them with `translation_batch {id}`, fix, check again. Those rows keep the original English in game.
+- Call `nikke_apply {apply: true}` only when the user asks, after they close NIKKE and its launcher (and keep other mod managers idle). All selected tables are installed in one catalog switch with one backup in `story/nikke-backups`. Preserve that folder.
+- If the call times out, do not apply again blindly: `nikke_apply {}` returns `catalog_patched` and `last_apply` (from `story/nikke-last-apply.json`).
+- A successful apply does not prove the text renders. Ask the user to select English in game and check accents, clipping, dynamic values and story; record only screens they actually saw.
+
+## Restore
+
+`nikke_restore {}` with NIKKE and its launcher closed undoes the last apply: one restore per apply, newest first (a batch apply is one restore). It refuses when the installed catalog was not produced by na-hook — after a game update the patched catalog is already replaced.
+
+## After a game update
+
+1. Ask the user what the game shows. English back means the update replaced the patched catalog (the Vietnamese is gone, nothing is broken). `nikke_restore` will refuse; that is expected.
+2. `nikke_extract {}` — reads the new English. If it refuses because the patch is still installed, run `nikke_restore` first.
+3. `nikke_import {}` — unchanged rows keep their translation; rows whose English changed become `needs_review` (value reset, `previous_translation` kept); new rows are untranslated; rows removed from the game become `source_missing` and are never sent.
+4. Translate: `translation_batch {only: "needs_review"}`, then `{only: "untranslated"}`.
+5. `nikke_apply {}` to check, then `nikke_apply {apply: true}` when the user asks; the user verifies in game.
+
+## Local UI snapshot installer (experimental)
+
+`na-hook package --game nikke` from the project only when `story/UI-vi/catalog.before` and `story/UI-vi/package` match this build. It uses the prepared snapshot, not editor rows. Select the parent containing NIKKE and Unity; uninstall with the same EXE. Do not mix its rollback with `nikke_restore` or reuse an older catalog after game updates. Keep game resources and project backups out of toolkit releases.
 
 ## Edit translations
 

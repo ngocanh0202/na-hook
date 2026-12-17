@@ -189,6 +189,18 @@ try {
     assert.match(entry, /translation_batch \{id\}/);
   });
 
+  test("the NIKKE skill uses the MCP tools and covers game updates", () => {
+    const skill = fs.readFileSync(path.join(setup.SKILLS_DIR, "game-nikke", "SKILL.md"), "utf8");
+    for (const name of ["nikke_extract", "nikke_import", "nikke_apply", "nikke_restore"]) assert.ok(skill.includes(name), name);
+    const update = /^## .*after a game update.*$/im.exec(skill);
+    assert.ok(update, "after-update section");
+    const section = skill.slice(update.index, skill.indexOf("\n## ", update.index + 3) >>> 0 || undefined);
+    for (const text of ["needs_review", "source_missing", "nikke_extract"]) assert.ok(section.includes(text), text);
+    assert.match(skill, /apply: ?true[^.\n]*(only when|only if|when the user asks)/i);
+    assert.match(skill, /newest first/);
+    assert.match(fs.readFileSync(path.join(setup.SKILLS_DIR, "game-translation-review-release", "SKILL.md"), "utf8"), /\| NIKKE[^\n]*nikke_restore/);
+  });
+
   test("project init installs the skills into the project folder", () => {
     const game = path.join(root, "game"), proj = path.join(root, "proj-init");
     fs.mkdirSync(game); fs.mkdirSync(proj);

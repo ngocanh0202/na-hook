@@ -37,7 +37,7 @@ Every route ships the rows that have a translation; the others keep the game's o
 | Proxy DLL (`release_package {proxy}`) | DLL + `na-hook-translations.tsv` next to the exe, via the installer | **Gỡ cài đặt** | Translated UI text, startup, uninstall |
 | Runtime test `translate_inject` | Nothing on disk; text in game memory | `frida_stop` or restart the game | The screens being tested |
 | `native_build` | `native/<bits>bit` in the work dir; game folder untouched | Stop using `play.bat`, delete that folder | The screens being tested |
-| NIKKE | Game cache tables (`nikke apply`, hash-checked backup) | Restore, newest first — see skill **game-nikke** | Story text, UI after a game update |
+| NIKKE | Downloaded locale tables in the game cache (`nikke_apply {apply: true}`, one catalog switch + backup) | `nikke_restore`, one per apply, newest first — see skill **game-nikke** | Story text, UI after a game update |
 | Reverse:1999 | Adapter payloads via the installer | **Gỡ cài đặt**; see skill **game-reverse1999** | Login screen, story text |
 
 A successful `patch_build`, `release_package`, `translate_inject` or `native_build` does not prove the text renders in game (fonts, line breaks, screens nobody opened). The human's game-copy observations recorded with `patch_preflight` are the only proof; record only what the user tells you they saw.
