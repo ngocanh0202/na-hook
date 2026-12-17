@@ -113,6 +113,7 @@ function mergeSources(project, sources, destination, { complete = true, adapter 
         if (previous && previous.key === value) {
           Object.assign(previous, metadata, { status: previous.value ? "translated" : previous.status === "needs_review" ? "needs_review" : "untranslated" });
           delete previous.source_missing;
+          if (metadata.source_context === undefined) delete previous.source_context;
           legacy.delete(value);
           retained++;
         } else {
@@ -122,6 +123,7 @@ function mergeSources(project, sources, destination, { complete = true, adapter 
             replacement.previous_translation = previous.value || previous.previous_translation || "";
             delete previous.source_missing;
             delete previous.review;
+            delete previous.source_context;
             Object.assign(previous, replacement);
             needsReview++;
           } else {

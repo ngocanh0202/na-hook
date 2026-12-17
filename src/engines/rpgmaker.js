@@ -44,9 +44,15 @@ function readJson(filename) {
 
 function isText(value) { return typeof value === "string" && value.trim() !== ""; }
 
-/** Strings of one event command list. */
-function listEntries(list, base, out) {
+/** Speaker name with \N[n] replaced by actor n's name when known. */
+function speakerName(name, actors) {
+  return name.trim().replace(/\\N\[(\d+)\]/gi, (code, n) => (isText(actors[Number(n)]) ? actors[Number(n)] : code));
+}
+
+/** Strings of one event command list. A Show Text name (101 parameter 4) becomes "Speaker: <name>" context of its text block. */
+function listEntries(list, base, out, actors = []) {
   if (!Array.isArray(list)) return;
+  let speaker = null;
   for (let i = 0; i < list.length; i++) {
     const command = list[i];
     if (!command || !Array.isArray(command.parameters)) continue;
@@ -55,6 +61,7 @@ function listEntries(list, base, out) {
     switch (command.code) {
       case 101: // Show Text header; MZ stores the speaker name in parameter 4
         if (isText(params[4])) out.push({ locator: pointer(at.concat([4])), value: params[4] });
+        speaker = isText(params[4]) ? speakerName(params[4], actors) : null;
         break;
       case 401:
       case 405: {
@@ -62,7 +69,9 @@ function listEntries(list, base, out) {
         while (i + n < list.length && list[i + n]?.code === command.code) n++;
         const lines = list.slice(i, i + n).map(item => String(item.parameters?.[0] ?? ""));
         const text = lines.join("\n");
-        if (text.trim()) out.push({ locator: pointer(base.concat(["list", i])) + "#" + command.code + "x" + n, value: text });
+        const context = command.code === 401 && speaker ? { context: "Speaker: " + speaker } : {};
+        if (text.trim()) out.push({ locator: pointer(base.concat(["list", i])) + "#" + command.code + "x" + n, value: text, ...context });
+        if (command.code === 401) speaker = null;
         i += n - 1;
         break;
       }
@@ -79,8 +88,8 @@ function listEntries(list, base, out) {
   }
 }
 
-/** [{locator, value}] for one data file (name like "Map001.json"). */
-function fileEntries(name, json) {
+/** [{locator, value, context?}] for one data file (name like "Map001.json"); actors[n] = actor n's name. */
+function fileEntries(name, json, actors = []) {
   const out = [];
   if (DB_FIELDS[name]) {
     json.forEach((record, index) => {
@@ -94,13 +103,13 @@ function fileEntries(name, json) {
     for (const group of ["basic", "commands", "params"]) (terms[group] || []).forEach((value, index) => { if (isText(value)) out.push({ locator: pointer(["terms", group, index]), value }); });
     for (const [key, value] of Object.entries(terms.messages || {})) if (isText(value)) out.push({ locator: pointer(["terms", "messages", key]), value });
   } else if (name === "CommonEvents.json") {
-    json.forEach((event, index) => { if (event) listEntries(event.list, [index], out); });
+    json.forEach((event, index) => { if (event) listEntries(event.list, [index], out, actors); });
   } else if (name === "Troops.json") {
-    json.forEach((troop, index) => { (troop?.pages || []).forEach((page, p) => listEntries(page.list, [index, "pages", p], out)); });
+    json.forEach((troop, index) => { (troop?.pages || []).forEach((page, p) => listEntries(page.list, [index, "pages", p], out, actors)); });
   } else if (/^Map\d+\.json$/.test(name)) {
     if (isText(json.displayName)) out.push({ locator: pointer(["displayName"]), value: json.displayName });
     (json.events || []).forEach((event, index) => {
-      (event?.pages || []).forEach((page, p) => listEntries(page.list, ["events", index, "pages", p], out));
+      (event?.pages || []).forEach((page, p) => listEntries(page.list, ["events", index, "pages", p], out, actors));
     });
   }
   return out;
@@ -115,11 +124,13 @@ function dataFiles(gameRoot, info) {
 function extract(gameRoot) {
   const info = detect(gameRoot);
   if (!info) throw new Error("no RPG Maker MV/MZ data folder (www/data or data with System.json) found");
+  let actors = [];
+  try { actors = readJson(path.join(gameRoot, info.data, "Actors.json")).map(actor => actor?.name); } catch { /* no actor names: \N[n] stays as written */ }
   return {
     info,
     sources: dataFiles(gameRoot, info).map(name => {
       const source = info.data + "/" + name;
-      return { source, entries: fileEntries(name, readJson(path.join(gameRoot, info.data, name))) };
+      return { source, entries: fileEntries(name, readJson(path.join(gameRoot, info.data, name)), actors) };
     }),
   };
 }

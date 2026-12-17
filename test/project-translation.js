@@ -155,6 +155,19 @@ try {
   const flagged = batchProjectTranslations(project, { only: "flagged" });
   assert.ok(flagged.items.some(item => item.id === original.id && item.key === "Close" && item.status === "needs_review"));
 
+  // speaker context changes never touch the translation
+  const { mergeSourceEntries } = require("../src/core/project-translation");
+  const talk = "talk.json";
+  mergeSourceEntries(project, talk, [{ locator: "a", value: "Hi.", context: "Speaker: A" }]);
+  const talkRow = () => read().strings.find(row => row.source_ref?.path === talk);
+  const talkId = talkRow().id;
+  applyProjectTranslations(project, { entries: [{ id: talkId, expected_value: "", value: "Chào." }], revision: batchProjectTranslations(project, { id: talkId }).revision });
+  mergeSourceEntries(project, talk, [{ locator: "a", value: "Hi.", context: "Speaker: B" }]);
+  assert.deepEqual([talkRow().id, talkRow().value, talkRow().status, talkRow().source_context], [talkId, "Chào.", "translated", "Speaker: B"]);
+  mergeSourceEntries(project, talk, [{ locator: "a", value: "Hi." }]);
+  assert.equal(talkRow().source_context, undefined, "a speaker that disappeared is cleared");
+  assert.deepEqual([talkRow().value, talkRow().status], ["Chào.", "translated"]);
+
   assert.throws(() => batchProjectTranslations(project, { file: source }), /outside/i);
   assert.throws(() => applyProjectTranslations(project, { file: source }), /outside/i);
   console.log("Project translations: stable IDs, legacy edits, per-row conflicts, strict tags, and source revisions passed.");

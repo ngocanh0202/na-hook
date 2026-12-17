@@ -60,6 +60,16 @@ try {
   const map = all["www/data/Map001.json"].map(e => e.value);
   assert.deepEqual(map, ["Village", "Old man", "Welcome, \\N[1]!\nThe castle is north.", "Yes", "No", "Yes", "Good luck.", "No"]);
   assert.ok(all["www/data/System.json"].some(e => e.value === "There was no effect on %1!"));
+  const contextOf = value => all["www/data/Map001.json"].find(e => e.value === value).context;
+  assert.equal(contextOf("Welcome, \\N[1]!\nThe castle is north."), "Speaker: Old man");
+  assert.equal(contextOf("Good luck."), undefined, "an unnamed 101 clears the speaker");
+  assert.equal(contextOf("Yes"), undefined, "choices carry no speaker");
+  const named = rpgmaker.fileEntries("Map001.json", { events: [null, { pages: [{ list: [
+    { code: 101, indent: 0, parameters: ["", 0, 0, 2, "\\n[1] Jr."] }, { code: 401, indent: 0, parameters: ["Hi."] },
+    { code: 101, indent: 0, parameters: ["", 0, 0, 2, "\\N[9]"] }, { code: 401, indent: 0, parameters: ["Yo."] },
+    { code: 0, indent: 0, parameters: [] }] }] }] }, ["", "Harold"]);
+  assert.equal(named.find(e => e.value === "Hi.").context, "Speaker: Harold Jr.");
+  assert.equal(named.find(e => e.value === "Yo.").context, "Speaker: \\N[9]", "unknown actors keep the code");
   assert.deepEqual(new TranslateModule().extractTags("\\C[2]Hi\\C[0]\\. \\| done\\!\\G"), ["\\C[2]", "\\C[0]", "\\.", "\\|", "\\!", "\\G"]);
 
   // ---- project flow: extract -> translate -> patch build -> release manifest ----
