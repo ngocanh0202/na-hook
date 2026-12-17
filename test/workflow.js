@@ -84,8 +84,6 @@ function fakeSession() {
   fs.writeFileSync(trPath, JSON.stringify(tr));
   let e = await throwsAsync(() => quiet(() => app.cmd_validate('"' + trPath + '"')));
   ok(e && /validation error/.test(e.message), "validate: extra printf placeholder is an error (throws)");
-  e = await throwsAsync(() => quietAsync(() => app.injectFile(trPath)));
-  ok(e && /validation error/.test(e.message), "inject: refuses a file that fails validation");
   tr.strings[1].value = "Điểm: %d"; tr.strings[2].value = "Tuỳ chọn";
   fs.writeFileSync(trPath, JSON.stringify(tr));
   e = await throwsAsync(() => quiet(() => app.cmd_validate(trPath)));
@@ -116,6 +114,25 @@ function fakeSession() {
   ok(JSON.parse(fs.readFileSync(trPath, "utf8")).strings.some((s) => s.key === "New quest line" && s.value === ""), "export --from untranslated appends missing strings");
   await quietAsync(() => app.cmd_hook("tag_detect"));
   ok(app.fc.scripts.inject === inj && !inj.unloaded, "reloading capture hook keeps translations injected");
+  // A row with a broken placeholder is left out of the injection (original text stays), not fatal.
+  const injectedBefore = app.fc.injected.count;
+  const goodTr = fs.readFileSync(trPath);
+  const badTr = JSON.parse(goodTr);
+  badTr.strings[1].value = "Điểm: %s %d";
+  fs.writeFileSync(trPath, JSON.stringify(badTr));
+  const printed = [];
+  const log = console.log; console.log = (...args) => printed.push(args.join(" "));
+  let injected;
+  try { injected = await app.injectFile(trPath); } finally { console.log = log; }
+  const text = printed.join("\n");
+  ok(app.fc.injected.count === injectedBefore - 1 && injected.left_out.count === 1 && injected.left_out.by_reason.invalid === 1,
+    "inject: a row with a broken placeholder is left out, the rest is injected");
+  ok(/left out 1: invalid 1/.test(text) && /frida_stop/.test(text), "inject: prints what was left out and how to undo");
+  badTr.strings.push({ ...badTr.strings[0] });
+  fs.writeFileSync(trPath, JSON.stringify(badTr));
+  e = await throwsAsync(() => quietAsync(() => app.injectFile(trPath)));
+  ok(e && /validation error/.test(e.message), "inject: a duplicate key still refuses the file");
+  fs.writeFileSync(trPath, goodTr);
   e = await throwsAsync(() => app.cmd_resume());
   ok(e && /attached, not spawned/.test(e.message), "resume: clear error when process was attached");
   e = await throwsAsync(() => app.cmd_hook("inject_text"));
@@ -127,6 +144,14 @@ function fakeSession() {
 
   // ---- native runtime project (launcher + DLL) ----
   fs.copyFileSync(FIXTURE, path.join(game, "MyGame.exe"));
+  const reviewed = JSON.parse(fs.readFileSync(trPath, "utf8"));
+  reviewed.strings[0].review = { state: "changes_requested", note: "x" };
+  fs.writeFileSync(trPath, JSON.stringify(reviewed));
+  const held = quiet(() => app.nativeBuild({ exe: "MyGame.exe" }));
+  ok(held.translations === 2 && held.left_out.by_reason.changes_requested === 1 && /play\.bat/.test(held.rollback),
+    "native: rows marked 'changes requested' are left out; rollback returned");
+  delete reviewed.strings[0].review;
+  fs.writeFileSync(trPath, JSON.stringify(reviewed));
   const nr = quiet(() => app.nativeBuild({ exe: "MyGame.exe" }));
   ok(nr.outDir === path.join(work, "native", "64bit") && !app._inGame(nr.outDir), "native: project generated in the work dir (64-bit from the exe header)");
   ok(["nahook_rt.cpp", "nahook_launch.cpp", "template_match.inc", "build.bat", "play.bat", "nahook.cfg", "README.txt", "na-hook-translations.tsv"].every((f) => fs.existsSync(path.join(nr.outDir, f)))

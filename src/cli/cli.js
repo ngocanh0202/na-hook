@@ -10,6 +10,19 @@ const {spawnSync}=require("child_process");
 const mcp=require("../mcp/mcp-server");
 const {TranslateModule}=require("../core/translate");
 const nativeGen=require("../runtime/native-gen");
+const { selectRows, capIds, ROLLBACK }=require("../release/release-rows");
+
+/** Print and return the rows a runtime route left out: {count, by_reason, ids}. */
+function printLeftOut(held){
+  const by_reason={};
+  for(const item of held) by_reason[item.reason]=(by_reason[item.reason]||0)+1;
+  const list=capIds(held.map(item=>({ id:item.row.id||item.row.key, reason:item.reason, ...(item.error?{error:item.error}:{}) })));
+  if(held.length){
+    console.log(yellow("left out "+held.length+": "+Object.entries(by_reason).map(([reason,n])=>reason+" "+n).join(", "))+dim(" (the game keeps the original text for these)"));
+    for(const item of list.ids) console.log("  - "+String(item.id).slice(0,60)+": "+item.reason+(item.error?": "+item.error:""));
+  }
+  return { count:held.length, by_reason, ids:list.ids };
+}
 const {recommendRoutes}=require("../core/routes");
 const fonts=require("../core/fonts");
 const unreal=require("../engines/unreal");
@@ -801,12 +814,22 @@ class App{
     const p=this._work(file);
     if(!fs.existsSync(p)||!fs.statSync(p).isFile()) throw new Error("no file: "+p);
     const t=new TranslateModule();
-    const v=t.validate(t.readFile(p));
-    if(!v.valid){ for(const e of v.errors.slice(0,20)) console.log(red("  ✗ ")+e); throw new Error(v.errors.length+" validation error(s) — fix them before injecting (see /validate)"); }
-    const usable=await this.fc.injectFromMap(p,encMode,font);
+    const data=t.readFile(p);
+    const v=t.validate(data);
+    const selection=this._runtimeRows(data.strings,"injecting");
+    const usable=await this.fc.injectData({...data,strings:selection.ship},encMode,p,font);
     console.log(green("injected "+usable+" translated entries")+dim(" ("+v.stats.untranslated+" untranslated, "+v.warnings.length+" warnings) from "+path.basename(p)));
+    const left_out=printLeftOut(selection.held);
     console.log(dim("capture hook keeps running; new untranslated strings: /untranslated"));
+    console.log(dim("rollback: "+ROLLBACK.inject));
     for(const [ts,kind,text] of this.fc.lastEvents(6)) console.log("  ["+kind+"] "+text);
+    return { injected:usable, left_out };
+  }
+
+  /** Rows a runtime route (inject / native) may use: same rule as patch_build, non-strict tags as before. */
+  _runtimeRows(strings,action){
+    try{ return selectRows(strings,{strictTags:false}); }
+    catch(err){ throw new Error("validation error(s) in the file — fix them before "+action+" (see /validate): "+err.message); }
   }
 
   // ---- translation files ------------------------------------------
@@ -1002,12 +1025,17 @@ class App{
     const pak=path.join(this.workDir,"unreal",unreal.PATCH_NAME), pd=unreal.paksDir(this.gameDir);
     if(pd&&fs.existsSync(pak)) ue={ paksDir:pd, pak };
     const outDir=this._workOut(path.join("native",bits+"bit"));
-    const r=nativeGen.generate({ outDir, gameExe, bits, translationFile:fs.existsSync(tr)?tr:null, unreal:ue });
+    let selection=null;
+    if(fs.existsSync(tr)) selection=this._runtimeRows(new TranslateModule().readFile(tr).strings,"building the native runtime");
+    const r=nativeGen.generate({ outDir, gameExe, bits, translationFile:selection?tr:null, strings:selection?selection.ship:undefined, unreal:ue });
+    if(selection) r.left_out=printLeftOut(selection.held);
+    r.rollback=ROLLBACK.native;
     console.log(green("native runtime project ("+bits+"-bit) -> ")+r.outDir);
     console.log("  game      : "+gameExe);
     console.log("  translations: "+(r.translations==null?yellow("none yet (export translations.json, then run again)"):r.translations+" pairs"));
     if(ue) console.log("  unreal    : virtual mount of "+path.basename(pak)+" into "+pd);
     console.log(bold("next: ")+(r.needsBuild?"run build.bat once, then play.bat":"play.bat (already built; translations refreshed)"));
+    console.log(dim("rollback: "+r.rollback));
     return r;
   }
 

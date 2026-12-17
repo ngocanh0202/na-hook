@@ -75,7 +75,7 @@ if errorlevel 1 pause
 
 /**
  * Generate/refresh the native project.
- * o: { outDir, gameExe, bits, translationFile?, unreal?: {paksDir, pak}, hooks? }
+ * o: { outDir, gameExe, bits, translationFile?, strings? (rows to export instead of reading the file), unreal?: {paksDir, pak}, hooks? }
  * Returns { outDir, files, translations, needsBuild }.
  */
 function generate(o) {
@@ -93,9 +93,10 @@ function generate(o) {
   if (o.unreal && o.unreal.paksDir && o.unreal.pak) cfg.push("unreal_paks_dir=" + o.unreal.paksDir, "unreal_pak=" + path.resolve(o.unreal.pak));
   put("nahook.cfg", crlf(cfg.join("\n") + "\n"));
   let translations = null;
-  if (o.translationFile) {
+  if (o.translationFile || Array.isArray(o.strings)) {
     const t = new TranslateModule();
-    translations = t.exportProxyTSV(t.readFile(o.translationFile).strings.filter(row => !row.source_missing), path.join(out, TSV_NAME));
+    const rows = Array.isArray(o.strings) ? o.strings : t.readFile(o.translationFile).strings.filter(row => !row.source_missing);
+    translations = t.exportProxyTSV(rows, path.join(out, TSV_NAME));
     files.push(TSV_NAME);
   }
   put("README.txt", crlf(`na-hook native runtime (${o.bits || "?"}-bit) for ${o.gameExe}

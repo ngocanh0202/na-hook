@@ -276,7 +276,7 @@ const TOOLS = [
   T("translate_get_info", "Alias of validate_translations (kept for compatibility).",
     { translation_file: { type: "string" } }, ["translation_file"]),
   T("translate_inject",
-    "Validate then inject translations into the attached game (Frida, in memory). Can be called again after editing the file to reload. Capture hooks keep running; untranslated strings are collected (get_captures source=untranslated).",
+    "Validate then inject translations into the attached game (Frida, in memory). Can be called again after editing the file to reload. Capture hooks keep running; untranslated strings are collected (get_captures source=untranslated). Rows with broken placeholders or marked 'changes requested' / needs_review / source_missing are left out (the game keeps the original text) and listed; the output also says how to undo. Injection working does not show every screen renders correctly.",
     { translation_file: { type: "string", description: "Path to translations.json (absolute or relative to the na-hook work dir)" },
       encoding: { type: "string", enum: ["utf8", "utf16"], description: "Kept for compatibility; each hooked API already uses its own encoding" },
       font: { type: "string", description: "Opt-in Vietnamese font override: OS font name (e.g. \"Segoe UI\"). Omit = off." },
@@ -307,7 +307,7 @@ const TOOLS = [
 
   // ---- native runtime: play without Frida, nothing added to the game folder ----
   T("native_build",
-    "Generate (or refresh) the native runtime project in the work dir: nahook_launch.exe starts the game suspended and loads nahook_rt.dll (MinHook) from the work dir, so the user can play translated without Frida and without any file in the game folder. Covers Unity UI text (IL2CPP/Mono), Lua, and the Unreal patch pak (virtual mount). The human runs build.bat once (Visual Studio C++ or MinGW-w64), then play.bat. Call again after translation changes to refresh the translation table.",
+    "Generate (or refresh) the native runtime project in the work dir: nahook_launch.exe starts the game suspended and loads nahook_rt.dll (MinHook) from the work dir, so the user can play translated without Frida and without any file in the game folder. Covers Unity UI text (IL2CPP/Mono), Lua, and the Unreal patch pak (virtual mount). The human runs build.bat once (Visual Studio C++ or MinGW-w64), then play.bat. Call again after translation changes to refresh the translation table. Rows left out (same rule as patch_build) are returned in left_out; rollback says how to undo.",
     { exe: { type: "string", description: "Game exe (default: detected main exe)" },
       translation_file: { type: "string", description: "default translations.json (work dir)" } }),
 
