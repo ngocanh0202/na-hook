@@ -339,7 +339,8 @@
       "packageRelease",
       "patchPreflight",
       "patchRoot",
-      "prepareRelease"
+      "prepareRelease",
+      "proxyPayloads"
     ]
   },
   "release/patch-build": {

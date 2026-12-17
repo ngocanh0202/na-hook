@@ -5,7 +5,8 @@ const { spawnSync } = require("node:child_process");
 const { createHash, randomUUID } = require("node:crypto");
 const { resolveWithin, withProjectLock, writeJsonAtomic } = require("../core/project");
 const { getVerifiedProxy, inspectTestProxy, gameFingerprint, hashFile } = require("./release");
-const { readTranslations, isReleasable } = require("../core/project-translation");
+const { readTranslations, rowId } = require("../core/project-translation");
+const { selectRows, capIds, ROLLBACK } = require("./release-rows");
 const { TranslateModule } = require("../core/translate");
 const { routeGuidance } = require("./release-route");
 const { TSV_NAME } = require("../runtime/native-gen");
@@ -124,9 +125,8 @@ function patchPreflight(project, { observed, proxy } = {}) {
 function proxyPayloads(project, verified, { requireApproved = false, testTranslations } = {}) {
   const translations = testTranslations || readTranslations(resolveWithin(project.root, project.outputs.translations));
   const translator = new TranslateModule();
-  const current = translations.strings.filter(row => isReleasable(row, { requireApproved }));
-  const validation = translator.validate({ ...translations, strings: current }, { strictTags: !testTranslations });
-  if (!validation.valid) throw new Error("translation validation failed: " + validation.errors.join(" | "));
+  const { ship: current, held } = selectRows(translations.strings, { requireApproved, strictTags: !testTranslations });
+  const invalid = capIds(held.filter(item => item.reason === "invalid").map(item => ({ id: rowId(item.row), error: item.error })));
   const selected = new Map();
   for (const row of current) {
     if (selected.has(row.key) && selected.get(row.key).value !== row.value) throw new Error("conflicting translations for the same runtime key: " + row.key);
@@ -136,10 +136,10 @@ function proxyPayloads(project, verified, { requireApproved = false, testTransla
   const stub = fs.readFileSync(resolveWithin(project.root, verified.file));
   if (hash(stub) !== verified.sha256) throw new Error("verified DLL changed before packaging");
   if (!/^[^/\\:\x00-\x1f]+\.dll$/i.test(verified.destination)) throw new Error("invalid verified DLL destination");
-  return [
+  return { invalid, payloads: [
     { path: verified.destination, data: stub },
     { path: TSV_NAME, data: Buffer.from(translator.proxyTSV([...selected.values()]).text, "utf8") },
-  ];
+  ] };
 }
 
 /**
@@ -150,10 +150,11 @@ function proxyPayloads(project, verified, { requireApproved = false, testTransla
 function prepareRelease(project, verified, patch = collectPatch(project), { requireApproved = false, testTranslations } = {}) {
   for (const adapter of require("../games")) adapter.validateRelease?.(patch, testTranslations && !verified?.evidence ? null : verified);
   if (patch.length) checkPatchBuild(project, describePatch(patch));
-  const entries = verified ? proxyPayloads(project, verified, { requireApproved, testTranslations }) : [];
+  const proxy = verified ? proxyPayloads(project, verified, { requireApproved, testTranslations }) : null;
+  const entries = proxy ? proxy.payloads : [];
   for (const item of patch) entries.push({ path: item.path, data: fs.readFileSync(item.source), replace_sha256: item.replace_sha256 });
   if (!entries.length) throw new Error("nothing to package: verify a DLL adapter (--proxy) or build engine patch files into " + path.join(project.outputs.release, PATCH_DIR));
-  return assemble(project, entries, verified, patch.length, testTranslations);
+  return { ...assemble(project, entries, verified, patch.length, testTranslations), ...(proxy ? { invalid: proxy.invalid } : {}) };
 }
 
 function assemble(project, entries, verified, staged, testTranslations) {
@@ -213,7 +214,8 @@ function packageRelease(project, proxy, { icon, requireApproved = false, testTra
       ? inspectTestProxy(project, proxy)
       : getVerifiedProxy(project, proxy);
   }
-  return compile(project, prepareRelease(project, verified, undefined, { requireApproved, testTranslations }), icon);
+  const prepared = prepareRelease(project, verified, undefined, { requireApproved, testTranslations });
+  return { ...compile(project, prepared, icon), ...(prepared.invalid ? { invalid: prepared.invalid } : {}), rollback: ROLLBACK.patch };
 }
 
 function compile(project, { manifest, payloads, previous }, icon) {
@@ -251,4 +253,4 @@ function compile(project, { manifest, payloads, previous }, icon) {
   }
 }
 
-module.exports = { assemble, compile, prepareRelease, packageRelease, collectPatch, describePatch, patchPreflight, patchRoot, generatedPath, PATCH_DIR };
+module.exports = { assemble, compile, prepareRelease, packageRelease, proxyPayloads, collectPatch, describePatch, patchPreflight, patchRoot, generatedPath, PATCH_DIR };

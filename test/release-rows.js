@@ -57,4 +57,37 @@ assert.match(ROLLBACK.inject, /frida_stop/);
 assert.match(ROLLBACK.native, /play\.bat/);
 for (const text of Object.values(ROLLBACK)) assert.doesNotMatch(text, /render|hiển thị đúng|verified/i);
 
-console.log("release rows: per-row validation, one reason per held row, bounded per-source report and rollback texts passed");
+// ---- proxy payload: invalid rows are left out of the TSV and reported ----
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { createHash } = require("node:crypto");
+const { initProject } = require("../src/core/project");
+const { proxyPayloads } = require("../src/release/package-release");
+const { makePeImage } = require("./fixtures/pe-images");
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "na-hook-release-rows-"));
+try {
+  const game = path.join(root, "game"), work = path.join(root, "project");
+  fs.mkdirSync(game); fs.mkdirSync(work);
+  fs.writeFileSync(path.join(game, "Game.exe"), makePeImage(64));
+  const project = initProject(work, game, { exe: "Game.exe" });
+  const dll = Buffer.from("fake dll");
+  fs.mkdirSync(path.join(project.root, "adapter"), { recursive: true });
+  fs.writeFileSync(path.join(project.root, "adapter", "version.dll"), dll);
+  const verified = { file: "adapter/version.dll", sha256: createHash("sha256").update(dll).digest("hex"), destination: "version.dll" };
+  const write = strings => fs.writeFileSync(path.join(project.root, project.outputs.translations), JSON.stringify({ strings }));
+  write([{ id: "a", key: "Hi {0}", value: "Chào" }, { id: "b", key: "Bye", value: "Tạm biệt" }]);
+  const result = proxyPayloads(project, verified);
+  assert.equal(result.payloads.length, 2);
+  const tsv = result.payloads[1].data.toString("utf8");
+  assert.ok(tsv.includes("Tạm biệt") && !tsv.includes("Chào"), "only the valid row is in the TSV");
+  assert.equal(result.invalid.count, 1);
+  assert.equal(result.invalid.ids[0].id, "a");
+  assert.match(result.invalid.ids[0].error, /\{0\}/);
+  write([{ id: "a", key: "Hi {0}", value: "Chào" }]);
+  assert.throws(() => proxyPayloads(project, verified), /no reviewed translations/);
+} finally {
+  fs.rmSync(root, { recursive: true, force: true });
+}
+
+console.log("release rows: per-row validation, one reason per held row, bounded per-source report, rollback texts and proxy payload passed");

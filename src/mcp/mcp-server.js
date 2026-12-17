@@ -339,7 +339,7 @@ const TOOLS = [
       require_approved: { type: "boolean", description: "Only include rows a human approved" },
       package_installer: { type: "boolean", description: "Create the Windows installer if preflight has no packaging blockers (default false)" } }),
   T("release_package",
-    "Build the player installer: release/na-hook-<id>.exe with the game's icon, a folder picker and 'Cài đặt Việt hóa' / 'Gỡ cài đặt' buttons. Ships release/patch files (replaced game files are backed up and restored on uninstall) and, with proxy, the verified DLL + translation table. Windows only.",
+    "Build the player installer: release/na-hook-<id>.exe with the game's icon, a folder picker and 'Cài đặt Việt hóa' / 'Gỡ cài đặt' buttons. Ships release/patch files (replaced game files are backed up and restored on uninstall) and, with proxy, the verified DLL + translation table (rows with broken placeholders are left out and listed in invalid). Returns rollback: how to undo. Windows only.",
     { proxy: { type: "string", description: "Project-relative verified DLL (omit for a patch-only release)" },
       icon: { type: "string", description: "Project-relative .ico when the game exe has no icon" },
       require_approved: { type: "boolean", description: "Proxy table: only rows a human approved (default false)" } }),
@@ -415,14 +415,15 @@ async function handleTool(app, name, args){
       const installer = packageRelease(project, null, { icon: args.icon, requireApproved });
       return { ok: true, data: {
         status: "packaged", build, preflight, installer_path: installer.installer_path,
-        release_id: installer.release_id, summary: installer.summary,
+        release_id: installer.release_id, summary: installer.summary, rollback: installer.rollback,
         next: "Install on a game copy, check dialogue, menus, Vietnamese glyphs and uninstall, then record observations with patch_preflight.",
       } };
     }
     case "release_package": {
       const { packageRelease } = require("../release/package-release");
       const result = packageRelease(app.requireProject(), args.proxy || null, { icon: args.icon || undefined, requireApproved: args.require_approved === true });
-      return { ok: true, data: { installer_path: result.installer_path, release_id: result.release_id, summary: result.summary, files: result.manifest.files.length } };
+      return { ok: true, data: { installer_path: result.installer_path, release_id: result.release_id, summary: result.summary, files: result.manifest.files.length,
+        ...(result.invalid ? { invalid: result.invalid } : {}), rollback: result.rollback } };
     }
     case "scan":         return captureText(() => app.cmd_scan(args.dir ? app._resolve(args.dir) : ""));
     case "list_files":   return captureText(() => app.cmd_files(args.subdir || ""));
