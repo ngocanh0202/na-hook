@@ -100,6 +100,20 @@ na-hook setup --project .                                # (tuỳ chọn) cấu 
 
 `project init` tạo `na-hook.project.json` và **tự cài skill** vào `.claude\skills` (Claude Code) + `.agents\skills` (Codex, opencode, Gemini CLI…) của dự án; bỏ qua bằng `--no-skills`. Khi làm qua agent, tool MCP `project_init {game_dir}` làm việc tương tự (mặc định dự án ở `~\.na-hook\projects\<tên game>`). Mở lại dự án ở phiên sau: chạy agent trong thư mục dự án, hoặc đặt `NA_HOOK_WORKDIR=<thư mục dự án>` trong cấu hình MCP.
 
+**Nâng cấp project tạo bằng bản na-hook cũ.** Project cũ vẫn mở được, nhưng muốn lên định dạng mới thì tạo project mới rồi chuyển công sức dịch sang:
+
+```powershell
+na-hook project init --game 'D:\Games\Ten Game'                     # trong thư mục project MỚI
+na-hook project import-from 'D:\VietHoa\Ten Game cu'                  # xem trước
+na-hook project import-from 'D:\VietHoa\Ten Game cu' --apply          # chép bản dịch, duyệt, glossary, hướng dẫn dịch, bản sao lưu NIKKE
+```
+
+Sau đó trích xuất lại (`project_extract`; NIKKE: `nikke extract` rồi `nikke import`). Chỉ xoá thư mục project cũ khi kết quả báo `old_project_deletable: true`; nếu không, `keep_reasons` nói còn gì chỉ nằm ở project cũ (xung đột, dòng hỏng placeholder, quyết định duyệt chưa chép, hướng dẫn dịch khác nhau, bản sao lưu NIKKE hỏng).
+
+Qua agent, chỉ cần nói *"chuyển project cũ ở `D:\VietHoa\Ten Game cu` sang project mới"*: agent nạp skill **project-upgrade**, dùng tool MCP `project_import_from`, hỏi bạn trước mọi thao tác ghi vào game (NIKKE: gỡ/cài lại bản vá) và **không tự xoá** project cũ.
+
+Với NIKKE, chạy import **trước** `nikke extract`: thư mục `story/nikke-backups` của project cũ là cách duy nhất gỡ bản vá đã cài từ nó, import sẽ chép sang. NIKKE có nhiều file dịch (`translations.json.parts/`) vì mỗi lần sửa ghi thêm phần mới; project mới import một lần chỉ giữ các phần đang dùng.
+
 Cài skill bằng tay vào một thư mục bất kỳ:
 
 ```powershell
@@ -126,6 +140,7 @@ Agent nạp skill **điểm vào** rồi đi lần lượt các skill sau. Bộ 
 | 4 | `game-runtime-capture` | **Chỉ khi** bước 3 đã thử hết mà không có chữ **và bạn đồng ý**, hoặc bạn yêu cầu Frida; cũng dùng để thử bản dịch trong game | `frida_spawn`, `load_hook`, `translate_inject`, `native_build` | dịch, rồi 5 |
 | 5 | `game-translation-review-release` | Xem, sửa, duyệt bản dịch; dựng bản vá, đóng gói bộ cài | `translation_editor`, `release_prepare`, `release_package` | xong |
 | — | `game-nikke`, `game-reverse1999` | Skill riêng từng game (NIKKE PC, Reverse:1999 PC Global): trích xuất, thứ tự dịch, thử và phát hành. Skill chung trỏ tới khi nhận ra game | `na-hook nikke …`, `project_extract`, `proxy_*` | quay lại skill chung |
+| — | `project-upgrade` | Nâng cấp project tạo bằng bản na-hook cũ, chuyển bản dịch sang project mới, hỏi xoá project cũ | `project_init`, `project_import_from`, `project_extract` / `nikke_extract` | skill chung |
 
 **Hướng dẫn dịch:** `project init` tạo `translation-guide.md` trong thư mục dự án: bảng nhân vật, cặp xưng hô (ai gọi ai là gì, tự xưng là gì), giọng văn. Mỗi lô dịch đều kèm file này nên agent không quên; agent điền bảng từ tên người nói và **hỏi bạn** khi chưa rõ giới tính hay quan hệ, thay vì đoán. Bạn sửa file bằng trình soạn thảo bất kỳ.
 
@@ -472,7 +487,7 @@ OpenCode / MCP (không admin)
 - **Áp bản dịch**: Frida (`translate_inject`, `na-hook play`) hoặc **runtime native** không cần Frida (`native_build`: launcher + DLL MinHook, nạp DLL từ thư mục làm việc vào tiến trình game)
 - **Bộ cài cho người chơi** (`release_prepare` / `release_package`): một file `.exe` chỉ để **cài bản dịch vào game** (chọn thư mục game → Cài đặt / Gỡ cài đặt), không dùng để mở game; kiểm tra đúng phiên bản game, sao lưu và khôi phục tệp gốc. Unity / Lua đi kèm DLL proxy (`proxy_template` → `proxy_build`) được chép cạnh exe game, tự nạp khi mở game bằng exe gốc
 - **Kiểm tra font** tiếng Việt (đọc `cmap` TTF/OTF/TTC; font đưa vào bản vá phải đủ 134 chữ cái tiếng Việt)
-- **MCP Server** (stdio, 55 tools) + **bộ skill** (có skill riêng cho NIKKE, Reverse:1999) + **plugin Claude Code**: Claude Code, Codex, Claude Desktop, VS Code, Cursor, opencode, Gemini CLI, Windsurf… điều khiển toàn bộ quy trình; skill bắt agent **trích xuất chữ từ file game trước**, Frida chỉ là phương án cuối
+- **MCP Server** (stdio, 56 tools) + **bộ skill** (có skill riêng cho NIKKE, Reverse:1999) + **plugin Claude Code**: Claude Code, Codex, Claude Desktop, VS Code, Cursor, opencode, Gemini CLI, Windsurf… điều khiển toàn bộ quy trình; skill bắt agent **trích xuất chữ từ file game trước**, Frida chỉ là phương án cuối
 - **Game inventory** (`game_inventory` MCP tool + `/inventory` REPL): quét game một lần → manifest toàn bộ file (ngoài game folder) → JSON giới hạn + lọc/paging trên snapshot đã cache
 
 ### Chạy CLI / REPL trực tiếp
@@ -633,7 +648,7 @@ args = ["<đường-dẫn>/bin/na-hook-mcp.js"]
 
 **Hermes / client MCP khác**: mọi client hỗ trợ transport **stdio** đều dùng cùng cấu hình `command + args` ở trên.
 
-#### Tools (55)
+#### Tools (56)
 
 Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` để agent biết dừng lại.
 
@@ -643,6 +658,7 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 |---|---|
 | `project_init` {game_dir?, project_dir?, exe?} | Tạo project cho game (hoặc mở lại project có sẵn) và gắn phiên MCP vào đó |
 | `project_status` {} · `project_refresh` {sources?} | Project đang dùng, game đã gắn, đầu ra; làm mới inventory khi game đổi |
+| `project_import_from` {from, apply?} | Nâng cấp từ project tạo bằng bản na-hook cũ: chép bản dịch, quyết định duyệt, glossary, `translation-guide.md` và bản sao lưu NIKKE sang project hiện tại (khớp theo id rồi theo câu gốc, không ghi đè, không tự duyệt). Mặc định xem trước; báo `old_project_deletable` khi đã xóa được project cũ |
 | `project_update` {locale?, apply?} | Xem trước nguồn bản địa hóa đã đổi, hoặc trích xuất và gộp bản cập nhật cho một locale đã cấu hình |
 | `game_profile` {dir?} | **Bắt đầu bằng tool này** — hồ sơ game + gợi ý bước tiếp theo |
 | `game_inventory` {dir?, refresh?, offset?, limit?, kind?, extension?, name_contains?, min_size?, sort?} | Quét game (một lần + cache) → manifest toàn bộ file (bên ngoài game folder) → JSON **giới hạn + có lọc/paging** + `highlights`/`errors` |
@@ -783,7 +799,7 @@ src/cli/
   cli.js                  # REPL + lệnh /..., play, project, package, setup (không bao giờ ghi vào thư mục game)
   agent-setup.js          # mcp-config / skills install: nhận diện agent, ghi JSON/TOML, gọi claude/codex CLI, copy skill
   autocomplete.js         # gợi ý + tab-complete lệnh REPL
-src/mcp/mcp-server.js     # MCP server (stdio, 55 tools)
+src/mcp/mcp-server.js     # MCP server (stdio, 56 tools)
 src/core/                 # phần dùng chung cho mọi game/engine
   detect.js, profile.js, routes.js  # nhận diện engine, hồ sơ game, hướng dịch theo engine
   project.js, project-translation.js, project-skill.js, project-update.js, project-extractor.js

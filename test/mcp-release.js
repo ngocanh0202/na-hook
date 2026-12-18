@@ -65,6 +65,9 @@ async function main() {
     const proxySchema = (await call("tools/list", {})).result.tools.find(item => item.name === "proxy_import").inputSchema;
     assert.equal(proxySchema.properties.apply.type, "boolean");
     assert.ok(proxySchema.properties.format.enum.includes("xunity"));
+    const importSchema = (await call("tools/list", {})).result.tools.find(item => item.name === "project_import_from").inputSchema;
+    assert.deepEqual(importSchema.required, ["from"]);
+    assert.equal(importSchema.properties.apply.type, "boolean");
     assert.match(init.instructions, /translation_guide/);
     const guideSchema = (await call("tools/list", {})).result.tools.find(item => item.name === "translation_guide").inputSchema;
     assert.equal(guideSchema.properties.expected_hash.type, "string", "plain string type for strict clients");

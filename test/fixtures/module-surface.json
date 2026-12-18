@@ -119,6 +119,13 @@
       "runProjectExtractor"
     ]
   },
+  "core/project-import": {
+    "type": "object",
+    "keys": [
+      "importFromProject",
+      "readSource"
+    ]
+  },
   "core/project-skill": {
     "type": "object",
     "keys": [

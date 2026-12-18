@@ -9,6 +9,10 @@ Use the MCP tools below (project mode). The CLI does the same: `na-hook nikke ex
 
 Requirements: Node 22.13+ (node:sqlite), Python 3.11+ with PyCryptodome.
 
+## Upgrade from an older project
+
+Old project made by an earlier na-hook: create a new project for the same game, then `project_import_from {from: "<old project>"}` (preview) and `{..., apply: true}` BEFORE `nikke_extract`. It copies the translations and `story/nikke-backups`; without those backups a patch installed from the old project cannot be undone. Then `nikke_extract` (if it refuses because the game is patched, `nikke_restore` from the new project first), `nikke_import`, check, apply. The old folder may be deleted only when `old_project_deletable` is true.
+
 ## Extract and import
 
 - Game root = the directory containing `nikke.exe` and `nikke_Data`. The downloaded locale tables live in `<install-root>/Unity/com_proximabeta_NIKKE/com.shiftup.patch/saus` (`catalog.ndb` + `raw/`). The default Unity extraction reports them in `nikke_locale_cache`.

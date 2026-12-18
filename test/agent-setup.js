@@ -110,7 +110,7 @@ try {
 
   test("skills install copies every bundled skill (offline-first workflow included)", () => {
     const skills = setup.bundledSkills();
-    for (const name of ["game-translation-workflow", "game-text-extraction", "game-discovery", "game-runtime-capture", "game-translation-review-release", "na-hook-setup", "game-nikke", "game-reverse1999"]) {
+    for (const name of ["game-translation-workflow", "game-text-extraction", "game-discovery", "game-runtime-capture", "game-translation-review-release", "na-hook-setup", "game-nikke", "game-reverse1999", "project-upgrade"]) {
       assert.ok(skills.includes(name), name);
     }
     const dir = path.join(root, "skills-proj");
@@ -149,6 +149,13 @@ try {
     const nikke = read("game-nikke");
     assert.match(nikke, /na-hook nikke apply/);
     assert.match(nikke, /nikke restore/);
+    assert.match(nikke, /project_import_from[\s\S]*nikke_extract/, "NIKKE upgrade imports the old project before extracting");
+    assert.match(read("game-translation-workflow"), /project_import_from[\s\S]*old_project_deletable/, "workflow explains the project upgrade");
+    const upgrade = read("project-upgrade");
+    assert.match(upgrade, /^---\r?\nname: project-upgrade\r?\ndescription: "Use when/);
+    for (const text of ["project_import_from", "old_project_deletable", "keep_reasons", "nikke_restore", "close NIKKE", "never delete"])
+      assert.ok(upgrade.includes(text), "project-upgrade mentions " + text);
+    assert.match(read("game-translation-workflow"), /project-upgrade/, "workflow points at project-upgrade");
     assert.match(nikke, /cannot read the NIKKE catalog[\s\S]*Administrator/, "explains the #35 permission error and its recovery");
     const r1999 = read("game-reverse1999");
     assert.match(r1999, /json_language_en/);
