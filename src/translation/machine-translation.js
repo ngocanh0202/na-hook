@@ -172,19 +172,20 @@ async function check({ server } = {}) {
   let tokens = 0, seconds = 0, usage = true;
   for (const source of CHECK_SAMPLES) {
     const { text, tokens: kept } = protect(source);
-    const started = Date.now();
+    const started = process.hrtime.bigint();
+    const elapsed = () => Number(process.hrtime.bigint() - started) / 1e6;
     try {
       const result = await hy.translateDetailed(server, { text, terms: [] });
-      const ms = Date.now() - started;
+      const exact = elapsed(), ms = Math.round(exact);
       const value = restore(result.value, kept);
-      if (Number.isFinite(result.usage?.completion_tokens)) { tokens += result.usage.completion_tokens; seconds += ms / 1000; }
+      if (Number.isFinite(result.usage?.completion_tokens)) { tokens += result.usage.completion_tokens; seconds += exact / 1000; }
       else usage = false;
       if (value == null) {
         samples.push({ source, value: result.value, ms, error: "Protected tokens changed" });
         errors.push({ source, error: "Protected tokens changed" });
       } else samples.push({ source, value, ms });
     } catch (err) {
-      samples.push({ source, error: err.message, ms: Date.now() - started });
+      samples.push({ source, error: err.message, ms: Math.round(elapsed()) });
       errors.push({ source, error: err.message });
     }
   }

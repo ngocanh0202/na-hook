@@ -137,7 +137,11 @@ const HY = "hf.co/tencent/Hy-MT3-1.8B-GGUF:Q4_K_M";
   const good = await fakeServer({ models: [HY], chat: body => reply(body.messages[0].content.split("\n\n").pop().toUpperCase()) });
   try {
     process.env.NA_HOOK_MT_URL = good.url;
-    const report = await check();
+    // A local server can answer within the same millisecond: speed must not depend on Date.now resolution.
+    const realNow = Date.now;
+    Date.now = () => 1000;
+    let report;
+    try { report = await check(); } finally { Date.now = realNow; }
     assert.equal(report.ok, true, report.advice);
     assert.equal(report.mode, "check");
     assert.equal(report.url, good.url);
