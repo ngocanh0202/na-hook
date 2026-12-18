@@ -8,10 +8,11 @@ const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 
 const DEFAULT_MODEL = "hf.co/tencent/Hy-MT3-1.8B-GGUF:Q4_K_M";
-const MODEL_RE = /^[\w.:/-]+$/;
+const MODEL_RE = /^[\w.][\w.:/-]*$/;
 const OLLAMA_URL = "http://127.0.0.1:11434/v1";
 const WINGET = ["winget", "install", "--id", "Ollama.Ollama", "-e", "--silent", "--accept-source-agreements", "--accept-package-agreements"];
 const TAIL = 2000;
+const STALE_MS = 15 * 60 * 1000;
 
 function manualText(model) {
   return "Install Ollama from https://ollama.com/download, then run: ollama pull " + model +
@@ -137,6 +138,10 @@ function readStatus(home = os.homedir()) {
   if (!status || typeof status !== "object") return null;
   if (status.state === "running" && !(Number.isInteger(status.pid) && alive(status.pid))) {
     status = { ...status, state: "failed", error: "setup stopped" };
+  } else if (status.state === "running") {
+    // Windows reuses pids: a job that stopped touching its files is gone even if its pid is alive.
+    const touched = [paths.json, paths.log].map(file => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } });
+    if (Date.now() - Math.max(...touched) > STALE_MS) status = { ...status, state: "failed", error: "setup stopped responding (no progress for 15 min)" };
   }
   try { status.log_tail = fs.readFileSync(paths.log, "utf8").slice(-TAIL); } catch {}
   return status;

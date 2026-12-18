@@ -79,6 +79,7 @@ const HY = "hf.co/tencent/Hy-MT3-1.8B-GGUF:Q4_K_M";
     assert.equal(hy.cleanOutput("```\nXin chào\n```", "Hi"), "Xin chào");
     assert.equal(hy.cleanOutput("Translation: Xin chào", "Hi"), "Xin chào");
     assert.equal(hy.cleanOutput("  Xin chào \n", "Hi"), "Xin chào");
+    assert.equal(hy.cleanOutput('"Có" hoặc "Không"', 'Choose ⟦1⟧ "Yes" or "No"'), '"Có" hoặc "Không"');
   } finally { await a.close(); await q.close(); await b.close(); }
 
   const mapping = { Hi: reply("\"Xin chào\""), A: reply("Một"), Boom: { status: 500, body: "server exploded" },
@@ -106,6 +107,18 @@ const HY = "hf.co/tencent/Hy-MT3-1.8B-GGUF:Q4_K_M";
     assert.ok(t.requests.at(-1).messages[0].content.includes("exact same number of delimiters"));
     assert.equal(t.maxActive <= 2, true); // the hung "Slow" request may still count as active
   } finally { await t.close(); }
+
+  // Review fix: a server that stops answering aborts the batch instead of waiting 120 s per row.
+  const hang = await fakeServer({ models: [HY], chat: body => body.messages[0].content.endsWith("Slow") ? { hang: true } : reply("v") });
+  try {
+    const started = Date.now();
+    await assert.rejects(hy.provider({ url: hang.url, model: HY }, { timeoutMs: 200 })([{ text: "A" }, { text: "Slow" }, { text: "B" }, { text: "C" }]),
+      /stopped answering/);
+    assert.ok(Date.now() - started < 2000);
+    assert.equal(hang.requests.length, 2, "nothing sent after the timeout");
+  } finally { await hang.close(); }
+  const refused = hy.provider({ url: "http://127.0.0.1:" + (await unusedPort()) + "/v1", model: HY });
+  await assert.rejects(refused([{ text: "A" }, { text: "B" }]), /stopped answering/);
 
   const lazy = hy.provider();
   process.env.NA_HOOK_MT_URL = "http://127.0.0.1:" + (await unusedPort()) + "/v1";

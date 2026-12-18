@@ -32,7 +32,7 @@ function request(method, url, body, timeoutMs) {
       res.on("end", () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString("utf8") }));
       res.on("error", reject);
     });
-    req.setTimeout(timeoutMs, () => req.destroy(new Error("Hy-MT request timed out after " + timeoutMs / 1000 + " s (" + url + ")")));
+    req.setTimeout(timeoutMs, () => req.destroy(Object.assign(new Error("Hy-MT request timed out after " + timeoutMs / 1000 + " s (" + url + ")"), { code: "ETIMEDOUT" })));
     req.on("error", reject);
     req.end(data);
   });
@@ -88,7 +88,8 @@ function cleanOutput(value, source) {
   const label = /^(?:translation|translated text|vietnamese|bản dịch)\s*:\s*/i;
   if (label.test(out) && !label.test(src)) out = out.replace(label, "").trim();
   for (const [open, close] of QUOTES) {
-    if (out.length >= 2 && out.startsWith(open) && out.endsWith(close) && !src.startsWith(open)) {
+    const inner = out.slice(open.length, -close.length);
+    if (out.length >= 2 && out.startsWith(open) && out.endsWith(close) && !src.includes(open) && !inner.includes(open) && !inner.includes(close)) {
       out = out.slice(open.length, -close.length).trim();
       break;
     }
@@ -115,7 +116,9 @@ async function translateText(server, req, options) {
 }
 
 // translate(requests: [{text, terms}]) -> [{value} | {error}], one request at a time.
-function provider(server) {
+// A dead or hung server aborts the whole batch at once instead of costing a timeout per row.
+const CONNECTION_ERRORS = new Set(["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE", "EHOSTUNREACH"]);
+function provider(server, { timeoutMs } = {}) {
   let resolving = server ? Promise.resolve(server) : null;
   return async function translate(requests) {
     resolving ||= resolveServer();
@@ -124,8 +127,11 @@ function provider(server) {
     catch (err) { resolving = null; throw err; }
     const results = [];
     for (const req of requests) {
-      try { results.push({ value: await translateText(target, req) }); }
-      catch (err) { results.push({ error: err.message }); }
+      try { results.push({ value: await translateText(target, req, timeoutMs ? { timeoutMs } : undefined) }); }
+      catch (err) {
+        if (CONNECTION_ERRORS.has(err.code)) throw new Error("Hy-MT server stopped answering at " + target.url + ": " + err.message + ". Restart it, then run again (translation_machine {check:true} to test).");
+        results.push({ error: err.message });
+      }
     }
     return results;
   };

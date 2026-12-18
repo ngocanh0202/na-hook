@@ -83,6 +83,17 @@ for (const multipart of [false,true]) {
     assert.equal(full.next_offset,null);
     assert.equal((await bulk({all:true,save:true,limit:1})).scanned,2);
     await assert.rejects(bulk({all:"false"}),/boolean/);
+    // Review fix: Vietnamese may reorder placeholders.
+    mergeSourceEntries(project,"order",[{value:"{1}'s sword {0}",locator:"0"}],file);
+    const reordered = await machine(project,{source:"order"},reqs=>reqs.map(()=>({value:"⟦2⟧ kiếm của ⟦1⟧"})));
+    assert.deepEqual(reordered.errors,[]);
+    assert.equal(reordered.drafts[0].value,"{0} kiếm của {1}");
+    // Review fix: MCP all-mode stops on a time budget and hands back next_offset.
+    const budget = await machine(project,{source:"bulk",all:true,limit:1},reqs=>reqs.map(()=>({value:"Bắt đầu"})),{budgetMs:0});
+    assert.equal(budget.batches,1);
+    assert.equal(budget.stopped_for_time,true);
+    assert.notEqual(budget.next_offset,null);
+    assert.equal(require("../src/translation/machine-translation").hasFailures(budget),false);
     mergeSourceEntries(project,"wrong",[{value:"Wrong length",locator:"0"}],file);
     await assert.rejects(machine(project,{source:"wrong"},()=>[]),/Invalid Hy-MT response/);
     // Old Argos drafts still reach the agent.

@@ -235,7 +235,7 @@ const TOOLS = [
     "Validate a translations.json: placeholder mismatches ({0}, %s ...) are ERRORS (they can crash the game), markup tags/newlines and length blow-ups are warnings; also reports progress. Run after every translation batch and before translate_inject.",
     { translation_file: { type: "string" } }, ["translation_file"]),
   T("translation_machine",
-    "Project only. Preview offline English to Vietnamese drafts from Hy-MT, run by a local server on this machine (Ollama, LM Studio or llama.cpp), for untranslated entries. Run check:true first; if no server is found, ask the user, then mt_setup. Set all=true to scan all matching entries, with limit as page size and only samples in the summary. Otherwise limit caps a single batch. Set save=true to write valid drafts without approving them. Review skipped, errors and write.conflicts even after a partial save. Use translation_batch only=machine_drafts for AI editing.",
+    "Project only. Preview offline English to Vietnamese drafts from Hy-MT, run by a local server on this machine (Ollama, LM Studio or llama.cpp), for untranslated entries. Run check:true first; if no server is found, ask the user, then mt_setup. Set all=true to scan all matching entries, with limit as page size (default 50 here) and only samples in the summary; over MCP it stops after about 90 s with stopped_for_time:true and next_offset: call again with offset=next_offset until next_offset is null. Otherwise limit caps a single batch. Set save=true to write valid drafts without approving them. Review skipped, errors and write.conflicts even after a partial save. Use translation_batch only=machine_drafts for AI editing.",
     { all: { type: "boolean", default: false }, save: { type: "boolean", default: false }, limit: { type: "integer", minimum: 1, maximum: 500, description: "Default 50, or 500 per page with all=true" },
       offset: { type: "integer", minimum: 0 }, source: { type: "string" }, query: { type: "string" },
       check: { type: "boolean", description: "Only test the Hy-MT server: translate 3 samples, report speed and advice, write nothing. Use alone." } }),
@@ -534,7 +534,9 @@ async function handleTool(app, name, args){
       }
       if (args.save !== undefined && typeof args.save !== "boolean") throw new Error("save must be boolean");
       const { machine, hasFailures } = require("../translation/machine-translation");
-      const data = await machine(app.requireProject(), args);
+      // An MCP call must return before the client's timeout: all=true pages for about 90 s, then hands back next_offset.
+      const budget = args.all ? { budgetMs: 90000 } : {};
+      const data = await machine(app.requireProject(), args.all && args.limit === undefined ? { ...args, limit: 50 } : args, undefined, budget);
       return { data, ok: !hasFailures(data) };
     }
     case "mt_setup": {
@@ -554,7 +556,7 @@ async function handleTool(app, name, args){
       }
       if (!setup.consentAllowed()) throw new Error("Installing is turned off (NA_HOOK_NO_AUTOINSTALL is set). " + plan.manual);
       const child = require("node:child_process").spawn(process.execPath,
-        [path.resolve(__dirname, "../../bin/na-hook.js"), "mt", "setup", "--job", "--model", model],
+        [path.resolve(__dirname, "../../bin/na-hook.js"), "mt", "setup", "--yes", "--job", "--model", model],
         { detached: true, stdio: "ignore", windowsHide: true });
       child.on("error", () => {});
       setup.writeStatus(undefined, { state: "running", pid: child.pid, model, step: "starting", started: new Date().toISOString() });

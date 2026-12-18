@@ -1466,7 +1466,10 @@ async function mtSetupCommand(argv){
   if(opts.positional.length) throw new Error(usage);
   const setup=require("../translation/mt-setup");
   const model=opts.model||setup.DEFAULT_MODEL;
-  if(opts.job) return mtSetupJob(setup,model);
+  if(opts.job){
+    if(!opts.yes) throw new Error("--job runs the install: it needs --yes, given only after the user agreed.");
+    return mtSetupJob(setup,model);
+  }
   const plan=await setup.planSetup({model});
   if(opts.status){ console.log(JSON.stringify({plan,job:setup.readStatus()},null,2)); return 0; }
   console.log(JSON.stringify(plan,null,2));
@@ -1499,6 +1502,8 @@ async function mtSetupJob(setup,model){
     else if(line==="check") save({step:"check"});
   };
   save({});
+  // Heartbeat: readStatus treats a "running" job that stops touching its status as stopped.
+  const beat=setInterval(()=>{ try{ const now=new Date(); fs.utimesSync(paths.json,now,now); }catch{} },60000);
   try{
     const plan=await setup.planSetup({model});
     if(plan.state==="manual") throw new Error(plan.manual);
@@ -1511,7 +1516,7 @@ async function mtSetupJob(setup,model){
     log(String(err.message||err));
     save({state:"failed",finished:new Date().toISOString(),error:String(err.message||err)});
     return 1;
-  }
+  }finally{ clearInterval(beat); }
 }
 
 function main(argv){

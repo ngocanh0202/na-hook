@@ -37,6 +37,7 @@ const noServer = () => Promise.reject(new Error("No Hy-MT server found"));
     assert.match(manual.reason, /No Hy-MT server found/);
 
     await assert.rejects(setup.planSetup({ model: "bad; rm -rf", resolve: noServer }), /model/);
+    await assert.rejects(setup.planSetup({ model: "--insecure", resolve: noServer }), /model/);
 
     // Runner: failure stops at the failing step and keeps the output tail.
     const ran = [];
@@ -90,6 +91,12 @@ const noServer = () => Promise.reject(new Error("No Hy-MT server found"));
     const stale = setup.readStatus(home);
     assert.equal(stale.state, "failed");
     assert.equal(stale.error, "setup stopped");
+    // Review fix: a reused pid cannot keep an abandoned job "running" forever.
+    setup.writeStatus(home, { state: "running", pid: process.pid, step: "pull" });
+    const old = new Date(Date.now() - 20 * 60 * 1000);
+    fs.utimesSync(paths.json, old, old);
+    assert.equal(setup.readStatus(home).state, "failed");
+    assert.match(setup.readStatus(home).error, /stopped responding/);
     fs.writeFileSync(paths.log, "x".repeat(5000) + "last line");
     assert.ok(setup.readStatus(home).log_tail.endsWith("last line"));
     assert.ok(setup.readStatus(home).log_tail.length <= 2000);
@@ -117,6 +124,9 @@ const noServer = () => Promise.reject(new Error("No Hy-MT server found"));
     assert.equal(blocked.status, 1);
     assert.match(blocked.stderr, statusJson.plan.state === "setup" ? /NA_HOOK_NO_AUTOINSTALL/ : /ollama\.com\/download/);
     assert.match(cli(["--model", "a b", "--status"]).stderr, /model/);
+    const hiddenJob = cli(["--job"], { NA_HOOK_NO_AUTOINSTALL: "1" });
+    assert.equal(hiddenJob.status, 1);
+    assert.match(hiddenJob.stderr, /--yes/);
     assert.equal(setup.readStatus(home), null, "no job was started");
 
     const mcp = (args, extra = {}) => {

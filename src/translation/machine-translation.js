@@ -68,7 +68,8 @@ async function page(project, options, translate, expectedRevision) {
       continue;
     }
     if (value === row.key) { skip("unchanged"); continue; }
-    if (JSON.stringify(value.match(token)) !== JSON.stringify(row.key.match(token))) {
+    const sorted = text => JSON.stringify((text.match(token) || []).sort());
+    if (sorted(value) !== sorted(row.key)) {
       errors.push({ id: row.id, error: "Protected tokens changed" });
       continue;
     }
@@ -90,7 +91,9 @@ async function page(project, options, translate, expectedRevision) {
   return report;
 }
 
-async function machine(project, options = {}, provider) {
+// budgetMs (MCP): stop paging once it is spent and hand back next_offset, so a call returns in time.
+async function machine(project, options = {}, provider, { budgetMs } = {}) {
+  const startedAt = Date.now();
   const { all = false, ...filters } = options;
   if (typeof all !== "boolean") throw new Error("all must be boolean");
   const translate = provider || require("./hy-mt").provider();
@@ -137,6 +140,10 @@ async function machine(project, options = {}, provider) {
       if (summary.conflict_count || summary.revision !== part.revision + Number(part.saved > 0)) {
         summary.stopped = true;
         summary.next_offset = null;
+        break;
+      }
+      if (budgetMs != null && summary.next_offset != null && Date.now() - startedAt >= budgetMs) {
+        summary.stopped_for_time = true;
         break;
       }
     } while (summary.next_offset != null);
