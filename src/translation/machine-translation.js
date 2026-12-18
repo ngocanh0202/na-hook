@@ -145,9 +145,57 @@ async function machine(project, options = {}, provider) {
   }
 }
 
+const CHECK_SAMPLES = [
+  "Start game",
+  "<b>Start</b> the game with {0} coins",
+  "The merchant closes his shop when night falls, so come back tomorrow morning.",
+];
+const SETUP_ADVICE = "Run na-hook mt setup, or mt_setup over MCP, after asking the user.";
+
+// Translate a few fixed samples to show whether the server works and how fast. Writes nothing.
+async function check({ server } = {}) {
+  const hy = require("./hy-mt");
+  const base = { mode: "check", saved: 0, drafts: [] };
+  try { server = server || await hy.resolveServer(); }
+  catch (err) {
+    return { ...base, url: null, model: null, ok: false, samples: [], scanned: 0,
+      errors: [{ error: err.message }], advice: err.message + " " + SETUP_ADVICE };
+  }
+  const samples = [], errors = [];
+  let tokens = 0, seconds = 0, usage = true;
+  for (const source of CHECK_SAMPLES) {
+    const { text, tokens: kept } = protect(source);
+    const started = Date.now();
+    try {
+      const result = await hy.translateDetailed(server, { text, terms: [] });
+      const ms = Date.now() - started;
+      const value = restore(result.value, kept);
+      if (Number.isFinite(result.usage?.completion_tokens)) { tokens += result.usage.completion_tokens; seconds += ms / 1000; }
+      else usage = false;
+      if (value == null) {
+        samples.push({ source, value: result.value, ms, error: "Protected tokens changed" });
+        errors.push({ source, error: "Protected tokens changed" });
+      } else samples.push({ source, value, ms });
+    } catch (err) {
+      samples.push({ source, error: err.message, ms: Date.now() - started });
+      errors.push({ source, error: err.message });
+    }
+  }
+  const ok = errors.length === 0;
+  const report = { ...base, url: server.url, model: server.model, ok, samples, scanned: samples.length, errors };
+  if (usage && seconds > 0) report.tokens_per_second = Math.round(tokens / seconds * 10) / 10;
+  const slowest = Math.max(...samples.map(x => x.ms));
+  report.advice = ok
+    ? "Hy-MT works at " + server.url + " with " + server.model + "; the slowest sample took " + (slowest / 1000).toFixed(1) + " s" +
+      (report.tokens_per_second ? " (" + report.tokens_per_second + " tokens/s)" : "") + ". Machine drafts still need review."
+    : "The server answered but " + errors.length + " of " + samples.length + " samples failed (" + errors[0].error +
+      "). Try another Hy-MT build or quantization (for example Q8_0), or update the server.";
+  return report;
+}
+
 function hasFailures(report) {
   return Boolean(report.stopped || report.error_count || report.rejected_count || report.conflict_count ||
     report.errors?.length || report.write?.rejected.length || report.write?.conflicts.length);
 }
 
-module.exports = { machine, hasFailures, protect, restore };
+module.exports = { machine, check, hasFailures, protect, restore };

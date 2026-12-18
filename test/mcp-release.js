@@ -24,7 +24,7 @@ initProject(work, game, { exe: "Game.exe" });
 
 async function main() {
   const child = spawn(process.execPath, [path.resolve(__dirname, "../bin/na-hook.js"), "mcp"], {
-    env: { ...process.env, NA_HOOK_DIR: game, NA_HOOK_WORKDIR: work }, stdio: ["pipe", "pipe", "inherit"],
+    env: { ...process.env, NA_HOOK_DIR: game, NA_HOOK_WORKDIR: work, NA_HOOK_MT_URL: "http://127.0.0.1:1/v1" }, stdio: ["pipe", "pipe", "inherit"],
   });
   const lines = readline.createInterface({ input: child.stdout });
   const pending = new Map();
@@ -90,6 +90,16 @@ async function main() {
     assert.equal(full.scanned,0);
     const invalidAll = await call("tools/call", {name:"translation_machine",arguments:{all:"true"}});
     assert.equal(invalidAll.result.isError,true);
+    const checked = (await call("tools/call", {name:"translation_machine",arguments:{check:true}}, 20000)).result;
+    assert.equal(checked.isError, true);
+    const checkData = JSON.parse(checked.content[0].text);
+    assert.equal(checkData.mode, "check");
+    assert.equal(checkData.ok, false);
+    assert.match(checkData.advice, /mt setup/);
+    const badCheck = await call("tools/call", {name:"translation_machine",arguments:{check:"yes"}});
+    assert.match(badCheck.result.content[0].text, /check must be boolean/);
+    const mixedCheck = await call("tools/call", {name:"translation_machine",arguments:{check:true,save:true}});
+    assert.match(mixedCheck.result.content[0].text, /check cannot be combined/);
     const drafts = await tool("translation_batch",{only:"machine_drafts"});
     assert.equal(drafts.items.length,0);
     const batch = await tool("translation_batch", { limit: 50 });

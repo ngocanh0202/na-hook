@@ -1461,9 +1461,16 @@ async function releaseCommand(argv){
 function main(argv){
   if(argv[0]==="translate" && ["ai","machine"].includes(argv[1])){
     const mode=argv[1];
-    const opts=commandOptions(argv.slice(2),{switches:["save","help","drafts","all"],values:["project","limit","offset","source","query"]});
-    const usage="na-hook translate ai|machine [--project DIR] [--limit 1..500] [--offset N] [--source PATH] [--query TEXT] [--all (machine only)] [--save (machine only)] [--drafts (ai only)]";
+    const opts=commandOptions(argv.slice(2),{switches:["save","help","drafts","all","check"],values:["project","limit","offset","source","query"]});
+    const usage="na-hook translate ai|machine [--project DIR] [--limit 1..500] [--offset N] [--source PATH] [--query TEXT] [--all (machine only)] [--save (machine only)] [--drafts (ai only)]\n       na-hook translate machine --check   # test the local Hy-MT server, write nothing";
     if(opts.help){ console.log(usage); return 0; }
+    if(opts.check){
+      if(mode!=="machine" || opts.positional.length || opts.save || opts.all || opts.drafts) throw new Error(usage);
+      return require("../translation/machine-translation").check().then(result=>{
+        console.log(JSON.stringify(result,null,2));
+        return result.ok?0:1;
+      });
+    }
     if(opts.positional.length || opts.source?.length>1 || (mode==="ai" ? (opts.save || opts.all) : opts.drafts)) throw new Error(usage);
     const project=opts.project?projectFiles.readProject(path.resolve(opts.project)):new App().requireProject();
     const filters={limit:Number(opts.limit??(opts.all?500:50)),offset:Number(opts.offset??0),source:opts.source?.[0],query:opts.query};

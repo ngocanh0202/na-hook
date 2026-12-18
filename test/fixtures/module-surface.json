@@ -504,6 +504,7 @@
   "translation/machine-translation": {
     "type": "object",
     "keys": [
+      "check",
       "hasFailures",
       "machine",
       "protect",

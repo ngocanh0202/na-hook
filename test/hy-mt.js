@@ -119,5 +119,36 @@ const HY = "hf.co/tencent/Hy-MT3-1.8B-GGUF:Q4_K_M";
     assert.equal(seq.maxActive, 1);
   } finally { await seq.close(); }
 
+  // Check mode.
+  const { check } = require("../src/translation/machine-translation");
+  const good = await fakeServer({ models: [HY], chat: body => reply(body.messages[0].content.split("\n\n").pop().toUpperCase()) });
+  try {
+    process.env.NA_HOOK_MT_URL = good.url;
+    const report = await check();
+    assert.equal(report.ok, true, report.advice);
+    assert.equal(report.mode, "check");
+    assert.equal(report.url, good.url);
+    assert.equal(report.model, HY);
+    assert.equal(report.samples.length, 3);
+    for (const sample of report.samples) { assert.equal(typeof sample.value, "string"); assert.equal(typeof sample.ms, "number"); }
+    assert.ok(report.samples.some(x => x.source.includes("<b>") && x.value.includes("<b>") && x.value.includes("{0}")));
+    assert.equal(typeof report.tokens_per_second, "number");
+    assert.deepEqual([report.scanned, report.saved, report.drafts, report.errors], [3, 0, [], []]);
+  } finally { delete process.env.NA_HOOK_MT_URL; await good.close(); }
+  const broken = await fakeServer({ models: [HY], chat: () => reply("Mất hết ký hiệu") });
+  try {
+    process.env.NA_HOOK_MT_URL = broken.url;
+    const report = await check();
+    assert.equal(report.ok, false);
+    assert.equal(report.errors.length, 1);
+    assert.match(report.errors[0].error, /Protected tokens changed/);
+  } finally { delete process.env.NA_HOOK_MT_URL; await broken.close(); }
+  process.env.NA_HOOK_MT_URL = "http://127.0.0.1:" + (await unusedPort()) + "/v1";
+  const missing = await check();
+  delete process.env.NA_HOOK_MT_URL;
+  assert.equal(missing.ok, false);
+  assert.equal(missing.url, null);
+  assert.match(missing.advice, /mt setup/);
+
   console.log("Hy-MT client: server resolution, prompts, cleaning, errors and sequential provider passed");
 })().catch(err => { console.error(err); process.exitCode = 1; });

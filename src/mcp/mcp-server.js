@@ -237,7 +237,8 @@ const TOOLS = [
   T("translation_machine",
     "Project only. Preview offline Argos English to Vietnamese drafts for untranslated entries. Set all=true to scan all matching entries, with limit as page size and only samples in the summary. Otherwise limit caps a single batch. Set save=true to write valid drafts without approving them. Review skipped, errors and write.conflicts even after a partial save. Use translation_batch only=machine_drafts for AI editing.",
     { all: { type: "boolean", default: false }, save: { type: "boolean", default: false }, limit: { type: "integer", minimum: 1, maximum: 500, description: "Default 50, or 500 per page with all=true" },
-      offset: { type: "integer", minimum: 0 }, source: { type: "string" }, query: { type: "string" } }),
+      offset: { type: "integer", minimum: 0 }, source: { type: "string" }, query: { type: "string" },
+      check: { type: "boolean", description: "Only test the Hy-MT server: translate 3 samples, report speed and advice, write nothing. Use alone." } }),
   T("translation_batch",
     "Get the next batch of entries to translate as JSON: index, key, current value, required tags, source_fn, context (previous/next string), matching glossary terms and hints. Project batches include guide: the project's translation-guide.md (characters, address pairs, style); follow it and update it with translation_guide. Use with translation_apply; works even when your client cannot write files.",
     { translation_file: { type: "string" },
@@ -515,6 +516,15 @@ async function handleTool(app, name, args){
     case "validate_translations":
     case "translate_get_info": return captureText(() => app.cmd_validate(app._work(need("translation_file"))));
     case "translation_machine": {
+      if (args.check !== undefined) {
+        if (typeof args.check !== "boolean") throw new Error("check must be boolean");
+        if (Object.keys(args).length > 1) throw new Error("check cannot be combined with other options");
+        if (args.check) {
+          const data = await require("../translation/machine-translation").check();
+          return { data, ok: data.ok };
+        }
+        delete args.check;
+      }
       for (const key of Object.keys(args)) {
         if (!["save","all","limit","offset","source","query"].includes(key)) throw new Error("Unsupported translation_machine option: " + key);
       }
