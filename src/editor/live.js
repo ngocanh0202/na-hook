@@ -22,7 +22,7 @@ function createLive() {
     },
     patch(item, edit, revision) {
       const ref = item.id ? { id: item.id } : { key: item.key };
-      return { revision, entries: [{ ...ref, expected_value: item.value, ...edit }] };
+      return { ...(this.hook ? { hook: true } : {}), revision, entries: [{ ...ref, expected_value: item.value, ...edit }] };
     },
     check(result) {
       if (result.conflicts?.length) throw new Error("Mục đã thay đổi ở nơi khác. Bấm “Tải lại” để đối chiếu với bản nháp.");
@@ -40,6 +40,50 @@ else {
   const input = document.querySelector("#live-query");
   const form = document.querySelector("#live-search");
   panel.hidden = false;
+  const sources = document.querySelector("#live-sources[data-hook]");
+  if (sources) {
+    const button = document.createElement("button");
+    const status = document.createElement("span");
+    sources.append(button, status);
+    let generation = 0, timer, after = 0;
+    function stop(message = "") {
+      generation++;
+      clearTimeout(timer);
+      live.hook = false;
+      button.textContent = "Bật Hook";
+      status.textContent = message;
+    }
+    async function poll(id) {
+      try {
+        const response = await fetch("/live/events", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Na-Hook-Token": document.querySelector('meta[name="na-hook-token"]').content },
+          body: JSON.stringify({ after }),
+        });
+        if (!response.ok) throw Error();
+        const data = await response.json();
+        if (id !== generation) return;
+        for (const event of data.events) {
+          live.push(event.text);
+          after = event.id;
+        }
+        timer = setTimeout(() => poll(id), 750);
+      } catch {
+        if (id === generation) stop(" Đã mất phiên Hook.");
+      }
+    }
+    button.onclick = () => {
+      if (live.hook) return stop();
+      if (!window.confirm("Xác nhận đây là game offline và bạn muốn nạp lại bản dịch sau mỗi lần lưu?")) return;
+      live.hook = true;
+      button.textContent = "Tắt Hook";
+      status.textContent = " Đang theo dõi · Tự nạp lại khi lưu";
+      poll(++generation);
+    };
+    panel.addEventListener("live-stop", () => stop());
+    window.addEventListener("pagehide", () => stop());
+    stop();
+  }
   live.push = text => {
     if (!panel.open || !live.capture(text)) return;
     const button = document.createElement("button");

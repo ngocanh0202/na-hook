@@ -249,6 +249,8 @@
         const fresh = entryView(item);
         entry.replaceWith(fresh);
         fresh.querySelector(".row-status").textContent = result.warnings?.length ? result.warnings.join(" · ") : "Đã lưu";
+        if (result.reloaded !== undefined) fresh.querySelector(".row-status").textContent += result.reloaded
+          ? " · Đã nạp lại vào game." : " · Đã lưu trong project nhưng không nạp được vào game.";
         if (live && $("#live-game").textContent === "NIKKE") fresh.querySelector(".row-status").textContent += " · Thoát NIKKE và launcher rồi áp dụng lại bảng dịch.";
       } catch (error) {
         input.disabled = false;

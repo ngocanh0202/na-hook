@@ -42,7 +42,7 @@ async function jsonBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-async function startEditor(project) {
+async function startEditor(project, { liveHook } = {}) {
   const token = randomBytes(24).toString("hex");
   materializeEditor(project);
   const folder = resolveWithin(project.root, project.outputs.editor);
@@ -73,13 +73,15 @@ async function startEditor(project) {
         let body = fs.readFileSync(resolveWithin(project.root, path.join(folder, name)), "utf8");
         if (name === "index.html") body = body.replace("{{NA_HOOK_SESSION_TOKEN}}", token)
           .replace("<!-- live scripts -->", '<script src="/live.js" defer></script><script src="/ocr/tesseract.min.js" defer></script><script src="/ocr.js" defer></script>')
+          .replace('id="live-sources"', liveHook ? 'id="live-sources" data-hook' : 'id="live-sources"')
           .replace("<!-- live game -->", /nikke/i.test(project.game_root + "/" + project.selected_exe) ? "NIKKE" : "");
         res.writeHead(200, { "Content-Type": type });
         return res.end(body);
       }
       const live = route.pathname === "/live/search";
-      if (!live && route.pathname !== "/translations") return send(404, { error: "editor route not found" });
-      if (req.method === "GET") {
+      const events = liveHook && route.pathname === "/live/events";
+      if (!events && !live && route.pathname !== "/translations") return send(404, { error: "editor route not found" });
+      if (!events && req.method === "GET") {
         const query = { only: route.searchParams.get("only") || undefined, query: route.searchParams.get("q") || undefined };
         for (const key of ["offset", "limit"]) {
           if (route.searchParams.has(key)) query[key] = Number(route.searchParams.get(key));
@@ -87,13 +89,19 @@ async function startEditor(project) {
         if (live) Object.assign(query, { only: "all", live: true });
         return send(200, batchProjectTranslations(project, query));
       }
-      if (live || req.method !== "PATCH") return send(405, { error: "method not allowed" });
+      if (live || req.method !== (events ? "POST" : "PATCH")) return send(405, { error: "method not allowed" });
       if (req.headers.origin !== origin || req.headers["x-na-hook-token"] !== token ||
           !String(req.headers["content-type"] || "").startsWith("application/json")) {
         return send(403, { error: "editor session token or origin is invalid" });
       }
       const payload = await jsonBody(req);
-      return send(200, applyProjectTranslations(project, { entries: payload.entries, revision: payload.revision }));
+      if (events) return send(200, liveHook.events(payload.after));
+      const result = applyProjectTranslations(project, { entries: payload.entries, revision: payload.revision });
+      if (liveHook && payload.hook === true && result.applied && !result.conflicts.length && !result.rejected.length) {
+        try { await liveHook.reload(); result.reloaded = true; }
+        catch { result.reloaded = false; }
+      }
+      return send(200, result);
     } catch (error) {
       if (!res.headersSent) return send(400, { error: error.message });
       res.end();

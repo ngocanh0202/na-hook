@@ -208,6 +208,7 @@ class FridaCtrl{
     this.session=null; this.pid=null; this.target_name=null;
     // Two independent script slots so capturing keeps running while translations are injected.
     this.scripts={ capture:null, inject:null, mount:null };
+    this.liveEvents=[]; this.liveSequence=0;
     this._spawned=false; this.captures=[]; this.events=[]; this.tags={}; this._seen=new Set(); this.maxc=200000;
     this.misses=[]; this._missSeen=new Set(); this.injected=null;
     this._onMessage=this._onMessage.bind(this);
@@ -273,6 +274,10 @@ class FridaCtrl{
         if(p.type==="string"||p.type==="tags"){
           const t=p.text||"";
           if(p.type==="tags"&&Array.isArray(p.tags)&&p.tags.length) this.tags[t]=p.tags;
+          if(typeof t==="string" && t){
+            this.liveEvents.push({id:++this.liveSequence,text:t});
+            if(this.liveEvents.length>50) this.liveEvents.shift();
+          }
           if(this._seen.has(t)) return;
           if(this.captures.length>=this.maxc) return;
           this._seen.add(t); this.captures.push([Date.now()/1000,p.fn||"",t]);
@@ -292,13 +297,15 @@ class FridaCtrl{
   /** Load `js` into a slot ("capture" | "inject"), replacing only that slot's previous script. */
   async _loadJs(js, slot="capture"){
     if(!this.session) throw new Error("not attached. use /attach or /spawn first.");
+    const session=this.session;
     const old=this.scripts[slot];
     if(old){ try{ await old.unload(); }catch(e){} this.scripts[slot]=null; }
-    if(slot==="capture"){ this.captures=[]; this._seen=new Set(); this.tags={}; }
+    if(slot==="capture"){ this.liveEvents=[]; this.liveSequence=0; this.captures=[]; this._seen=new Set(); this.tags={}; }
     else if(slot==="inject"){ this.misses=[]; this._missSeen=new Set(); }
-    const s=await this.session.createScript(js);
+    const s=await session.createScript(js);
     connectMessage(s,this._onMessage);
     await s.load();
+    if(session!==this.session){ await s.unload(); throw Error("session changed"); }
     this.scripts[slot]=s;
   }
 
@@ -324,7 +331,7 @@ class FridaCtrl{
     font=normalizeFontSpec(font);
     const { js, count }=buildInjectScript(mapData, encMode, font);
     await this._loadJs(js,"inject");
-    this.injected={ file:filePath||null, count, enc:encMode };
+    this.injected={ file:filePath||null, count, enc:encMode, font };
     return count;
   }
 

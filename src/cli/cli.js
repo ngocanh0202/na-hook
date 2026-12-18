@@ -93,6 +93,7 @@ Available commands:
                                Standalone review page (entries embedded) for reviewers
   /project_captures [captures|untranslated|untranslated.txt]
                                Add runtime strings to the project translations
+  /editor                     Open project editor (optional Hook for verified offline sessions)
   /inject <tr.json> [utf8|utf16]  Validate + inject translations (capture keeps running)
   /translate <tr.json>         Same as /inject <file> utf8
   /untranslated [n]            Strings seen while injecting that have no translation
@@ -705,6 +706,14 @@ class App{
     console.log(dim("load a hook with /hook <target>, then /resume"));
     return pid;
   }
+  async cmd_editor(){
+    const project=this.requireProject();
+    await this.liveEditor?.close();
+    const liveHook=require("../editor/live-hook").createLiveHook(this);
+    this.liveEditor=await startEditor(project,{liveHook});
+    console.log(this.liveEditor.url);
+    if(!liveHook) console.log(dim("Chỉ OCR · chưa xác minh được phiên Hook offline."));
+  }
   /** /stop — end the target session (kills a spawned game, detaches otherwise) and close the helper. */
   async cmd_stop(){
     await this.fc.stop();
@@ -1122,7 +1131,7 @@ class App{
     if(!m){ return; }
     const name=(m[1]||"").toLowerCase(); let arg=(m[2]||"").trim();
     if(name==="quit"||name==="exit"){ this._quit=true; return; }
-    const H={scan:a=>this.cmd_scan(a),profile:a=>this.cmd_profile(a),info:()=>this.cmd_info(),files:a=>this.cmd_files(a),inventory:a=>this.cmd_inventory(a),pe:a=>this.cmd_pe(a),strings:a=>this.cmd_strings(a),attach:a=>this.cmd_attach(a),spawn:a=>this.cmd_spawn(a),resume:()=>this.cmd_resume(),stop:()=>this.cmd_stop(),detach:()=>this.cmd_detach(),modules:()=>this.cmd_modules(),hook:a=>this.cmd_hook(a),hook_exports:a=>this.cmd_hook_exports(a),list_hooks:()=>this.cmd_list_hooks(),translate:a=>this.cmd_translate(a),inject:a=>this.cmd_inject(a),export:a=>this.cmd_export(a),validate:a=>this.cmd_validate(a),untranslated:a=>this.cmd_untranslated(a),unreal_extract:a=>{ const t=splitArgs(a); const i=t.indexOf("--aes"); return this.unrealExtract({ aesKey:i>=0?t[i+1]:null }); },
+    const H={editor:()=>this.cmd_editor(),scan:a=>this.cmd_scan(a),profile:a=>this.cmd_profile(a),info:()=>this.cmd_info(),files:a=>this.cmd_files(a),inventory:a=>this.cmd_inventory(a),pe:a=>this.cmd_pe(a),strings:a=>this.cmd_strings(a),attach:a=>this.cmd_attach(a),spawn:a=>this.cmd_spawn(a),resume:()=>this.cmd_resume(),stop:()=>this.cmd_stop(),detach:()=>this.cmd_detach(),modules:()=>this.cmd_modules(),hook:a=>this.cmd_hook(a),hook_exports:a=>this.cmd_hook_exports(a),list_hooks:()=>this.cmd_list_hooks(),translate:a=>this.cmd_translate(a),inject:a=>this.cmd_inject(a),export:a=>this.cmd_export(a),validate:a=>this.cmd_validate(a),untranslated:a=>this.cmd_untranslated(a),unreal_extract:a=>{ const t=splitArgs(a); const i=t.indexOf("--aes"); return this.unrealExtract({ aesKey:i>=0?t[i+1]:null }); },
       unreal_import:a=>{ const t=splitArgs(a); return this.unrealImport({ culture:t[0]||"en", file:t[1]||"translations.json" }); },
       unreal_build:a=>{ const t=splitArgs(a); return this.unrealBuild({ culture:t[0]||"en", file:t[1]||"translations.json" }); },
       unreal_mount:a=>this.unrealMount({ pak:pathArg(a)||null }),fonts:a=>this.cmd_fonts(a),unity_extract:a=>this.unityExtract({ source:pathArg(a)||null }),native:a=>{ const t=splitArgs(a); const ie=t.indexOf("--exe"), it=t.indexOf("--tr"); return this.nativeBuild({ exe:ie>=0?t[ie+1]:null, file:it>=0?t[it+1]:"translations.json" }); },log:a=>this.cmd_log(a),import:a=>{ const t=splitArgs(a); const i=t.indexOf("--tr"); return this.importTranslations({ file:t.filter((x,k)=>x!=="--tr"&&k!==i+1)[0], translationFile:i>=0?t[i+1]:(this.project?undefined:"translations.json") }); },
@@ -1158,6 +1167,7 @@ class App{
       rl.prompt();
     }
     rl.close();
+    await this.liveEditor?.close();
     await this.fc.stop();
     console.log(dim("bye."));
   }
