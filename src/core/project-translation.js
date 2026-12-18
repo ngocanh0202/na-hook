@@ -219,7 +219,7 @@ function batchProjectTranslations(project, {
   const translator = new TranslateModule();
   const page = translator.batch(data, { offset, limit, only, query,
     sinceRevision: only === "update_delta" ? data.metadata?.update_revision ?? Infinity : undefined,
-    match: row => (!machineDrafts || (!row.source_missing && row.machine_provider === "argos-en-vi")) &&
+    match: row => (!machineDrafts || (!row.source_missing && Boolean(row.machine_provider))) &&
       (source == null || row.source_ref?.path === source) &&
       (locator == null || row.source_ref?.locator === locator) && (id == null || rowId(row) === id),
   });
@@ -291,7 +291,7 @@ function recordIndex(indexes, key, index) {
   indexes.set(key, indexes.has(key) ? -1 : index);
 }
 
-function applyProjectTranslations(project, { entries = [], glossary, revision, file } = {}, { argosDraft = false } = {}) {
+function applyProjectTranslations(project, { entries = [], glossary, revision, file } = {}, { machineDraft = false } = {}) {
   const filename = translationPath(project, file);
   if (!Array.isArray(entries)) throw new Error("translation entries must be an array");
   if (glossary != null && (!Array.isArray(glossary) || glossary.some(entry => typeof entry?.term !== "string" || !entry.term.trim()
@@ -379,7 +379,7 @@ function applyProjectTranslations(project, { entries = [], glossary, revision, f
       const before = JSON.stringify([row.value || "", row.status, row.review || null]);
       const valueChanged = value !== (row.value || "");
       if (valueChanged) {
-        if (argosDraft && value) row.machine_provider = "argos-en-vi";
+        if (machineDraft && value) row.machine_provider = "hy-mt";
         else delete row.machine_provider;
       }
       row.value = value;

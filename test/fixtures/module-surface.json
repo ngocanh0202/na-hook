@@ -505,7 +505,9 @@
     "type": "object",
     "keys": [
       "hasFailures",
-      "machine"
+      "machine",
+      "protect",
+      "restore"
     ]
   },
   "translation/proxy-import": {
