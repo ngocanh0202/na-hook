@@ -23,13 +23,18 @@ assert.rejects(Promise.resolve().then(() => run(["restore", ".", table])), /na-h
   fs.mkdirSync(game, { recursive: true });
   fs.mkdirSync(saus, { recursive: true });
   const catalog = path.join(saus, "catalog.ndb");
+  assert.throws(() => catalogState({ root, game_root: game }), /NIKKE catalog not found/);
   fs.writeFileSync(catalog, "catalog");
   const user = os.userInfo().username;
   const { execFileSync } = require("node:child_process");
   if (process.platform === "win32") execFileSync("icacls", [catalog, "/deny", user + ":R"], { stdio: "ignore" });
   else fs.chmodSync(catalog, 0);
   try {
-    if (process.platform === "win32" || process.getuid?.() !== 0) {
+    // Only where the deny really blocks reading (not as root or with a backup privilege).
+    let blocked = false;
+    try { fs.readFileSync(catalog); } catch (error) { blocked = error.code === "EPERM" || error.code === "EACCES"; }
+    if (!blocked) console.log("skip: this account can still read a denied file");
+    else {
       assert.throws(() => catalogState({ root, game_root: game }), error =>
         /cannot read the NIKKE catalog/.test(error.message) && /Administrator/.test(error.message) &&
         /nikke_restore/.test(error.message) && /icacls/.test(error.message) && error.message.includes(saus));
