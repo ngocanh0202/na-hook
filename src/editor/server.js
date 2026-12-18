@@ -60,15 +60,17 @@ async function startEditor(project) {
         res.writeHead(200, { "Content-Type": type });
         return res.end(body);
       }
-      if (route.pathname !== "/translations") return send(404, { error: "editor route not found" });
+      const live = route.pathname === "/live/search";
+      if (!live && route.pathname !== "/translations") return send(404, { error: "editor route not found" });
       if (req.method === "GET") {
         const query = { only: route.searchParams.get("only") || undefined, query: route.searchParams.get("q") || undefined };
         for (const key of ["offset", "limit"]) {
           if (route.searchParams.has(key)) query[key] = Number(route.searchParams.get(key));
         }
+        if (live) Object.assign(query, { only: "all", live: true });
         return send(200, batchProjectTranslations(project, query));
       }
-      if (req.method !== "PATCH") return send(405, { error: "method not allowed" });
+      if (live || req.method !== "PATCH") return send(405, { error: "method not allowed" });
       if (req.headers.origin !== origin || req.headers["x-na-hook-token"] !== token ||
           !String(req.headers["content-type"] || "").startsWith("application/json")) {
         return send(403, { error: "editor session token or origin is invalid" });

@@ -244,7 +244,9 @@ class TranslateModule {
       for (const m of v.errors.concat(v.warnings)) { const n = /^Entry (\d+)/.exec(m); if (n) flagged.add(+n[1]); }
     }
     const state = e => (e.review && e.review.state) || null;
-    const idx = [];
+    const normalize = text => String(text || "").normalize("NFC").trim().replace(/\s+/gu, " ").toLowerCase();
+    const needle = opts.live ? normalize(query) : "";
+    const exact = [], idx = [];
     list.forEach((e, i) => {
       if (opts.match && !opts.match(e)) return;
       if (opts.sinceRevision != null && !(e.source_revision === opts.sinceRevision)) return;
@@ -254,10 +256,16 @@ class TranslateModule {
       if (only === "unreviewed" && (!e.value || e.source_missing || state(e))) return;
       if (only === "changes_requested" && state(e) !== "changes_requested") return;
       if (only === "approved" && state(e) !== "approved") return;
-      if (query && String(e.key || "").toLowerCase().indexOf(query) < 0 && String(e.value || "").toLowerCase().indexOf(query) < 0) return;
+      if (opts.live) {
+        if (!needle) return;
+        const key = normalize(e.key), value = normalize(e.value);
+        if (key === needle || value === needle) return exact.push(i);
+        if (!key.includes(needle) && !value.includes(needle)) return;
+      } else if (query && String(e.key || "").toLowerCase().indexOf(query) < 0 && String(e.value || "").toLowerCase().indexOf(query) < 0) return;
       idx.push(i);
     });
-    const items = idx.slice(offset, offset + limit).map((i) => {
+    const ranked = exact.length ? exact.concat(idx) : idx;
+    const items = ranked.slice(offset, offset + limit).map((i) => {
       const e = list[i], key = e.key || "";
       const hint = [];
       if (key.length <= 24 && !/[.!?。]$/.test(key) && key.indexOf("\n") < 0) hint.push("short UI label: keep it short");
@@ -266,7 +274,7 @@ class TranslateModule {
         context: { prev: i > 0 ? list[i - 1].key : null, next: i + 1 < list.length ? list[i + 1].key : null },
         glossary: this._glossaryHits(key, glossary), hint: hint.join("; "), review: e.review || null };
     });
-    return { total: list.length, untranslated: list.filter((e) => !e.value).length, matched: idx.length, offset, items };
+    return { total: list.length, untranslated: list.filter((e) => !e.value).length, matched: ranked.length, offset, items };
   }
 
   /**

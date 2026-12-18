@@ -60,6 +60,10 @@ async function run() {
     const batch = await request(editor.url, "/translations?limit=1&only=all");
     assert.equal(batch.status, 200, batch.text);
     assert.equal(JSON.parse(batch.text).items.length, 1);
+    const live = await request(editor.url, "/live/search?q=" + encodeURIComponent("chào   MỪNG"));
+    assert.equal(live.status, 200);
+    assert.equal(JSON.parse(live.text).items[0].id, "id-b");
+    assert.equal((await request(editor.url, "/live/search", "PATCH")).status, 405);
     assert.equal(JSON.parse(batch.text).revision, 6);
     const payload = { revision: 6, entries: [{ id: "id-a", value: "Xin chào {0}" }] };
     assert.equal((await request(editor.url, "/translations", "PATCH", payload)).status, 403);

@@ -191,7 +191,7 @@ function rowIssues(translator, row, glossary) {
 }
 
 function batchProjectTranslations(project, {
-  offset = 0, limit = 50, only = "untranslated", query, file, source, locator, id, cursor, machineDrafts = false,
+  offset = 0, limit = 50, only = "untranslated", query, file, source, locator, id, cursor, machineDrafts = false, live = false,
 } = {}) {
   if (machineDrafts) only = "unreviewed";
   if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("offset must be a non-negative integer");
@@ -206,7 +206,7 @@ function batchProjectTranslations(project, {
   const multipart = multipartStore.openMultipart(filename, entry);
   const data = multipart ? { ...multipart.entry.header, strings: multipart.rows } : readTranslations(filename, entry);
   const revision = revisionOf(data);
-  const filters = digest(JSON.stringify([project.project_id, filename, only, query, source, locator, id, ...(machineDrafts ? [true] : [])]));
+  const filters = digest(JSON.stringify([project.project_id, filename, only, query, source, locator, id, ...(machineDrafts ? [true] : []), ...(live ? ["live"] : [])]));
   if (cursor) {
     let decoded;
     try { decoded = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")); }
@@ -217,7 +217,7 @@ function batchProjectTranslations(project, {
     offset = decoded.offset;
   }
   const translator = new TranslateModule();
-  const page = translator.batch(data, { offset, limit, only, query,
+  const page = translator.batch(data, { offset, limit, only, query, live,
     sinceRevision: only === "update_delta" ? data.metadata?.update_revision ?? Infinity : undefined,
     match: row => (!machineDrafts || (!row.source_missing && Boolean(row.machine_provider))) &&
       (source == null || row.source_ref?.path === source) &&
