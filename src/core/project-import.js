@@ -136,6 +136,38 @@ function planGuide(project, source) {
   return { status: "kept", current_hash: current.hash, old_hash: sha256(oldContent) };
 }
 
+/** NIKKE backups (story/nikke-backups/<hash>/catalog.ndb + sha256) the current project lacks. */
+function planBackups(project, source, result) {
+  if (!source.root) return [];
+  const from = path.join(source.root, "story", "nikke-backups");
+  if (!fs.existsSync(from)) return [];
+  const to = resolveWithin(project.root, path.join("story", "nikke-backups"));
+  const copies = [];
+  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const dir = path.join(from, entry.name);
+    const target = path.join(to, entry.name);
+    if (fs.existsSync(target)) continue;
+    let reason = null;
+    try {
+      const expected = fs.readFileSync(path.join(dir, "sha256"), "utf8").trim();
+      if (sha256(fs.readFileSync(path.join(dir, "catalog.ndb"))) !== expected) reason = "sha256 file does not match catalog.ndb (damaged backup)";
+    } catch (error) { reason = "unreadable backup: " + error.code; }
+    if (reason) { if (result.backups_skipped.length < CAP) result.backups_skipped.push({ hash: entry.name, reason }); continue; }
+    copies.push({ dir, target });
+  }
+  result.backups_copied = copies.length;
+  return copies;
+}
+
+function copyBackup({ dir, target }) {
+  const stage = target + ".na-hook-tmp";
+  fs.rmSync(stage, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.cpSync(dir, stage, { recursive: true });
+  fs.renameSync(stage, target);
+}
+
 /** project_import_from: preview by default; apply writes the current project once. */
 function importFromProject(project, from, { apply = false } = {}) {
   const source = readSource(project, from);
@@ -150,6 +182,7 @@ function importFromProject(project, from, { apply = false } = {}) {
   }
   const guide = planGuide(project, source);
   result.guide = guide.status;
+  const backups = planBackups(project, source, result);
   // Probe first so a preview never migrates or locks for long.
   const probe = readTranslations(file);
   const wouldChange = mergeRows(probe, source.data, { ...result, conflicts: [], rejected: [], conflicts_total: 0, rejected_total: 0 }) ||
@@ -173,7 +206,8 @@ function importFromProject(project, from, { apply = false } = {}) {
       result.applied = true;
     }
     if (apply && guide.status === "copied") { writeFileAtomic(guide.path, guide.content); result.applied = true; }
-    verdict(result, apply, rowsChanged || glossaryChanged || guide.status === "copied");
+    if (apply && backups.length) { backups.forEach(copyBackup); result.applied = true; }
+    verdict(result, apply, rowsChanged || glossaryChanged || guide.status === "copied" || backups.length > 0);
     result.translations_path = file;
     return result;
   });

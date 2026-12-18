@@ -102,4 +102,51 @@ assert.throws(() => readSource(current.project, path.join(tmp, "missing")), /not
 assert.equal(readSource(current.project, old.file).data.strings.length, 9);
 console.log("project import rows OK");
 
+// NIKKE backups and the delete verdict
+{
+  const { createHash } = require("node:crypto");
+  const hex = text => createHash("sha256").update(text).digest("hex");
+  const clean = makeProject("old-nikke", { metadata: { revision: 1 }, glossary: [], strings: [row("n1", "Confirm", "Xác nhận")] });
+  const backups = path.join(clean.root, "story", "nikke-backups");
+  const good = path.join(backups, hex("patched-1"));
+  fs.mkdirSync(good, { recursive: true });
+  fs.writeFileSync(path.join(good, "catalog.ndb"), "cat-1");
+  fs.writeFileSync(path.join(good, "sha256"), hex("cat-1") + "\n");
+  const target = makeProject("new-nikke", { metadata: { revision: 0 }, glossary: [], strings: [] });
+  const copiedTo = path.join(target.root, "story", "nikke-backups", hex("patched-1"));
+
+  const look = importFromProject(target.project, clean.root);
+  assert.equal(look.backups_copied, 1);
+  assert.ok(!fs.existsSync(copiedTo), "preview copies nothing");
+  assert.equal(look.old_project_deletable, false);
+  assert.match(look.keep_reasons.join(" "), /apply/);
+  const done = importFromProject(target.project, clean.root, { apply: true });
+  assert.equal(done.backups_copied, 1);
+  assert.equal(fs.readFileSync(path.join(copiedTo, "catalog.ndb"), "utf8"), "cat-1");
+  assert.equal(fs.readFileSync(path.join(copiedTo, "sha256"), "utf8").trim(), hex("cat-1"));
+  assert.equal(done.old_project_deletable, true, JSON.stringify(done.keep_reasons));
+  const twice = importFromProject(target.project, clean.root, { apply: true });
+  assert.equal(twice.backups_copied, 0);
+  assert.equal(twice.old_project_deletable, true);
+
+  const bad = path.join(backups, hex("patched-2"));
+  fs.mkdirSync(bad);
+  fs.writeFileSync(path.join(bad, "catalog.ndb"), "cat-2");
+  fs.writeFileSync(path.join(bad, "sha256"), hex("something else"));
+  const damaged = importFromProject(target.project, clean.root, { apply: true });
+  assert.equal(damaged.backups_skipped.length, 1);
+  assert.match(damaged.backups_skipped[0].reason, /sha256/);
+  assert.ok(!fs.existsSync(path.join(target.root, "story", "nikke-backups", hex("patched-2"))));
+  assert.equal(damaged.old_project_deletable, false);
+  assert.match(damaged.keep_reasons.join(" "), /backup/);
+
+  const elsewhere = path.join(tmp, "moved-game");
+  fs.mkdirSync(elsewhere);
+  const manifest = path.join(clean.root, "na-hook.project.json");
+  fs.writeFileSync(manifest, JSON.stringify({ ...JSON.parse(fs.readFileSync(manifest, "utf8")), game_root: elsewhere }));
+  assert.match(importFromProject(target.project, clean.root).warnings.join(" "), /game folder/);
+  console.log("project import NIKKE backups OK");
+}
+
+
 module.exports = { tmp, game, makeProject, row };
