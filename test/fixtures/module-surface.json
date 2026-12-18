@@ -488,6 +488,19 @@
       "msvcEnv"
     ]
   },
+  "translation/hy-mt": {
+    "type": "object",
+    "keys": [
+      "DEFAULT_PORTS",
+      "START_HINT",
+      "buildPrompt",
+      "cleanOutput",
+      "provider",
+      "resolveServer",
+      "translateDetailed",
+      "translateText"
+    ]
+  },
   "translation/machine-translation": {
     "type": "object",
     "keys": [
