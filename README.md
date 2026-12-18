@@ -108,7 +108,11 @@ na-hook project import-from 'D:\VietHoa\Ten Game cu'                  # xem trư
 na-hook project import-from 'D:\VietHoa\Ten Game cu' --apply          # chép bản dịch, duyệt, glossary, hướng dẫn dịch, bản sao lưu NIKKE
 ```
 
-Sau đó trích xuất lại (`project_extract`; NIKKE: `nikke extract` rồi `nikke import`). Chỉ xoá thư mục project cũ khi kết quả báo `old_project_deletable: true`. Qua agent: tool MCP `project_import_from`.
+Sau đó trích xuất lại (`project_extract`; NIKKE: `nikke extract` rồi `nikke import`). Chỉ xoá thư mục project cũ khi kết quả báo `old_project_deletable: true`; nếu không, `keep_reasons` nói còn gì chỉ nằm ở project cũ (xung đột, dòng hỏng placeholder, quyết định duyệt chưa chép, hướng dẫn dịch khác nhau, bản sao lưu NIKKE hỏng).
+
+Qua agent, chỉ cần nói *"chuyển project cũ ở `D:\VietHoa\Ten Game cu` sang project mới"*: agent nạp skill **project-upgrade**, dùng tool MCP `project_import_from`, hỏi bạn trước mọi thao tác ghi vào game (NIKKE: gỡ/cài lại bản vá) và **không tự xoá** project cũ.
+
+Với NIKKE, chạy import **trước** `nikke extract`: thư mục `story/nikke-backups` của project cũ là cách duy nhất gỡ bản vá đã cài từ nó, import sẽ chép sang. NIKKE có nhiều file dịch (`translations.json.parts/`) vì mỗi lần sửa ghi thêm phần mới; project mới import một lần chỉ giữ các phần đang dùng.
 
 Cài skill bằng tay vào một thư mục bất kỳ:
 
@@ -136,6 +140,7 @@ Agent nạp skill **điểm vào** rồi đi lần lượt các skill sau. Bộ 
 | 4 | `game-runtime-capture` | **Chỉ khi** bước 3 đã thử hết mà không có chữ **và bạn đồng ý**, hoặc bạn yêu cầu Frida; cũng dùng để thử bản dịch trong game | `frida_spawn`, `load_hook`, `translate_inject`, `native_build` | dịch, rồi 5 |
 | 5 | `game-translation-review-release` | Xem, sửa, duyệt bản dịch; dựng bản vá, đóng gói bộ cài | `translation_editor`, `release_prepare`, `release_package` | xong |
 | — | `game-nikke`, `game-reverse1999` | Skill riêng từng game (NIKKE PC, Reverse:1999 PC Global): trích xuất, thứ tự dịch, thử và phát hành. Skill chung trỏ tới khi nhận ra game | `na-hook nikke …`, `project_extract`, `proxy_*` | quay lại skill chung |
+| — | `project-upgrade` | Nâng cấp project tạo bằng bản na-hook cũ, chuyển bản dịch sang project mới, hỏi xoá project cũ | `project_init`, `project_import_from`, `project_extract` / `nikke_extract` | skill chung |
 
 **Hướng dẫn dịch:** `project init` tạo `translation-guide.md` trong thư mục dự án: bảng nhân vật, cặp xưng hô (ai gọi ai là gì, tự xưng là gì), giọng văn. Mỗi lô dịch đều kèm file này nên agent không quên; agent điền bảng từ tên người nói và **hỏi bạn** khi chưa rõ giới tính hay quan hệ, thay vì đoán. Bạn sửa file bằng trình soạn thảo bất kỳ.
 
