@@ -149,6 +149,8 @@ try {
     const nikke = read("game-nikke");
     assert.match(nikke, /na-hook nikke apply/);
     assert.match(nikke, /nikke restore/);
+    assert.match(nikke, /project_import_from[\s\S]*nikke_extract/, "NIKKE upgrade imports the old project before extracting");
+    assert.match(read("game-translation-workflow"), /project_import_from[\s\S]*old_project_deletable/, "workflow explains the project upgrade");
     assert.match(nikke, /cannot read the NIKKE catalog[\s\S]*Administrator/, "explains the #35 permission error and its recovery");
     const r1999 = read("game-reverse1999");
     assert.match(r1999, /json_language_en/);

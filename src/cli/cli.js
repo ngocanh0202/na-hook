@@ -1515,6 +1515,15 @@ function main(argv){
     console.log(JSON.stringify(updateProject(new App().requireProject(),options),null,2));
     return 0;
   }
+  if(argv[0]==="project" && argv[1]==="import-from"){
+    const opts=commandOptions(argv.slice(2),{switches:["apply","help"],values:["project"]});
+    const usage="na-hook project import-from <old project folder> [--project DIR] [--apply]";
+    if(opts.help){ console.log(usage); return 0; }
+    if(opts.positional.length!==1) throw new Error(usage);
+    const project=opts.project?projectFiles.readProject(path.resolve(opts.project)):new App().requireProject();
+    console.log(JSON.stringify(require("../core/project-import").importFromProject(project,path.resolve(opts.positional[0]),{apply:Boolean(opts.apply)}),null,2));
+    return 0;
+  }
   if(argv[0]==="project") return projectCommand(argv);
   if(argv[0]==="inventory") return inventoryCommand(argv.slice(1));
   if(argv[0]==="extract") return extractCommand(argv.slice(1));
@@ -1564,6 +1573,7 @@ function main(argv){
     console.log('  na-hook project status [--json] | na-hook inventory | na-hook extract');
     console.log('  na-hook nikke --help  # NIKKE PC locale commands');
     console.log('  na-hook proxy-import <project> [file] [--swap] [--apply]  # continue from an installed proxy Việt hóa');
+    console.log('  na-hook project import-from <old project> [--project DIR] [--apply]  # upgrade: move translations from an older project');
     console.log('  na-hook translate ai|machine --help  # AI work batch or offline Argos preview');
     console.log('  na-hook translate edit [--project <dir>] | translate review [--only unreviewed] | translate import <file>');
     console.log('  na-hook patch build [--require-approved] | na-hook skill export | na-hook package [--proxy <dll> | --game shadow|reverse1999|nikke|offline] [--require-approved]');
