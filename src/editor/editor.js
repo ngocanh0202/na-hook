@@ -10,6 +10,8 @@
   const previous = $("#previous"), next = $("#next"), page = $("#page"), notice = $("#notice"), summary = $("#summary");
   const embedded = document.getElementById("na-hook-data");
   const backend = embedded ? offlineBackend(JSON.parse(embedded.textContent)) : liveBackend();
+  const live = embedded ? null : window.naLive;
+  let liveMode = false;
   const dirty = new Set();
   let batch = null;
   let selectedFilter = "all";
@@ -26,20 +28,18 @@
       return data;
     }
     return {
-      load({ offset, only, q }) {
+      load({ offset, only, q, playing }) {
         const params = new URLSearchParams({ offset, limit: pageSize, only });
         if (q) params.set("q", q);
-        return fetchJson("/translations?" + params);
+        return fetchJson((playing ? "/live/search?" : "/translations?") + params);
       },
       async save(item, edit) {
-        const entry = { ...(item.id ? { id: item.id } : { key: item.key }), expected_value: item.value, ...edit };
+        const payload = live.patch(item, edit, batch.revision);
         const result = await fetchJson("/translations", {
           method: "PATCH", headers: { "Content-Type": "application/json", "X-Na-Hook-Token": token },
-          body: JSON.stringify({ revision: batch.revision, entries: [entry] }),
+          body: JSON.stringify(payload),
         });
-        if (result.conflicts?.length) throw new Error("Mục đã thay đổi ở nơi khác. Bấm “Tải lại” trước khi lưu.");
-        if (result.rejected?.length) throw new Error(result.rejected[0].errors.join(" · "));
-        if (!result.applied) throw new Error("Mục dịch không còn tồn tại.");
+        live.check(result);
         batch.revision = result.revision;
         return result;
       },
@@ -178,6 +178,7 @@
     const entry = el("article", "entry");
     const source = el("div");
     source.append(el("p", "original", item.key));
+    if (liveMode && item.id) source.append(el("p", "meta", item.id));
     const where = sourceLabel(item);
     if (where) source.append(el("p", "meta", where));
     if (item.tags?.length) source.append(el("p", "meta", "Giữ nguyên: " + item.tags.join("  ")));
@@ -195,6 +196,7 @@
     const target = el("div");
     const input = el("textarea", "value");
     input.setAttribute("aria-label", "Bản dịch");
+    input.defaultValue = item.value;
     input.value = item.value;
     input.disabled = Boolean(item.source_missing);
     const issues = el("ul", "issues");
@@ -247,6 +249,7 @@
         const fresh = entryView(item);
         entry.replaceWith(fresh);
         fresh.querySelector(".row-status").textContent = result.warnings?.length ? result.warnings.join(" · ") : "Đã lưu";
+        if (live && $("#live-game").textContent === "NIKKE") fresh.querySelector(".row-status").textContent += " · Thoát NIKKE và launcher rồi áp dụng lại bảng dịch.";
       } catch (error) {
         input.disabled = false;
         note.disabled = false;
@@ -280,16 +283,38 @@
     backend.load({ offset: batch?.offset || 0, only: selectedFilter, q: query }).then(showSummary, () => {});
   }
 
-  async function load(offset, desiredFilter = selectedFilter, desiredQuery = query) {
-    if (dirty.size && !window.confirm("Bỏ các thay đổi chưa lưu và tải trang mới?")) {
-      filter.value = selectedFilter;
-      search.value = query;
-      return;
-    }
+  async function load(offset, desiredFilter = selectedFilter, desiredQuery = query, playing = liveMode, compare = false) {
     notice.textContent = "";
     notice.className = "";
     try {
-      const data = await backend.load({ offset, only: desiredFilter, q: desiredQuery });
+      const read = () => backend.load({ offset, only: desiredFilter, q: desiredQuery, playing });
+      const data = live ? await live.latest(read) : await read();
+      if (!data || (playing && !$("#live").open)) return;
+      if (!compare && dirty.size && !window.confirm("Bỏ các thay đổi chưa lưu và tải trang mới?")) {
+        if (!liveMode) {
+          filter.value = selectedFilter;
+          search.value = query;
+        }
+        return;
+      }
+      if (compare && dirty.size) {
+        const drafts = $("#drafts");
+        for (const row of list.children) {
+          const field = row.querySelector(".value");
+          if (field.value !== field.defaultValue) {
+            const key = row.querySelector(".original").textContent;
+            drafts.append(el("p", null, "Bản nháp · " + key + "\n" + field.value));
+          }
+        }
+        const clear = el("button", null, "Xóa bản nháp đã đối chiếu");
+        clear.onclick = () => drafts.replaceChildren();
+        drafts.append(clear);
+      }
+      liveMode = playing;
+      if (live) {
+        filter.disabled = search.disabled = playing;
+        if (playing) notice.textContent = data.matched ? "Đang chơi · " + data.matched + " kết quả cho “" + desiredQuery + "”" : "Không khớp câu nào. Hãy sửa lời thoại rồi tìm lại.";
+      }
       batch = data;
       dirty.clear();
       selectedFilter = desiredFilter;
@@ -315,7 +340,19 @@
   });
   previous.addEventListener("click", () => load(Math.max(0, (batch?.offset || 0) - pageSize)));
   next.addEventListener("click", () => load(batch?.next_offset || pageSize));
-  $("#refresh").addEventListener("click", () => load(batch?.offset || 0));
+  $("#refresh").addEventListener("click", () => load(batch?.offset || 0, selectedFilter, query, liveMode, Boolean(live)));
+  if (live) {
+    $("#live-search").addEventListener("submit", event => {
+      event.preventDefault();
+      clearTimeout(searchTimer);
+      load(0, "all", $("#live-query").value.trim(), true);
+    });
+    const reset = () => {
+      if (liveMode) load(0, filter.value, search.value.trim(), false, true);
+    };
+    $("#live-reset").addEventListener("click", () => load(0, filter.value, search.value.trim(), false));
+    $("#live").addEventListener("live-stop", reset);
+  }
   window.addEventListener("beforeunload", event => { if (dirty.size) { event.preventDefault(); event.returnValue = ""; } });
   load(0);
 })();

@@ -58,7 +58,17 @@ textarea.note { min-height: 44px; font-size: .9rem; margin-top: 8px; }
   .labels { display: none; }
   .entry { grid-template-columns: 1fr; gap: 8px; }
 }
+#live { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin-bottom: 20px; }
+#live > summary { font-weight: 700; color: var(--accent); cursor: pointer; }
+#live-count { float: right; color: var(--muted); font-size: .85rem; }
+#live-history { max-height: 10rem; overflow: auto; margin: 10px 0; }
+#live-history:empty::before { content: "Chưa có câu nào. Bạn có thể nhập lời thoại để tìm."; color: var(--muted); }
+#live-history button { display: block; text-align: left; width: 100%; border-color: transparent; overflow-wrap: anywhere; }
+#live-history button:hover { background: var(--ok-bg); }
+#live .toolbar { margin: 0; }
+#drafts { overflow-wrap: anywhere; white-space: pre-wrap; color: var(--warn); }
 </style>
+<!-- live scripts -->
 <script src="/editor.js" defer></script>
 </head>
 <body>
@@ -72,6 +82,18 @@ textarea.note { min-height: 44px; font-size: .9rem; margin-top: 8px; }
       <p>Các thay đổi được lưu trong trình duyệt này. Xong thì bấm “Tải file kết quả” và gửi file .json cho người làm Việt hóa (họ chạy <code>na-hook translate import &lt;file&gt;</code>).</p>
     </div>
   </header>
+  <details id="live" hidden>
+    <summary>Đang chơi <span id="live-count">0 / 50</span></summary>
+    <span id="live-game" hidden><!-- live game --></span>
+    <div id="live-sources"></div>
+    <div id="live-history" aria-label="Hội thoại gần đây"></div>
+    <form id="live-search" class="toolbar">
+      <div class="grow"><input type="search" id="live-query" required placeholder="Nhập hoặc sửa lời thoại" aria-label="Lời thoại"></div>
+      <button class="primary">Tìm câu</button>
+      <button type="button" id="live-reset">Xem tất cả</button>
+    </form>
+  </details>
+  <div id="drafts"></div>
   <div class="toolbar">
     <label for="filter">Hiển thị <select id="filter">
       <option value="all">Tất cả</option>

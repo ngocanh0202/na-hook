@@ -7,7 +7,7 @@ const { randomBytes } = require("node:crypto");
 const { resolveWithin } = require("../core/project");
 const { batchProjectTranslations, applyProjectTranslations } = require("../core/project-translation");
 
-const ASSETS = { "/": ["index.html", "text/html; charset=utf-8"], "/editor.js": ["editor.js", "text/javascript; charset=utf-8"] };
+const ASSETS = { "/live.js": ["live.js", "text/javascript; charset=utf-8"], "/": ["index.html", "text/html; charset=utf-8"], "/editor.js": ["editor.js", "text/javascript; charset=utf-8"] };
 
 function materializeEditor(project) {
   const folder = resolveWithin(project.root, project.outputs.editor);
@@ -56,7 +56,9 @@ async function startEditor(project) {
       if (req.method === "GET" && asset) {
         const [name, type] = asset;
         let body = fs.readFileSync(resolveWithin(project.root, path.join(folder, name)), "utf8");
-        if (name === "index.html") body = body.replace("{{NA_HOOK_SESSION_TOKEN}}", token);
+        if (name === "index.html") body = body.replace("{{NA_HOOK_SESSION_TOKEN}}", token)
+          .replace("<!-- live scripts -->", '<script src="/live.js" defer></script>')
+          .replace("<!-- live game -->", /nikke/i.test(project.game_root + "/" + project.selected_exe) ? "NIKKE" : "");
         res.writeHead(200, { "Content-Type": type });
         return res.end(body);
       }
