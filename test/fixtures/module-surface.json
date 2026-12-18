@@ -488,11 +488,46 @@
       "msvcEnv"
     ]
   },
+  "translation/hy-mt": {
+    "type": "object",
+    "keys": [
+      "DEFAULT_PORTS",
+      "START_HINT",
+      "buildPrompt",
+      "cleanOutput",
+      "listModels",
+      "provider",
+      "resolveServer",
+      "translateDetailed",
+      "translateText"
+    ]
+  },
   "translation/machine-translation": {
     "type": "object",
     "keys": [
+      "check",
       "hasFailures",
-      "machine"
+      "machine",
+      "protect",
+      "restore"
+    ]
+  },
+  "translation/mt-setup": {
+    "type": "object",
+    "keys": [
+      "DEFAULT_MODEL",
+      "MODEL_RE",
+      "WINGET",
+      "consentAllowed",
+      "findOllama",
+      "hasWinget",
+      "manualText",
+      "ollamaUp",
+      "planSetup",
+      "readStatus",
+      "runSetup",
+      "statusPaths",
+      "writeStatus"
     ]
   },
   "translation/proxy-import": {

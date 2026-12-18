@@ -160,9 +160,12 @@ try {
     assert.ok(JSON.parse(run.stdout).guide.content.includes("## Xưng hô"));
   });
 
-  test("README lists 56 tools including translation_guide, the NIKKE tools, proxy_import and project_import_from", () => {
+  test("README lists 57 tools including translation_guide, the NIKKE tools, proxy_import, project_import_from and mt_setup", () => {
     const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
-    assert.ok(readme.includes("#### Tools (56)"));
+    assert.ok(readme.includes("#### Tools (57)"));
+    assert.ok(readme.includes("`mt_setup` {"));
+    assert.ok(!/argos/i.test(readme), "README no longer mentions Argos");
+    assert.ok(readme.includes("na-hook mt setup") && readme.includes("translate machine --check"));
     assert.ok(readme.includes("`translation_guide` {"));
     assert.ok(!/\b50 tools\b/.test(readme));
     for (const name of ["nikke_extract", "nikke_import", "nikke_apply", "nikke_restore", "proxy_import", "project_import_from"]) assert.ok(readme.includes("`" + name + "` {"), name);

@@ -49,7 +49,7 @@ iex (irm https://raw.githubusercontent.com/ngocanh0202/na-hook/main/install.ps1)
 
 (macOS/Linux: `curl -fsSL https://raw.githubusercontent.com/ngocanh0202/na-hook/main/install.sh | bash`)
 
-> `frida` là dependency nên tự được cài theo. Nếu thiếu, REPL sẽ **hỏi** trước khi cài (không tự cài khi chạy qua pipe/MCP; tắt hẳn bằng `NA_HOOK_NO_AUTOINSTALL=1`). Muốn bảng import trong `/pe`, thêm: `npm i -g pe-library`. Các phần cần thêm tuỳ engine: Python 3 (Ren'Py), Python + `pip install UnityPy` (Unity assets), `repak` (Unreal), Visual Studio C++ (DLL proxy), `pip install argostranslate` (dịch máy Argos).
+> `frida` là dependency nên tự được cài theo. Nếu thiếu, REPL sẽ **hỏi** trước khi cài (không tự cài khi chạy qua pipe/MCP; tắt hẳn bằng `NA_HOOK_NO_AUTOINSTALL=1`). Muốn bảng import trong `/pe`, thêm: `npm i -g pe-library`. Các phần cần thêm tuỳ engine: Python 3 (Ren'Py), Python + `pip install UnityPy` (Unity assets), `repak` (Unreal), Visual Studio C++ (DLL proxy), Ollama + model Hy-MT cho dịch máy offline (`na-hook mt setup` cài giúp).
 
 #### Cập nhật na-hook
 
@@ -149,7 +149,7 @@ Giữa bước 3/4 và bước 5 là vòng dịch của skill 1: `translation_ba
 **Chọn AI hay dịch máy:**
 
 - **AI trong phiên làm việc** (mặc định) phù hợp với hội thoại, tên riêng và xưng hô. Agent lấy ngữ cảnh qua `translation_batch`, dịch rồi lưu qua `translation_apply`.
-- **Dịch máy Argos** (offline, en → vi) nhanh hơn nhưng cần rà soát. Nói rõ với agent nếu muốn dùng, ví dụ "dịch máy toàn bộ rồi AI sửa lại". Cách cài và lệnh: [Dịch bằng AI hoặc dịch máy Argos](#dịch-bằng-ai-hoặc-dịch-máy-argos).
+- **Dịch máy Hy-MT** (offline, en → vi, chạy trên máy bạn) nhanh hơn nhưng cần rà soát. Nói rõ với agent nếu muốn dùng, ví dụ "dịch máy toàn bộ rồi AI sửa lại". Cách cài và lệnh: [Dịch bằng AI hoặc dịch máy Hy-MT](#dịch-bằng-ai-hoặc-dịch-máy-hy-mt).
 
 ### 5. Xem và sửa bản dịch
 
@@ -241,19 +241,37 @@ na-hook patch build                              # rồi: na-hook package
 - `na-hook skill export` in đường dẫn skill riêng của game để nạp lại trong phiên agent sau.
 - Agent (OpenCode, Codex, Claude Code…): `na-hook setup --project .` (chạy trong thư mục project) ghi cấu hình MCP cấp project (`.mcp.json`, `.vscode/mcp.json`, `.cursor/mcp.json`, `opencode.json`, `.codex/config.toml`, `.gemini/settings.json`) + skill. Hoặc đặt `NA_HOOK_WORKDIR` = đường dẫn project trong cấu hình MCP. Agent gọi `project_status` trước để xác nhận đúng game, rồi `game_profile`, `game_inventory`, `project_extract`.
 
-### Dịch bằng AI hoặc dịch máy Argos
+### Dịch bằng AI hoặc dịch máy Hy-MT
 
 - **AI trong phiên làm việc** phù hợp với hội thoại, tên riêng và xưng hô. Agent lấy ngữ cảnh qua `translation_batch`, dịch rồi lưu qua `translation_apply`. Lệnh `translate ai` dưới đây chỉ xuất lô JSON cho agent, không tự gọi dịch vụ AI.
-- **Dịch máy Argos** dùng mô hình en → vi cài trên máy. Cài `python -m pip install argostranslate` và mô hình Anh → Việt trước. Đặt `NA_HOOK_PYTHON` nếu cần chọn Python. Không cần khóa API. Bản dịch máy cần được rà soát trước khi phát hành.
+- **Dịch máy Hy-MT** dùng mô hình dịch Hy-MT 1.8B của Tencent, chạy bằng một server cục bộ trên máy bạn (Ollama, LM Studio hoặc llama.cpp). Không gửi gì ra ngoài, không cần khóa API. Bản dịch máy cần được rà soát trước khi phát hành.
+
+**Cài một lần:**
+
+```powershell
+na-hook mt setup          # xem kế hoạch, hỏi [y/N] rồi cài Ollama (winget) và tải model (khoảng 1,4 GB)
+na-hook mt setup --status # chỉ xem trạng thái, không cài gì
+na-hook translate machine --check   # dịch thử 3 câu, báo tốc độ và lời khuyên
+```
+
+`mt setup` không cài gì nếu bạn chưa đồng ý; đặt `NA_HOOK_NO_AUTOINSTALL=1` để tắt hẳn. Qua MCP, agent gọi `mt_setup {}` để xem kế hoạch, hỏi bạn, rồi mới gọi `mt_setup {confirm:true}`; việc cài chạy nền, agent theo dõi bằng `mt_setup {}`. Máy không có winget (macOS, Linux) thì cài tay:
+
+- Ollama: cài từ ollama.com, rồi `ollama pull hf.co/tencent/Hy-MT3-1.8B-GGUF:Q4_K_M`. Ollama tự chạy nền khi khởi động máy.
+- LM Studio: tìm `Hy-MT3-1.8B`, tải bản Q4_K_M, bật Local Server.
+- llama.cpp: `winget install llama.cpp`, rồi `llama serve -hf tencent/Hy-MT3-1.8B-GGUF:Q4_K_M` (bật mỗi lần dùng).
+
+na-hook tự tìm server ở `127.0.0.1` cổng 8080, 1234, 11434 và chọn model có tên chứa `hy-mt`. Đổi bằng `NA_HOOK_MT_URL` (chỉ địa chỉ trên máy này, ví dụ `http://127.0.0.1:8080/v1`) và `NA_HOOK_MT_MODEL`. Model 1.8B bản Q4_K_M chạy được trên GPU 4 GB (ví dụ GTX 1650 Ti); không có GPU vẫn chạy bằng CPU nhưng chậm hơn. Tốc độ thật trên máy bạn: xem `--check`.
 
 Trong MCP, dùng các công cụ sau khi mở dự án bằng `project_init`:
 
 | Công việc | Công cụ MCP | Tham số mẫu |
 |---|---|---|
 | AI lấy câu chưa dịch | `translation_batch` | `{"only":"untranslated","limit":20}` |
-| Argos dịch thử | `translation_machine` | `{"limit":20}` |
-| Argos dịch và lưu bản nháp | `translation_machine` | `{"limit":20,"save":true}` |
-| Argos dịch và lưu toàn bộ | `translation_machine` | `{"all":true,"save":true}` |
+| Kiểm tra server Hy-MT | `translation_machine` | `{"check":true}` |
+| Cài Ollama + Hy-MT (sau khi bạn đồng ý) | `mt_setup` | `{}` rồi `{"confirm":true}` |
+| Hy-MT dịch thử | `translation_machine` | `{"limit":20}` |
+| Hy-MT dịch và lưu bản nháp | `translation_machine` | `{"limit":20,"save":true}` |
+| Hy-MT dịch và lưu toàn bộ | `translation_machine` | `{"all":true,"save":true}` |
 | AI lấy bản nháp chưa duyệt | `translation_batch` | `{"only":"machine_drafts","limit":20}` |
 | AI lưu câu đã sửa | `translation_apply` | Dùng `revision` của lô và `entries` gồm `id`, `expected_value`, `value` |
 
@@ -275,7 +293,8 @@ Dùng `--query` để lọc văn bản, `--source` cho đường dẫn nguồn t
 
 - Mỗi lô lưu độc lập, nên chạy lại được sau khi bị gián đoạn. Dùng `next_offset` của kết quả cho `--offset` tiếp theo; gặp xung đột thì đọc lại lô. Nếu chương trình MCP giới hạn thời gian chờ, dùng CLI cho dự án lớn.
 - Chế độ máy bỏ qua dòng đã dịch, chữ in hoa toàn bộ, chữ Kirin và một số mã kỹ thuật. Chuyển các nhãn viết hoa như PLAY cho AI.
-- Dòng đã lưu có `machine_provider` là `argos-en-vi`, chưa được duyệt. Kiểm tra `errors`, `skipped`, `warnings` và `write.conflicts`: nếu một phần lô lỗi, các dòng hợp lệ vẫn có thể đã được lưu với `--save`.
+- Mỗi dòng gửi nguyên câu cho model; tag, placeholder, số và xuống dòng được giữ chỗ, thuật ngữ glossary được gửi kèm. Model làm mất hay lặp ký hiệu thì dòng đó báo lỗi "Protected tokens changed" và không được lưu.
+- Dòng đã lưu có `machine_provider` là `hy-mt`, chưa được duyệt (bản nháp dịch máy cũ từ na-hook bản trước vẫn hiện trong `machine_drafts`). Kiểm tra `errors`, `skipped`, `warnings` và `write.conflicts`: nếu một phần lô lỗi, các dòng hợp lệ vẫn có thể đã được lưu với `--save`.
 - Lệnh này không cài bản dịch vào game. Nếu đã mở MCP trước khi cập nhật na-hook, khởi động lại MCP server để có `translation_machine`.
 
 ---
@@ -482,12 +501,12 @@ OpenCode / MCP (không admin)
 - **Unity (Mono + IL2CPP)**: đọc thẳng TextAsset/MonoBehaviour bằng **UnityPy** để dịch trước khi chơi; chữ còn thiếu thì hook `Text` / `TMP_Text` / `TextMesh` / `TextElement` / `GUIContent` + `OnEnable` qua API `mono_*` / `il2cpp_*`
 - **Unreal (UE4 + UE5)**: tách `.locres` từ pak (repak) → `translations.json` → `.locres` đã dịch → patch pak trong thư mục làm việc → **mount ảo** (engine "thấy" pak trong `Content/Paks` nhưng file thật nằm ngoài)
 - **Lua / native**: `lua_tolstring`, `mono_string_new*`, GDI `*W`, export tùy ý
-- **Dịch**: `translations.json` (merge, không mất bản dịch cũ), template cho chuỗi động (`Score: %d` → `Score: 120`), glossary, validate (placeholder sai = lỗi), dịch theo lô cho AI (`translation_batch` / `translation_apply`), dịch máy offline Argos (`translation_machine`), CSV / PO
+- **Dịch**: `translations.json` (merge, không mất bản dịch cũ), template cho chuỗi động (`Score: %d` → `Score: 120`), glossary, validate (placeholder sai = lỗi), dịch theo lô cho AI (`translation_batch` / `translation_apply`), dịch máy offline Hy-MT (`translation_machine`, cài bằng `mt_setup`), CSV / PO
 - **Xem và duyệt**: trang sửa bản dịch cục bộ (`translation_editor` / `na-hook translate edit`), file review `.html` gửi người khác
 - **Áp bản dịch**: Frida (`translate_inject`, `na-hook play`) hoặc **runtime native** không cần Frida (`native_build`: launcher + DLL MinHook, nạp DLL từ thư mục làm việc vào tiến trình game)
 - **Bộ cài cho người chơi** (`release_prepare` / `release_package`): một file `.exe` chỉ để **cài bản dịch vào game** (chọn thư mục game → Cài đặt / Gỡ cài đặt), không dùng để mở game; kiểm tra đúng phiên bản game, sao lưu và khôi phục tệp gốc. Unity / Lua đi kèm DLL proxy (`proxy_template` → `proxy_build`) được chép cạnh exe game, tự nạp khi mở game bằng exe gốc
 - **Kiểm tra font** tiếng Việt (đọc `cmap` TTF/OTF/TTC; font đưa vào bản vá phải đủ 134 chữ cái tiếng Việt)
-- **MCP Server** (stdio, 56 tools) + **bộ skill** (có skill riêng cho NIKKE, Reverse:1999) + **plugin Claude Code**: Claude Code, Codex, Claude Desktop, VS Code, Cursor, opencode, Gemini CLI, Windsurf… điều khiển toàn bộ quy trình; skill bắt agent **trích xuất chữ từ file game trước**, Frida chỉ là phương án cuối
+- **MCP Server** (stdio, 57 tools) + **bộ skill** (có skill riêng cho NIKKE, Reverse:1999) + **plugin Claude Code**: Claude Code, Codex, Claude Desktop, VS Code, Cursor, opencode, Gemini CLI, Windsurf… điều khiển toàn bộ quy trình; skill bắt agent **trích xuất chữ từ file game trước**, Frida chỉ là phương án cuối
 - **Game inventory** (`game_inventory` MCP tool + `/inventory` REPL): quét game một lần → manifest toàn bộ file (ngoài game folder) → JSON giới hạn + lọc/paging trên snapshot đã cache
 
 ### Chạy CLI / REPL trực tiếp
@@ -507,7 +526,8 @@ na-hook --help                             # mọi lệnh
 | `na-hook mcp` | Chạy **MCP server** (stdio) cho AI agent |
 | `na-hook setup` / `mcp-config` / `skills install` | Kết nối AI agent (xem [Bắt đầu nhanh](#bắt-đầu-nhanh)) |
 | `na-hook project init / status / refresh` | Dự án Việt hóa (xem [Tạo dự án](#3-tạo-dự-án-cho-game)) |
-| `na-hook translate edit / review / import / ai / machine` | Sửa, duyệt, nhập bản dịch; xuất lô cho AI; dịch máy Argos |
+| `na-hook translate edit / review / import / ai / machine` | Sửa, duyệt, nhập bản dịch; xuất lô cho AI; dịch máy Hy-MT (`--check` để kiểm tra) |
+| `na-hook mt setup [--status] [--yes]` | Cài Ollama + model Hy-MT cho dịch máy offline (hỏi trước khi cài) |
 | `na-hook nikke …` | Lệnh riêng NIKKE PC (`na-hook nikke --help`) |
 
 Mở app sẽ tự `/scan` thư mục đó, in engine/arch/runtime, rồi vào REPL:
@@ -648,7 +668,7 @@ args = ["<đường-dẫn>/bin/na-hook-mcp.js"]
 
 **Hermes / client MCP khác**: mọi client hỗ trợ transport **stdio** đều dùng cùng cấu hình `command + args` ở trên.
 
-#### Tools (56)
+#### Tools (57)
 
 Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` để agent biết dừng lại.
 
@@ -684,7 +704,8 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 |---|---|
 | `translation_batch` {translation_file, limit?, offset?, only?, query?} | Lô entry (JSON) kèm ngữ cảnh câu trước/sau, tag bắt buộc, thuật ngữ glossary, gợi ý độ dài, trạng thái duyệt. `only`: `untranslated` (mặc định), `flagged` (lỗi/cảnh báo hoặc nguồn đổi/mất), `needs_review` (nguồn đã đổi), `unreviewed`, `changes_requested`, `approved`, `machine_drafts`, `all`; `query`: tìm chuỗi |
 | `translation_apply` {translation_file, entries, glossary?, revision?} | Ghi bản dịch vào file (client không ghi file được vẫn dùng được); entry sai placeholder bị **từ chối** và báo lại; glossary được lưu trong file và kiểm tra trên mọi entry. Không nhận quyết định duyệt |
-| `translation_machine` {all?, save?, limit?, offset?, source?, query?} | Dịch máy offline Argos Anh → Việt cho dòng chưa dịch (chỉ trong project). `save:true` lưu bản nháp, không duyệt |
+| `translation_machine` {all?, save?, limit?, offset?, source?, query?, check?} | Dịch máy offline Hy-MT Anh → Việt cho dòng chưa dịch (chỉ trong project). `save:true` lưu bản nháp, không duyệt; `check:true` chỉ kiểm tra server |
+| `mt_setup` {confirm?, model?} | Xem kế hoạch / trạng thái cài Ollama + Hy-MT; `confirm:true` (sau khi người dùng đồng ý) chạy cài nền |
 | `translation_guide` {content?, expected_hash?} | Đọc hoặc ghi `translation-guide.md` của dự án: bảng nhân vật (giới tính, vai trò), cặp xưng hô, giọng văn, nhân vật chờ người dùng xác nhận. Ghi cần `expected_hash` của lần đọc trước (sai → `GUIDE_CONFLICT`); tối đa 12 KiB. Mọi lô `translation_batch` của dự án đều trả kèm hướng dẫn này (trường `guide`) |
 | `translation_editor` {stop?} | Mở (hoặc dùng lại) trang sửa/duyệt cục bộ, trả URL `http://127.0.0.1:<port>/`. Trang tắt khi MCP server dừng; người dùng tự mở lại bằng `na-hook translate edit --project <dir>` |
 | `translation_review_export` {out_file?, only?, query?, translation_file?} | Xuất một file `.html` độc lập để người khác duyệt, không cần na-hook |
@@ -799,7 +820,7 @@ src/cli/
   cli.js                  # REPL + lệnh /..., play, project, package, setup (không bao giờ ghi vào thư mục game)
   agent-setup.js          # mcp-config / skills install: nhận diện agent, ghi JSON/TOML, gọi claude/codex CLI, copy skill
   autocomplete.js         # gợi ý + tab-complete lệnh REPL
-src/mcp/mcp-server.js     # MCP server (stdio, 56 tools)
+src/mcp/mcp-server.js     # MCP server (stdio, 57 tools)
 src/core/                 # phần dùng chung cho mọi game/engine
   detect.js, profile.js, routes.js  # nhận diện engine, hồ sơ game, hướng dịch theo engine
   project.js, project-translation.js, project-skill.js, project-update.js, project-extractor.js
@@ -836,12 +857,14 @@ src/release/              # đóng gói bản Việt hóa
   package-release.js      # manifest + biên dịch bộ cài .exe (csc)
   proxy-template.js, release.js, release-route.js  # mẫu DLL proxy (adapter/), bằng chứng thử nghiệm, xác minh DLL + phiên bản game
   game-installer.js       # bộ cài thử nghiệm có thể gỡ cho game
-src/translation/machine-translation.js  # dịch máy offline (Argos)
+src/translation/machine-translation.js  # dịch máy offline (Hy-MT)
+src/translation/hy-mt.js       # client server Hy-MT cục bộ
+src/translation/mt-setup.js    # cài Ollama + model Hy-MT
 src/editor/               # trang sửa + duyệt bản dịch (na-hook translate edit; cũng là giao diện của file review .html)
 src/py/                   # script Python (gọi lẫn nhau theo tên nên để chung một thư mục)
   unity_extract.py        # UnityPy: TextAsset / MonoBehaviour -> chuỗi cần dịch
   renpy_extract.py        # Ren'Py: đọc .rpyc / .rpa / .rpy (unpickler giới hạn, không chạy code game)
-  nikke_nkdb.py, nikke_patch.py, extract_story.py, game_payload.py, morimens_extract.py, argos_vi.py
+  nikke_nkdb.py, nikke_patch.py, extract_story.py, game_payload.py, morimens_extract.py
 src/skills/               # bộ skill cho agent: game-translation-workflow (điểm vào), game-discovery, game-text-extraction,
                           # game-runtime-capture, game-translation-review-release, na-hook-setup,
                           # game-nikke, game-reverse1999 (skill riêng từng game)
