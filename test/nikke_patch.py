@@ -81,6 +81,25 @@ class LocaleTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.invoke("restore")
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows ACLs")
+    @patch("nikke_patch.closed")
+    def test_switched_catalog_keeps_folder_permissions(self, closed):
+        # #35: a catalog staged in a 0o700 temp dir kept an owner-only ACL, so a non-admin
+        # process could not read it after an elevated apply or restore.
+        import subprocess
+        def acl(path):
+            out = subprocess.run(["icacls", str(path)], capture_output=True, text=True, check=True).stdout
+            return sorted(line.replace(str(path), "").strip() for line in out.splitlines()[:-1] if line.strip())
+        # Like a real install: the cache folder lets ordinary users read what it inherits.
+        subprocess.run(["icacls", str(self.cache), "/grant", "*S-1-5-32-545:(OI)(CI)(RX)"], capture_output=True, check=True)
+        sibling = self.cache / "sibling.bin"
+        sibling.write_bytes(b"x")
+        self.assertTrue(self.invoke("apply")["installed"])
+        self.assertEqual(acl(self.catalog), acl(sibling), "apply: inherited permissions")
+        self.invoke("restore")
+        self.assertEqual(acl(self.catalog), acl(sibling), "restore: inherited permissions")
+        self.assertEqual([p.name for p in self.cache.iterdir() if p.name not in ("raw", "catalog.ndb", "sibling.bin")], [], "no staging leftovers")
+
     @patch("nikke_patch.closed")
     def test_batch_one_switch(self, closed):
         result = self.invoke("apply", tables={"Locale_System": [self.edit], "Locale_Other": [["X","Hello","Xin chào"]]})

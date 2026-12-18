@@ -36,7 +36,18 @@ function cachePaths(project) {
 function catalogState(project) {
   const { catalog } = cachePaths(project);
   if (!fs.existsSync(catalog)) throw new Error("NIKKE catalog not found: " + catalog);
-  const catalog_sha256 = sha256(catalog);
+  let catalog_sha256;
+  try { catalog_sha256 = sha256(catalog); }
+  catch (error) {
+    if (error.code !== "EPERM" && error.code !== "EACCES") throw error;
+    // #35: na-hook 0.11.11 and earlier left catalog.ndb readable only by its owner; after an
+    // apply or restore run as Administrator, an ordinary process cannot open it.
+    const cache = path.dirname(catalog);
+    throw new Error("cannot read the NIKKE catalog (" + error.code + "): " + catalog + ". An earlier nikke_apply or nikke_restore " +
+      "run as Administrator by na-hook 0.11.11 or older left it readable by administrators only. Fix once, with NIKKE and its launcher closed: " +
+      "update na-hook, then run nikke_restore (na-hook nikke restore <project>) from an Administrator terminal; or reset the folder's " +
+      "permissions from an Administrator terminal: icacls \"" + cache + "\" /reset /T /C. Check and apply do not need Administrator.");
+  }
   return { catalog_sha256, patched: fs.existsSync(path.join(backupsDir(project), catalog_sha256)) };
 }
 

@@ -150,12 +150,16 @@ def prepare(cache, folder, tables):
 
 def switch(catalog, expected, replacement):
     # The new catalog is the last write. Existing raw files remain available for rollback.
-    with TemporaryDirectory(dir=catalog.parent) as directory:
-        stage = Path(directory) / "catalog.ndb"
+    # Stage next to the catalog, not in a TemporaryDirectory: since Python 3.12.4 that folder is
+    # owner-only on Windows and the file would keep that ACL, unreadable without elevation (#35).
+    stage = catalog.with_name(catalog.name + ".na-hook-tmp")
+    try:
         shutil.copyfile(replacement, stage)
         closed()
         require(digest(catalog) == expected, "Catalog changed during operation")
         os.replace(stage, catalog)
+    finally:
+        stage.unlink(missing_ok=True)
 
 
 def run(action, game, backups, tables=None):

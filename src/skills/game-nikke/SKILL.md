@@ -33,6 +33,8 @@ Requirements: Node 22.13+ (node:sqlite), Python 3.11+ with PyCryptodome.
 
 `nikke_restore {}` with NIKKE and its launcher closed undoes the last apply: one restore per apply, newest first (a batch apply is one restore). It refuses when the installed catalog was not produced by na-hook — after a game update the patched catalog is already replaced.
 
+- Check, apply and restore do not need Administrator. If a NIKKE tool says it `cannot read the NIKKE catalog` (EPERM), an earlier apply or restore was run as Administrator by na-hook 0.11.11 or older and left `catalog.ndb` readable by administrators only. Tell the user; with NIKKE and its launcher closed, they either run `na-hook nikke restore <project>` once from an Administrator terminal with the updated na-hook, or reset the folder permissions with the `icacls ... /reset /T /C` command the error prints. Then check again from the normal session. Do not ask them to keep running na-hook as Administrator.
+
 ## After a game update
 
 1. Ask the user what the game shows. English back means the update replaced the patched catalog (the Vietnamese is gone, nothing is broken). `nikke_restore` will refuse; that is expected.

@@ -13,6 +13,33 @@ assert.deepEqual(selected.held, { needs_review: 1, changes_requested: 1, untrans
 assert.deepEqual(editsFor([row], "Locale_MainScenario").edits, [], "no rows for a table is not an error any more");
 assert.rejects(Promise.resolve().then(() => run(["apply", ".", "../bad"])), /na-hook nikke/);
 assert.rejects(Promise.resolve().then(() => run(["restore", ".", table])), /na-hook nikke/);
+// #35: a catalog this process may not read gets an explanation and the recovery, not a bare EPERM.
+{
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+  const { catalogState } = require("../src/games/nikke/nikke");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nikke-acl-"));
+  const game = path.join(root, "NIKKE", "game");
+  const saus = path.join(root, "Unity", "com_proximabeta_NIKKE", "com.shiftup.patch", "saus");
+  fs.mkdirSync(game, { recursive: true });
+  fs.mkdirSync(saus, { recursive: true });
+  const catalog = path.join(saus, "catalog.ndb");
+  fs.writeFileSync(catalog, "catalog");
+  const user = os.userInfo().username;
+  const { execFileSync } = require("node:child_process");
+  if (process.platform === "win32") execFileSync("icacls", [catalog, "/deny", user + ":R"], { stdio: "ignore" });
+  else fs.chmodSync(catalog, 0);
+  try {
+    if (process.platform === "win32" || process.getuid?.() !== 0) {
+      assert.throws(() => catalogState({ root, game_root: game }), error =>
+        /cannot read the NIKKE catalog/.test(error.message) && /Administrator/.test(error.message) &&
+        /nikke_restore/.test(error.message) && /icacls/.test(error.message) && error.message.includes(saus));
+    }
+  } finally {
+    if (process.platform === "win32") execFileSync("icacls", [catalog, "/remove:d", user], { stdio: "ignore" });
+    else fs.chmodSync(catalog, 0o644);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
 console.log("NIKKE project selection OK");
 
 if (Number(process.versions.node.split(".")[0]) >= 22 && require("node:module").isBuiltin("node:sqlite")) {
