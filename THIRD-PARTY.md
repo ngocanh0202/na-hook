@@ -43,3 +43,8 @@ This file records what we depend on and why it is compatible with our MIT code.
 
 - **repak** (MIT/Apache-2.0, https://github.com/trumank/repak) — called for Unreal `.pak` unpack/pack when installed by the user.
 - **UnityPy** (MIT, https://github.com/K0lb3/UnityPy) — Python package used by `src/py/unity_extract.py` when installed by the user.
+
+## Live editor OCR
+
+- [Tesseract.js](https://github.com/naptha/tesseract.js) 6.0.1 and [Tesseract.js Core](https://github.com/naptha/tesseract.js-core) 6.0.0 use Apache-2.0.
+- The MIT-licensed npm packages @tesseract.js-data/eng and @tesseract.js-data/vie 1.0.0 provide the [Tesseract language models](https://github.com/tesseract-ocr/tessdata_best) (Apache-2.0). The editor serves the 4.0.0_best_int files locally.

@@ -7,7 +7,14 @@ const { randomBytes } = require("node:crypto");
 const { resolveWithin } = require("../core/project");
 const { batchProjectTranslations, applyProjectTranslations } = require("../core/project-translation");
 
-const ASSETS = { "/live.js": ["live.js", "text/javascript; charset=utf-8"], "/": ["index.html", "text/html; charset=utf-8"], "/editor.js": ["editor.js", "text/javascript; charset=utf-8"] };
+const OCR_ASSETS = {
+  "/ocr/tesseract.min.js": "tesseract.js/dist/tesseract.min.js",
+  "/ocr/worker.min.js": "tesseract.js/dist/worker.min.js",
+  "/ocr/tesseract-core-lstm.wasm.js": "tesseract.js-core/tesseract-core-lstm.wasm.js",
+  "/ocr/vie.traineddata.gz": "@tesseract.js-data/vie/4.0.0_best_int/vie.traineddata.gz",
+  "/ocr/eng.traineddata.gz": "@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz",
+};
+const ASSETS = { "/ocr.js": ["ocr.js", "text/javascript; charset=utf-8"], "/live.js": ["live.js", "text/javascript; charset=utf-8"], "/": ["index.html", "text/html; charset=utf-8"], "/editor.js": ["editor.js", "text/javascript; charset=utf-8"] };
 
 function materializeEditor(project) {
   const folder = resolveWithin(project.root, project.outputs.editor);
@@ -47,17 +54,25 @@ async function startEditor(project) {
     };
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; worker-src 'self'; media-src 'self' blob:; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'");
     try {
       if (!origin || req.headers.host !== new URL(origin).host) return send(403, { error: "invalid editor host" });
       const route = new URL(req.url, origin);
       if (route.origin !== origin) return send(403, { error: "invalid editor origin" });
+      if (req.method === "GET" && Object.hasOwnProperty.call(OCR_ASSETS, route.pathname)) {
+        if (route.pathname === "/ocr/worker.min.js") {
+          res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'");
+        }
+        const file = require.resolve(OCR_ASSETS[route.pathname]);
+        res.writeHead(200, { "Content-Type": file.endsWith(".js") ? "text/javascript" : "application/octet-stream" });
+        return fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
+      }
       const asset = Object.hasOwnProperty.call(ASSETS, route.pathname) && ASSETS[route.pathname];
       if (req.method === "GET" && asset) {
         const [name, type] = asset;
         let body = fs.readFileSync(resolveWithin(project.root, path.join(folder, name)), "utf8");
         if (name === "index.html") body = body.replace("{{NA_HOOK_SESSION_TOKEN}}", token)
-          .replace("<!-- live scripts -->", '<script src="/live.js" defer></script>')
+          .replace("<!-- live scripts -->", '<script src="/live.js" defer></script><script src="/ocr/tesseract.min.js" defer></script><script src="/ocr.js" defer></script>')
           .replace("<!-- live game -->", /nikke/i.test(project.game_root + "/" + project.selected_exe) ? "NIKKE" : "");
         res.writeHead(200, { "Content-Type": type });
         return res.end(body);

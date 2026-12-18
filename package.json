@@ -15,7 +15,11 @@
     "node": ">=16"
   },
   "dependencies": {
-    "frida": "^16.7.19"
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/vie": "1.0.0",
+    "frida": "^16.7.19",
+    "tesseract.js": "6.0.1",
+    "tesseract.js-core": "6.0.0"
   },
   "optionalDependencies": {
     "pe-library": "^2.0.3"
