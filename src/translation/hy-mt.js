@@ -131,4 +131,4 @@ function provider(server) {
   };
 }
 
-module.exports = { DEFAULT_PORTS, START_HINT, resolveServer, buildPrompt, cleanOutput, translateDetailed, translateText, provider };
+module.exports = { DEFAULT_PORTS, START_HINT, listModels, resolveServer, buildPrompt, cleanOutput, translateDetailed, translateText, provider };
