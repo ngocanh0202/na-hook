@@ -149,4 +149,89 @@ console.log("project import rows OK");
 }
 
 
+// ---- review fixes ----
+{
+  const reviewed = { state: "approved", at: "2026-02-02T00:00:00.000Z" };
+  const store = (strings, extra = {}) => ({ metadata: { revision: 1 }, glossary: [], strings, ...extra });
+  // C1: another spelling of the current project (8.3 short name, junction) is refused
+  const self = makeProject("self", store([row("s", "Hi", "Chào")]));
+  const alias = path.join(tmp, "alias-of-self");
+  fs.symlinkSync(self.root, alias, "junction");
+  assert.throws(() => importFromProject(self.project, alias), /current project/);
+  if (process.platform === "win32") {
+    const short = require("node:child_process").execFileSync("cmd", ["/d", "/s", "/c", `"for %I in ("${self.root}") do @echo %~sI"`], { encoding: "utf8", windowsVerbatimArguments: true }).trim();
+    if (short && short.toLowerCase() !== self.root.toLowerCase()) assert.throws(() => importFromProject(self.project, short), /current project/);
+  }
+  // C2: needs_review rows keep their previous translation
+  const oldNr = makeProject("old-nr", store([{ ...row("p", "Changed", ""), status: "needs_review", previous_translation: "Bản dịch cũ" },
+    { ...row("q", "Gone now", ""), status: "needs_review", previous_translation: "Đã mất" }]));
+  const curNr = makeProject("cur-nr", store([row("p", "Changed")]));
+  const nr = importFromProject(curNr.project, oldNr.root, { apply: true });
+  assert.equal(nr.needs_review, 1);
+  assert.equal(nr.added, 1);
+  const nrRow = readTranslations(curNr.file).strings.find(r => r.id === "p");
+  assert.deepEqual([nrRow.status, nrRow.previous_translation], ["needs_review", "Bản dịch cũ"]);
+  assert.equal(readTranslations(curNr.file).strings.find(r => r.id === "q").previous_translation, "Đã mất");
+  assert.equal(nr.old_project_deletable, true, JSON.stringify(nr.keep_reasons));
+  // C3: two different guides block deletion
+  const oldG = makeProject("old-g", store([]), { guide: "# Old guide with characters\n" });
+  const curG = makeProject("cur-g", store([]), { guide: "# New guide\n" });
+  const g = importFromProject(curG.project, oldG.root, { apply: true });
+  assert.equal(g.guide, "kept");
+  assert.equal(g.old_project_deletable, false);
+  assert.match(g.keep_reasons.join(" "), /translation-guide/);
+  // C4: the old translations.json inside a project counts as the whole project (backups too)
+  const { createHash } = require("node:crypto");
+  const hex = text => createHash("sha256").update(text).digest("hex");
+  const oldF = makeProject("old-file", store([row("k", "Key", "Khóa")]));
+  const bdir = path.join(oldF.root, "story", "nikke-backups", hex("p"));
+  fs.mkdirSync(bdir, { recursive: true });
+  fs.writeFileSync(path.join(bdir, "catalog.ndb"), "c");
+  fs.writeFileSync(path.join(bdir, "sha256"), hex("c"));
+  const curF = makeProject("cur-file", store([]));
+  const byFile = importFromProject(curF.project, oldF.file, { apply: true });
+  assert.equal(byFile.backups_copied, 1);
+  assert.equal(byFile.from, fs.realpathSync.native(oldF.root));
+  // I1: id matches win over text matches; text never fills a row this import marked
+  const oldI = makeProject("old-i1", store([row("x", "Hi", "Chào A"), row("b", "Hi", "Chào B"), row("c2", "Hello", "Chào C"), row("y", "Hey", "Ê")]));
+  const curI = makeProject("cur-i1", store([row("b", "Hi"), row("c2", "Hey")]));
+  const i1 = importFromProject(curI.project, oldI.root, { apply: true });
+  const rowsI = readTranslations(curI.file).strings;
+  assert.equal(rowsI.find(r => r.id === "b").value, "Chào B");
+  assert.equal(rowsI.find(r => r.id === "c2").value, "");
+  assert.equal(rowsI.find(r => r.id === "c2").previous_translation, "Chào C");
+  assert.equal(i1.conflicts_total, 0);
+  // I2: a conflict or rejection is resolved once the current row has its own review decision
+  const oldC = makeProject("old-c", store([row("c", "No", "Không"), row("e", "{0} gold", "vàng")]));
+  const curC = makeProject("cur-c", store([row("c", "No", "Chẳng"), row("e", "{0} gold", "{0} vàng")]));
+  const c1 = importFromProject(curC.project, oldC.root, { apply: true });
+  assert.equal(c1.conflicts_total, 2);
+  assert.equal(c1.rejected_total, 0, "a value already translated in the current project is not 'rejected'");
+  const dc = readTranslations(curC.file);
+  for (const r of dc.strings) r.review = reviewed;
+  fs.writeFileSync(curC.file, JSON.stringify(dc));
+  const c2 = importFromProject(curC.project, oldC.root, { apply: true });
+  assert.equal(c2.conflicts_total, 0);
+  assert.equal(c2.old_project_deletable, true, JSON.stringify(c2.keep_reasons));
+  // I3: duplicate ids in the current project fail the preview, not the apply
+  const oldD = makeProject("old-dup", store(Array.from({ length: 40 }, (_, i) => row("z" + i, "Z " + i, "Zê " + i))));
+  migrateStore(oldD.project, oldD.file, readTranslations, 8192);
+  const curD = makeProject("cur-dup", store([row("a", "A"), row("a", "A again")]));
+  assert.throws(() => importFromProject(curD.project, oldD.root), /duplicate/);
+  // I4: review decisions that could not be copied block deletion until the current row has one
+  const oldR = makeProject("old-r", store([row("o1", "Hi", "Chào", { review: reviewed })]));
+  const curR = makeProject("cur-r", store([row("n1", "Hi")]));
+  const r1 = importFromProject(curR.project, oldR.root, { apply: true });
+  assert.equal(r1.copied_by_text, 1);
+  assert.equal(r1.reviews_not_copied, 1);
+  assert.equal(r1.old_project_deletable, false);
+  const dr = readTranslations(curR.file);
+  dr.strings[0].review = reviewed;
+  fs.writeFileSync(curR.file, JSON.stringify(dr));
+  const r2 = importFromProject(curR.project, oldR.root, { apply: true });
+  assert.equal(r2.reviews_not_copied, 0);
+  assert.equal(r2.old_project_deletable, true, JSON.stringify(r2.keep_reasons));
+  console.log("project import review fixes OK");
+}
+
 module.exports = { tmp, game, makeProject, row };
