@@ -150,5 +150,10 @@ const HY = "hf.co/tencent/Hy-MT3-1.8B-GGUF:Q4_K_M";
   assert.equal(missing.url, null);
   assert.match(missing.advice, /mt setup/);
 
+  const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.name === "node_modules" ? [] :
+    e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]);
+  const argos = walk(path.dirname(path.dirname(require.resolve("../src/translation/hy-mt")))).filter(file => /argos/i.test(fs.readFileSync(file, "latin1")));
+  assert.deepEqual(argos, [], "no Argos left under src/");
+
   console.log("Hy-MT client: server resolution, prompts, cleaning, errors and sequential provider passed");
 })().catch(err => { console.error(err); process.exitCode = 1; });

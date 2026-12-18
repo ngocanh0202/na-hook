@@ -151,6 +151,8 @@ try {
     assert.match(nikke, /nikke restore/);
     assert.match(nikke, /project_import_from[\s\S]*nikke_extract/, "NIKKE upgrade imports the old project before extracting");
     assert.match(read("game-translation-workflow"), /project_import_from[\s\S]*old_project_deletable/, "workflow explains the project upgrade");
+    assert.match(read("game-translation-workflow"), /translation_machine \{check:\s*true\}[\s\S]*ask the user[\s\S]*mt_setup \{confirm:\s*true\}[\s\S]*mt_setup \{\}/i, "workflow checks Hy-MT and asks before mt_setup");
+    for (const name of fs.readdirSync(setup.SKILLS_DIR)) assert.ok(!/argos/i.test(read(name)), name + " no longer mentions Argos");
     const upgrade = read("project-upgrade");
     assert.match(upgrade, /^---\r?\nname: project-upgrade\r?\ndescription: "Use when/);
     for (const text of ["project_import_from", "old_project_deletable", "keep_reasons", "nikke_restore", "close NIKKE", "never delete"])
