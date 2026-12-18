@@ -23,6 +23,7 @@ assert.rejects(Promise.resolve().then(() => run(["restore", ".", table])), /na-h
   fs.mkdirSync(game, { recursive: true });
   fs.mkdirSync(saus, { recursive: true });
   const catalog = path.join(saus, "catalog.ndb");
+  assert.throws(() => catalogState({ root, game_root: game }), /NIKKE catalog not found/);
   fs.writeFileSync(catalog, "catalog");
   const user = os.userInfo().username;
   const { execFileSync } = require("node:child_process");

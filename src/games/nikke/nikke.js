@@ -35,10 +35,11 @@ function cachePaths(project) {
 /** The installed catalog's sha256, and whether na-hook produced it (a backup folder is named after it). */
 function catalogState(project) {
   const { catalog } = cachePaths(project);
-  if (!fs.existsSync(catalog)) throw new Error("NIKKE catalog not found: " + catalog);
   let catalog_sha256;
+  // No existsSync first: on Node 20 / Windows it reports false for a file this process may not read.
   try { catalog_sha256 = sha256(catalog); }
   catch (error) {
+    if (error.code === "ENOENT") throw new Error("NIKKE catalog not found: " + catalog);
     if (error.code !== "EPERM" && error.code !== "EACCES") throw error;
     // #35: na-hook 0.11.11 and earlier left catalog.ndb readable only by its owner; after an
     // apply or restore run as Administrator, an ordinary process cannot open it.
