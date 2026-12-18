@@ -241,6 +241,23 @@ na-hook patch build                              # rồi: na-hook package
 - `na-hook skill export` in đường dẫn skill riêng của game để nạp lại trong phiên agent sau.
 - Agent (OpenCode, Codex, Claude Code…): `na-hook setup --project .` (chạy trong thư mục project) ghi cấu hình MCP cấp project (`.mcp.json`, `.vscode/mcp.json`, `.cursor/mcp.json`, `opencode.json`, `.codex/config.toml`, `.gemini/settings.json`) + skill. Hoặc đặt `NA_HOOK_WORKDIR` = đường dẫn project trong cấu hình MCP. Agent gọi `project_status` trước để xác nhận đúng game, rồi `game_profile`, `game_inventory`, `project_extract`.
 
+### Sửa bản dịch khi đang chơi
+
+**OCR cho NIKKE, Reverse:1999 và các game khác**
+
+1. Chạy `na-hook translate edit --project 'D:\VietHoa\Nikke'` (thay đường dẫn bằng project của bạn). Mở URL cục bộ trong trình duyệt, mở **Đang chơi** rồi bấm **Chọn cửa sổ game**.
+2. Chỉ cấp quyền chia sẻ cửa sổ game. Kéo chuột khoanh vùng hội thoại trên ảnh xem trước, bấm **Bắt đầu OCR**. Trình duyệt đọc vùng này mỗi giây bằng bộ nhận dạng tiếng Việt và tiếng Anh trên máy. Ảnh không được lưu hoặc gửi ra ngoài máy.
+3. Chọn một trong 50 câu gần nhất để tìm theo nguyên văn hoặc bản dịch. Nếu OCR đọc sai hoặc bạn không muốn chia sẻ cửa sổ, nhập lời thoại rồi bấm **Tìm câu**. Kiểm tra ngữ cảnh và mã dòng trước khi sửa và bấm **Lưu**.
+4. Bấm **Dừng** để ngừng chia sẻ. Nếu đổi kích thước cửa sổ, chọn lại cửa sổ và khoanh lại vùng thoại.
+
+**Với NIKKE**, dùng OCR hoặc tìm tay, không kết nối Frida. Lưu chỉ cập nhật project. Thoát game và launcher trước khi [áp dụng lại bảng dịch NIKKE](#nikke-pc). OCR không can thiệp vào tiến trình game. Việc cài bản vá vẫn có rủi ro với game online.
+
+**Hook cho game offline**
+
+Trong phiên CLI đã kết nối Frida, đang bắt câu và đã nạp bản dịch của cùng project, chạy `/editor`. Mở URL được in ra, mở **Đang chơi**, bấm **Bật Hook** và xác nhận game offline. Bạn cần tự kiểm tra điều này vì editor không xác minh trạng thái mạng. Nếu không xác minh được phiên hoặc đường dẫn game đã chọn, hãy dùng OCR. Không dùng Frida với game online hay game có anti-cheat.
+
+Mỗi lần lưu thành công khi bật Hook, editor thử nạp lại bản dịch. Nếu nạp lỗi, thay đổi vẫn còn trong project. Câu hiện trên màn hình có thể chỉ cập nhật khi game hiển thị lại. Một số hook đã lọc câu trùng trước khi gửi tới editor nên lịch sử có thể thiếu lần lặp. Bấm **Tắt Hook** để dừng theo dõi và tự động nạp lại trong editor. Phiên Frida hiện có vẫn chạy.
+
 ### Dịch bằng AI hoặc dịch máy Hy-MT
 
 - **AI trong phiên làm việc** phù hợp với hội thoại, tên riêng và xưng hô. Agent lấy ngữ cảnh qua `translation_batch`, dịch rồi lưu qua `translation_apply`. Lệnh `translate ai` dưới đây chỉ xuất lô JSON cho agent, không tự gọi dịch vụ AI.
@@ -572,6 +589,7 @@ fg> /help
 | `/import <file> [--tr tr.json]` | Nhập lại CSV / PO người dịch đã điền, hoặc file kết quả `.json` của người duyệt |
 | `/review_html [out.html] [--only unreviewed] [--tr tr.json]` | Xuất **một file HTML** để người khác duyệt (không cần na-hook) |
 | `/project_captures [captures\|untranslated\|untranslated.txt]` | Đưa chuỗi bắt lúc chạy game vào bản dịch của project |
+| `/editor` | Mở trang sửa bản dịch của project, hỗ trợ OCR và tùy chọn Hook cho phiên offline đủ điều kiện |
 | `/inject <tr.json> [utf8\|utf16] [--font "<tên font OS>"] [--no-tmp]` | Validate rồi inject (Frida). Hook capture vẫn chạy song song. `--font`: bật (tuỳ chọn) ghi đè font tiếng Việt lúc chạy |
 | `/translate <tr.json>` | = `/inject <file> utf8` |
 | `/untranslated [n]` | Chuỗi game đã hiển thị trong lúc inject nhưng chưa có bản dịch |

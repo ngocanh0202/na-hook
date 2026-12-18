@@ -222,6 +222,25 @@
       "writeStore"
     ]
   },
+  "editor/live": {
+    "type": "object",
+    "keys": [
+      "createLive"
+    ]
+  },
+  "editor/live-hook": {
+    "type": "object",
+    "keys": [
+      "createLiveHook"
+    ]
+  },
+  "editor/ocr": {
+    "type": "object",
+    "keys": [
+      "capture",
+      "region"
+    ]
+  },
   "editor/server": {
     "type": "object",
     "keys": [
