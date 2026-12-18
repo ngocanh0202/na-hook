@@ -1458,7 +1458,64 @@ async function releaseCommand(argv){
   return 0;
 }
 
+async function mtSetupCommand(argv){
+  const usage="na-hook mt setup [--status] [--yes] [--model NAME]   # install Ollama + Hy-MT for offline machine translation";
+  if(argv[0]!=="setup") throw new Error(usage);
+  const opts=commandOptions(argv.slice(1),{switches:["yes","status","job","help"],values:["model"]});
+  if(opts.help){ console.log(usage); return 0; }
+  if(opts.positional.length) throw new Error(usage);
+  const setup=require("../translation/mt-setup");
+  const model=opts.model||setup.DEFAULT_MODEL;
+  if(opts.job) return mtSetupJob(setup,model);
+  const plan=await setup.planSetup({model});
+  if(opts.status){ console.log(JSON.stringify({plan,job:setup.readStatus()},null,2)); return 0; }
+  console.log(JSON.stringify(plan,null,2));
+  if(plan.state==="ready") return 0;
+  if(plan.state==="manual"){ console.error(plan.manual); return 1; }
+  if(!setup.consentAllowed()) throw new Error("Installing is turned off (NA_HOOK_NO_AUTOINSTALL is set). "+plan.manual);
+  if(!opts.yes){
+    if(!process.stdin.isTTY||!process.stdout.isTTY) throw new Error("Run again with --yes after the user agrees to these steps.");
+    const answer=await new Promise(res=>{ const rl=readline.createInterface({input:process.stdin,output:process.stdout}); rl.question(yellow("Cài các bước trên (Ollama + model "+plan.download+")? [y/N] "),a=>{ rl.close(); res(a); }); });
+    if(!/^(y|yes|c|có|co)$/i.test(String(answer).trim())){ console.log(dim("bỏ qua, không cài gì.")); return 1; }
+  }
+  const result=await setup.runSetup(plan,{log:line=>{ if(line) console.error(dim(line)); }});
+  console.log(JSON.stringify(result,null,2));
+  return result.ok?0:1;
+}
+
+// Background job started by MCP mt_setup: status in ~/.na-hook/mt-setup.json, output in mt-setup.log.
+async function mtSetupJob(setup,model){
+  const paths=setup.statusPaths();
+  fs.mkdirSync(paths.dir,{recursive:true});
+  fs.writeFileSync(paths.log,"");
+  const started=new Date().toISOString();
+  let status={state:"running",pid:process.pid,model,step:"plan",started};
+  const save=extra=>{ status={...status,...extra}; setup.writeStatus(undefined,status); };
+  const log=line=>{
+    if(!line) return;
+    fs.appendFileSync(paths.log,line+"\n");
+    const step=/^step (\w+):/.exec(line);
+    if(step) save({step:step[1]});
+    else if(line==="check") save({step:"check"});
+  };
+  save({});
+  try{
+    const plan=await setup.planSetup({model});
+    if(plan.state==="manual") throw new Error(plan.manual);
+    if(plan.state==="setup" && !setup.consentAllowed()) throw new Error("Installing is turned off (NA_HOOK_NO_AUTOINSTALL is set). "+plan.manual);
+    const result=plan.state==="ready" ? {ok:true,check:await require("../translation/machine-translation").check()} : await setup.runSetup(plan,{log});
+    save({state:result.ok?"done":"failed",finished:new Date().toISOString(),check:result.check||null,
+      ...(result.ok?{}:{failed_step:result.step,error:result.error,manual:result.manual})});
+    return result.ok?0:1;
+  }catch(err){
+    log(String(err.message||err));
+    save({state:"failed",finished:new Date().toISOString(),error:String(err.message||err)});
+    return 1;
+  }
+}
+
 function main(argv){
+  if(argv[0]==="mt") return mtSetupCommand(argv.slice(1));
   if(argv[0]==="translate" && ["ai","machine"].includes(argv[1])){
     const mode=argv[1];
     const opts=commandOptions(argv.slice(2),{switches:["save","help","drafts","all","check"],values:["project","limit","offset","source","query"]});
@@ -1581,7 +1638,8 @@ function main(argv){
     console.log('  na-hook nikke --help  # NIKKE PC locale commands');
     console.log('  na-hook proxy-import <project> [file] [--swap] [--apply]  # continue from an installed proxy Việt hóa');
     console.log('  na-hook project import-from <old project> [--project DIR] [--apply]  # upgrade: move translations from an older project');
-    console.log('  na-hook translate ai|machine --help  # AI work batch or offline Argos preview');
+    console.log('  na-hook translate ai|machine --help  # AI work batch or offline Hy-MT machine drafts');
+    console.log('  na-hook mt setup [--status] [--yes]  # install Ollama + Hy-MT for offline machine translation');
     console.log('  na-hook translate edit [--project <dir>] | translate review [--only unreviewed] | translate import <file>');
     console.log('  na-hook patch build [--require-approved] | na-hook skill export | na-hook package [--proxy <dll> | --game shadow|reverse1999|nikke|offline] [--require-approved]');
     if(bad) console.log(yellow("note: '"+bad+"' is not a directory; use: na-hook run <dir>"));

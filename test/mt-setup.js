@@ -96,6 +96,54 @@ const noServer = () => Promise.reject(new Error("No Hy-MT server found"));
 
     assert.equal(setup.consentAllowed({ NA_HOOK_NO_AUTOINSTALL: "1" }), false);
     assert.equal(setup.consentAllowed({}), true);
+    // CLI and MCP, with a temp home so the real ~/.na-hook is untouched. Never runs an install:
+    // every call that could install either lacks consent or has NA_HOOK_NO_AUTOINSTALL.
+    const bin = path.resolve(__dirname, "../bin/na-hook.js");
+    const env = { ...process.env, HOME: home, USERPROFILE: home, NA_HOOK_MT_URL: "http://127.0.0.1:1/v1" };
+    delete env.NA_HOOK_NO_AUTOINSTALL;
+    const cli = (args, extra = {}) => spawnSync(process.execPath, [bin, "mt", "setup", ...args], { env: { ...env, ...extra }, encoding: "utf8", input: "" });
+    fs.rmSync(setup.statusPaths(home).json, { force: true });
+    fs.rmSync(setup.statusPaths(home).log, { force: true });
+    const status = cli(["--status"]);
+    assert.equal(status.status, 0, status.stderr);
+    const statusJson = JSON.parse(status.stdout);
+    assert.ok(["setup", "manual"].includes(statusJson.plan.state), statusJson.plan.state);
+    assert.equal(statusJson.job, null);
+    const noConsent = cli([]);
+    assert.equal(noConsent.status, 1);
+    if (statusJson.plan.state === "setup") assert.match(noConsent.stderr, /--yes/);
+    else assert.match(noConsent.stderr, /ollama\.com\/download/);
+    const blocked = cli(["--yes"], { NA_HOOK_NO_AUTOINSTALL: "1" });
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stderr, statusJson.plan.state === "setup" ? /NA_HOOK_NO_AUTOINSTALL/ : /ollama\.com\/download/);
+    assert.match(cli(["--model", "a b", "--status"]).stderr, /model/);
+    assert.equal(setup.readStatus(home), null, "no job was started");
+
+    const mcp = (args, extra = {}) => {
+      const out = spawnSync(process.execPath, [bin, "mcp"], { env: { ...env, ...extra }, encoding: "utf8",
+        input: JSON.stringify({ jsonrpc: "2.0", id: 1, method: args ? "tools/call" : "tools/list", params: args ? { name: "mt_setup", arguments: args } : {} }) + "\n" });
+      return JSON.parse(out.stdout.trim().split("\n").pop()).result;
+    };
+    const listed = mcp(null).tools.find(tool => tool.name === "mt_setup");
+    assert.ok(listed, "mt_setup listed");
+    assert.equal(listed.inputSchema.properties.confirm.type, "boolean");
+    assert.match(listed.description, /ASK THE USER FIRST/);
+    const plain = mcp({});
+    assert.equal(plain.isError, false, plain.content[0].text);
+    const plainData = JSON.parse(plain.content[0].text);
+    assert.ok(plainData.plan && "job" in plainData);
+    assert.match(mcp({ model: "a b" }).content[0].text, /model/);
+    assert.match(mcp({ confirm: "yes" }).content[0].text, /confirm must be boolean/);
+    if (plainData.plan.state === "setup") {
+      const refused = mcp({ confirm: true }, { NA_HOOK_NO_AUTOINSTALL: "1" });
+      assert.equal(refused.isError, true);
+      assert.match(refused.content[0].text, /NA_HOOK_NO_AUTOINSTALL/);
+    }
+    setup.writeStatus(home, { state: "running", pid: process.pid, step: "pull" });
+    const again = JSON.parse(mcp({ confirm: true }).content[0].text);
+    assert.equal(again.started, false);
+    assert.equal(again.job.state, "running");
+    assert.equal(again.job.pid, process.pid);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
-  console.log("mt setup: plans, runner, status file and consent passed");
+  console.log("mt setup: plans, runner, status file, consent, CLI and MCP passed");
 })().catch(err => { console.error(err); process.exitCode = 1; });
