@@ -326,6 +326,8 @@ na-hook nikke restore D:/VietHoa/Nikke
 
 Chọn tiếng Anh trong game để kiểm tra dấu và độ dài nút. Hoàn tác theo thứ tự ngược trước khi sửa lại câu đã cài. Nếu danh mục thay đổi sau khi game cập nhật, trích xuất lại từ bản gốc mới. Gói na-hook không kèm dữ liệu game hay bản dịch sẵn.
 
+Với na-hook 0.11.16, `apply` báo đã cài nhưng NIKKE báo catalog hỏng (`database disk image is malformed`) và đòi Repair. Đừng cài lại. Phép thử trong [`docs/nikke-catalog-probe.md`](docs/nikke-catalog-probe.md) cho biết game có nhận một catalog đã sửa hay không.
+
 ### Reverse:1999 PC Global
 
 Trích xuất bằng `project_extract` từ các bảng `json_language_*.json.dat` và `EN_Language.json`. Bản dịch hiện trong game qua DLL proxy `version.dll` + `na-hook-translations.tsv` (đã kiểm chứng trên PC Global 3.9.1), không thay bảng gốc. Thứ tự dịch (UI trước, rồi cốt truyện theo chương), cách thử và phát hành nằm trong skill [`game-reverse1999`](src/skills/game-reverse1999/SKILL.md).
@@ -865,6 +867,7 @@ src/py/                   # script Python (gọi lẫn nhau theo tên nên để
   unity_extract.py        # UnityPy: TextAsset / MonoBehaviour -> chuỗi cần dịch
   renpy_extract.py        # Ren'Py: đọc .rpyc / .rpa / .rpy (unpickler giới hạn, không chạy code game)
   nikke_nkdb.py, nikke_patch.py, extract_story.py, game_payload.py, morimens_extract.py
+  nikke_header_probe.py   # phép thử độc lập: NIKKE có nhận catalog chỉ đổi bộ đếm header (docs/nikke-catalog-probe.md)
 src/skills/               # bộ skill cho agent: game-translation-workflow (điểm vào), game-discovery, game-text-extraction,
                           # game-runtime-capture, game-translation-review-release, na-hook-setup,
                           # game-nikke, game-reverse1999 (skill riêng từng game)
@@ -875,7 +878,7 @@ test/                     # structure (lưới an toàn cấu trúc: export, đ�
                           # elevated (chạy riêng: node test/elevated.js — protocol/helper/broker/App + UAC launcher giả lập)
 ```
 
-Chạy test: `npm test` (thêm `python -B test/nikke_patch.py` và `python -B test/game-installer.py` như CI). Quy trình bảo trì: [`docs/project-maintenance.md`](docs/project-maintenance.md).
+Chạy test: `npm test` (thêm `python -B test/nikke_patch.py`, `python -B test/nikke_header_probe.py` và `python -B test/game-installer.py` như CI). Quy trình bảo trì: [`docs/project-maintenance.md`](docs/project-maintenance.md).
 
 ### Phát hành bản mới (maintainer)
 
