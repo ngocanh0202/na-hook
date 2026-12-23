@@ -78,7 +78,7 @@ cd src/py
    python nikke_header_probe.py status "<thư mục game>"
    ```
 
-   Lệnh đọc `Player.log` và `Player-prev.log` trong `%USERPROFILE%\AppData\LocalLow\com_proximabeta\NIKKE`, chỉ tính các log được ghi trong lúc bản thử đang cài. Nếu log nằm chỗ khác, thêm `--log "<tệp hoặc thư mục>"`.
+   Lệnh đọc `Player.log` và `Player-prev.log` trong `%USERPROFILE%\AppData\LocalLow\com_proximabeta\NIKKE`, chỉ tính các log được ghi trong lúc bản thử đang cài. Lệnh xếp từng lỗi theo tệp mà dòng lỗi và stack trace bên dưới nhắc tới. Nếu dòng log có mốc giờ kèm múi giờ, lệnh bỏ những dòng nằm ngoài lần thử. Nếu log nằm chỗ khác, thêm `--log "<tệp hoặc thư mục>"`.
 
 6. **Trả catalog gốc** (khi `status` còn nhắc `Run restore`):
 
@@ -92,8 +92,11 @@ cd src/py
 
 | Dòng `RESULT` của `status` | Ý nghĩa | Làm gì tiếp |
 | --- | --- | --- |
-| `NIKKE REJECTED ...` | Game từ chối một catalog chỉ khác bộ đếm. Mọi bản vá sửa catalog đều sẽ bị từ chối. | Chặn `nikke apply` và gói NIKKE, báo rõ lý do (hướng A). Bản dịch vẫn giữ trong project. |
-| `no catalog error ... ACCEPTED` | Chỉ đúng khi bạn **đã vào tới sảnh**. Game không từ chối catalog chỉ vì bị sửa. | Sửa na-hook (Hash128 thay MD5), rồi thử bản vá đầy đủ trên máy chấp nhận được Repair. |
+| `failed to open the test catalog` (`rejected`) | Trong lần chạy này, game báo lỗi đúng ở `catalog.ndb` (`CatalogDb.OpenInternal`). Catalog chỉ khác bộ đếm cũng bị từ chối. | Chặn `nikke apply` và gói NIKKE, báo rõ lý do (hướng A). Bản dịch vẫn giữ trong project. |
+| `got past its catalog check` (`accepted`) | Log có bước `IntegrityCheck` hoặc đã vào sảnh (`Home`), và không có lỗi nào. Game không từ chối catalog chỉ vì bị sửa. | Sửa na-hook (Hash128 thay MD5), rồi thử bản vá đầy đủ trên máy chấp nhận được Repair. |
+| `NIKKE failed on a dialogue table / asset index` (`other_error`) | Lỗi nằm ở `.lsc` hoặc `.cat`, là những tệp phép thử không sửa, thường do bản vá cũ để lại. Kết quả này không trả lời được câu hỏi về catalog. | Để game Repair, rồi làm lại phép thử. |
+| `not which file it is about` (`unclear`) | Log có Repair hoặc lỗi SQLite nhưng không ghi tệp nào bị lỗi. | Gửi output của `status` kèm vài dòng quanh lỗi. |
+| `stops before NIKKE checked its catalogs` (`incomplete`) | Log của lần chạy thử dừng trước bước kiểm tra catalog, ví dụ game bị đóng quá sớm. | Mở game, chờ vào sảnh hoặc tới khi game đòi Repair, rồi chạy lại `status`. |
 | `inconclusive` | Catalog thử bị thay mà log không có lỗi (launcher tải lại?). | Làm lại phép thử, gửi kèm output. |
 | `No Player.log newer than the test install yet` | Chưa có log của lần mở game sau khi cài thử. | Mở game rồi chạy lại `status`. |
 | `restored before NIKKE wrote a log` | Đã `restore` trước khi mở game. | `install` lại để thử. |
