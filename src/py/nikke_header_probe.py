@@ -22,6 +22,7 @@ import csv
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import struct
 import subprocess
@@ -38,9 +39,17 @@ except ImportError:
 
 HEADER = struct.Struct(">4sI16sII")
 COUNTERS = frozenset(range(24, 28)) | frozenset(range(92, 96))
-REJECTED = ("database disk image is malformed", "CatalogInvalidException", "ResourceRepair",
-            "Raw file path lookup failed")
-MARKERS = REJECTED + ("Catalog updated",)
+ERRORS = ("database disk image is malformed", "CatalogInvalidException", "ResourceRepair",
+          "Raw file path lookup failed")
+MARKERS = ERRORS + ("Catalog updated",)
+# Which file an error is about, from the error line and the stack trace below it. Seen on NIKKE PC 154.8:
+# the catalog fails in CatalogDb.OpenInternal on saus/catalog.ndb, a dialogue table in RawTable.Open.
+FILES = (("catalog", ("catalog.ndb", "CatalogDb.")), ("dialogue table", (".lsc", "RawTable.")),
+         ("asset index", (".cat",)))
+# The game got past loading and checking its catalogs (seen after a good start, not after a refused catalog).
+PASSED = re.compile(r"DownloadPatch\.IntegrityCheck|View:.*\bHome\b")
+STAMP = re.compile(r"\s*\[?(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2}))")
+TRACE = 15  # lines after an error line read as its stack trace
 HASH_CHUNK = 128 * 1024
 
 
@@ -252,6 +261,45 @@ def player_logs(location):
     return [file for file in (location / "Player.log", location / "Player-prev.log") if file.is_file()]
 
 
+def stamp(line):
+    """The UTC time a line starts with, if it gives one with its time zone; Unity's Player.log has none."""
+    match = STAMP.match(line)
+    if not match:
+        return None
+    try:
+        return datetime.fromisoformat(match.group(1).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def named_file(line):
+    return next((name for name, signs in FILES if any(sign in line for sign in signs)), None)
+
+
+def read_log(text, start, end):
+    """(errors, passed): each error is (kind, line); kind names the file it is about, or is None.
+    Lines stamped outside [start, end] are dropped, as are unstamped lines that follow them."""
+    errors, passed, when, trace = [], False, None, 0
+    for line in text.splitlines():
+        when = stamp(line) or when
+        if when and (when <= start or (end and when > end)):
+            trace = 0
+            continue
+        passed |= bool(PASSED.search(line))
+        if not line.strip():
+            trace = 0
+            continue
+        if trace and errors:  # still in the stack trace of the last error: it may name the file
+            trace -= 1
+            kind, first = errors[-1]
+            errors[-1] = (kind or named_file(line), first)
+            continue
+        if any(marker in line for marker in ERRORS):
+            errors.append((named_file(line), line.strip()))
+            trace = TRACE
+    return errors, passed
+
+
 # ---------------------------------------------------------------- build and check the test catalog
 
 def describe(database):
@@ -372,7 +420,8 @@ def install(args):
 
 
 def status(args):
-    """Print what happened; returns rejected, accepted, replaced, restored, waiting or not_installed."""
+    """Print what happened; returns rejected, other_error, unclear, accepted, incomplete, replaced, restored,
+    waiting or not_installed. Only rejected and accepted answer the question, and only for this session."""
     _, catalog = game_paths(args.game_root)
     record = load_state(args.state)
     current = sha256(catalog.read_bytes())
@@ -391,29 +440,51 @@ def status(args):
     logs = player_logs(args.log)
     if not logs:
         print(f"no Player.log in {redact(args.log)}: pass --log <file or folder>")
-    fresh = rejected = False
+    fresh = passed = False
+    errors = []
     for log in logs:
         modified = datetime.fromtimestamp(log.stat().st_mtime, timezone.utc)
         during = modified > start and (end is None or modified <= end)
-        hits = [line.strip() for line in log.read_text(encoding="utf-8", errors="replace").splitlines()
-                if any(marker in line for marker in MARKERS)]
+        text = log.read_text(encoding="utf-8", errors="replace")
+        hits = [line.strip() for line in text.splitlines() if any(marker in line for marker in MARKERS)]
         counts = {marker: sum(marker in line for line in hits) for marker in MARKERS}
         when = "during the test" if during else "BEFORE the test" if modified <= start else "AFTER the restore"
         print(f"\n{redact(log)}: written {modified.astimezone():%Y-%m-%d %H:%M:%S}, {when}")
         print("  " + ", ".join(f"{marker}: {count}" for marker, count in counts.items()))
         for line in hits[:8]:
             print("  | " + redact(line)[:220])
-        fresh |= during
-        rejected |= during and any(counts[marker] for marker in REJECTED)
+        if not during:
+            continue
+        found, reached = read_log(text, start, end)
+        print(f"  got past the catalog check: {'yes' if reached else 'no'}")
+        for kind, line in found[:8]:
+            print(f"  error on {kind or 'an unnamed file'}: {redact(line)[:180]}")
+        fresh, passed, errors = True, passed or reached, errors + found
+    kinds = {kind for kind, _ in errors}
     print()
-    if rejected:
+    if "catalog" in kinds:
         verdict = "rejected"
-        print("RESULT: NIKKE REJECTED a catalog that differs from its own only by the SQLite change counter. "
-              "It refuses any modified catalog, so translations cannot be installed by editing the catalog.")
-    elif fresh and (installed or restored):
+        print("RESULT: in this session NIKKE failed to open the test catalog, which differs from its own only by "
+              "the SQLite change counter. A catalog changed this way is refused, so translations cannot be "
+              "installed by editing the catalog.")
+    elif kinds - {None}:
+        verdict = "other_error"
+        print(f"RESULT: no answer. NIKKE failed on a {' and a '.join(sorted(kinds - {None}))}, files this test "
+              "does not change (left by an earlier patch?)"
+              + (", after it got past the catalog check" if passed else "")
+              + ". Let NIKKE repair its resources, then repeat the test.")
+    elif errors:
+        verdict = "unclear"
+        print("RESULT: no answer. The log shows a repair or a database error but not which file it is about. "
+              "Post the status output and the lines around the error.")
+    elif fresh and (installed or restored) and passed:
         verdict = "accepted"
-        print("RESULT: no catalog error in the log of the test session. If NIKKE reached the lobby, it ACCEPTED "
-              "the test catalog: a changed catalog is not refused as such.")
+        print("RESULT: in this session NIKKE got past its catalog check with the test catalog and logged no "
+              "error: a catalog changed only by the SQLite change counter is not refused as such.")
+    elif fresh and (installed or restored):
+        verdict = "incomplete"
+        print("RESULT: no answer yet. The log of the test session stops before NIKKE checked its catalogs: "
+              "start NIKKE, wait for the lobby or a repair prompt, then run status again.")
     elif not installed and not restored:
         verdict = "replaced"
         print("RESULT: inconclusive. The test catalog was replaced but no log shows a catalog error "

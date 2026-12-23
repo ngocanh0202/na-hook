@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from contextlib import closing, redirect_stdout
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -27,6 +28,13 @@ VECTORS = {1: "fc42686009fa79c8b611f5a367f1c126", 9: "1c3d513022badc906237b1b61f
            193: "e18b73ddb358384ad28cb77b020555a3", 1000: "df829afe7b713662417936e5102eac3c",
            131072: "b168d97a55394b3e0198e65fb7f9dc56", 131073: "409fc13d480fd43c77c22da3e25bbedc",
            300000: "012bd3236da7dfaa0a3c02c704fa3299"}
+
+
+BAD = "SQLiteException: database disk image is malformed"
+CATALOG_ERROR = (f"{BAD}\n  saus/catalog.ndb\n  at System.Data.SQLite.SQLiteConnection.Open ()\n"
+                 "  at Shiftup.Patch.Runtime.CatalogDb.OpenInternal ()\nCatalogInvalidException\n\n"
+                 "View: None -> ResourceRepair\n")
+GOOD_START = ("DownloadPatch.LoadCatalogs\nDownloadPatch.IntegrityCheck\nView: None -> Home\n")
 
 
 class ProbeTest(unittest.TestCase):
@@ -118,11 +126,14 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(self.catalog.read_bytes(), test)
         self.assertEqual((self.args.state / "catalog.original.ndb").read_bytes(), self.original)
         self.assertEqual(self.run_quiet(probe.status)[0], "waiting", "a log older than the install is ignored")
-        self.log("SQLiteException: database disk image is malformed\nView: None -> ResourceRepair\n", 0)
+        self.log(CATALOG_ERROR, 0)
         verdict, out = self.run_quiet(probe.status)
         self.assertEqual(verdict, "rejected")
         self.assertIn("database disk image is malformed: 1", out)
+        self.assertIn("error on catalog: SQLiteException", out)
         self.log("[Patch] Catalog updated: project='saus'\n", 0)
+        self.assertEqual(self.run_quiet(probe.status)[0], "incomplete", "the log stops before the catalog check")
+        self.log(GOOD_START, 0)
         self.assertEqual(self.run_quiet(probe.status)[0], "accepted")
         with self.assertRaises(probe.ProbeError):
             self.run_quiet(probe.install)
@@ -133,6 +144,27 @@ class ProbeTest(unittest.TestCase):
         self.log("lobby\n", 5)  # a session after the restore says nothing about the test
         self.assertEqual(self.run_quiet(probe.status)[0], "restored")
         self.assertEqual(sorted(p.name for p in self.cache.iterdir()), ["catalog.ndb", "catalog.ndb.nds", "raw"])
+
+    @patch("nikke_header_probe.closed")
+    def test_status_names_the_failing_file(self, closed):
+        # Cases from NIKKE PC 154.8.6 logs (PR #39): only an error on the catalog answers the question.
+        self.run_quiet(probe.install)
+        installed = datetime.fromisoformat(probe.load_state(self.args.state)["installed_at"])
+        before, after = ((installed + timedelta(seconds=s)).isoformat().replace("+00:00", "Z") for s in (-60, 9))
+        cases = {
+            CATALOG_ERROR: "rejected",
+            GOOD_START + f"{BAD}\n  at saus/raw/0123.lsc\n  at Shiftup.RawTable.Open ()\n": "other_error",
+            f"{BAD}\n  saus/raw/0123.cat\nView: None -> ResourceRepair\n": "other_error",
+            f"{BAD}\n\nView: None -> ResourceRepair\n": "unclear",
+            "Initialize engine version: 2021.3.56f2\n": "incomplete",
+            f"{before}|CatalogInvalidException in CatalogDb.OpenInternal\n{after}|Initialize engine\n": "incomplete",
+            f"{after}|{BAD}\n{after}|  at CatalogDb.OpenInternal\n": "rejected",
+            f"{BAD}\n\n  saus/catalog.ndb mentioned after a blank line\n": "unclear",
+            GOOD_START: "accepted",
+        }
+        for text, expected in cases.items():
+            self.log(text, 5)
+            self.assertEqual(self.run_quiet(probe.status)[0], expected, text)
 
     @patch("nikke_header_probe.closed")
     def test_another_catalog_is_left_alone(self, closed):
