@@ -48,6 +48,7 @@ const { runProjectExtractor }=require("../core/project-extractor");
 const agentSetup=require("./agent-setup");
 const translationStore=require("../core/translation-store");
 const { updateProject }=require("../core/project-update");
+const { rememberProject }=require("../core/project-registry");
 
 // ---- minimal colour (plain when not a TTY) -------------------------
 const USE_COLOR=process.stdout.isTTY;
@@ -166,7 +167,7 @@ function buildAdvice(p){
 
 class App{
   constructor(startDir){
-    this.project=projectFiles.resolveProject({workdir:process.env.NA_HOOK_WORKDIR,gameDir:startDir});
+    this.project=rememberProject(projectFiles.resolveProject({workdir:process.env.NA_HOOK_WORKDIR,gameDir:startDir}));
     this.gameDir=this.project?.game_root || path.resolve(startDir||process.cwd());
     this.lastScan=null;
     this.inventoryCache=null;
@@ -240,7 +241,7 @@ class App{
       project=projectFiles.readProject(root);
       created=true;
     }
-    this.project=project;
+    this.project=rememberProject(project);
     this.gameDir=project.game_root;
     this.lastScan=null;
     this.inventoryCache=null;
@@ -1345,6 +1346,7 @@ async function projectCommand(argv){
   if(sub==="init"){
     if(!options.game) throw new Error("usage: na-hook project init --game <directory> [--exe <relative exe>] [--no-skills]");
     const saved=projectFiles.initProject(process.cwd(),options.game,{exe:options.exe});
+    rememberProject(saved);
     console.log("Project: "+saved.root);
     console.log("Game: "+saved.game_root);
     console.log("Translation guide: "+translationGuide.ensureGuide(saved).path);
@@ -1529,7 +1531,26 @@ async function mtSetupJob(setup,model){
   }finally{ clearInterval(beat); }
 }
 
+async function uiCommand(argv){
+  const usage="na-hook ui   # translation projects: progress, open folder, edit";
+  const opts=commandOptions(argv,{switches:["help"]});
+  if(opts.help){ console.log(usage); return 0; }
+  if(opts.positional.length) throw new Error("usage: "+usage);
+  if(!process.stdin.isTTY||!process.stdout.isTTY){ console.error("na-hook ui cần chạy trực tiếp trong terminal."); return 1; }
+  const {ProjectUi}=require("./tui");
+  const ui=new ProjectUi({edit:root=>{
+    const project=projectFiles.readProject(root);
+    if(!project) throw new Error("không thấy project trong "+root);
+    return startEditor(project);
+  }});
+  await ui.run();
+  // Browser tabs keep editor connections open; leaving the UI stops the editors.
+  if(ui.editors.size) process.exit(0);
+  return 0;
+}
+
 function main(argv){
+  if(argv[0]==="ui") return uiCommand(argv.slice(1));
   if(argv[0]==="mt") return mtSetupCommand(argv.slice(1));
   if(argv[0]==="translate" && ["ai","machine"].includes(argv[1])){
     const mode=argv[1];
@@ -1544,7 +1565,7 @@ function main(argv){
       });
     }
     if(opts.positional.length || opts.source?.length>1 || (mode==="ai" ? (opts.save || opts.all) : opts.drafts)) throw new Error(usage);
-    const project=opts.project?projectFiles.readProject(path.resolve(opts.project)):new App().requireProject();
+    const project=opts.project?rememberProject(projectFiles.readProject(path.resolve(opts.project))):new App().requireProject();
     const filters={limit:Number(opts.limit??(opts.all?500:50)),offset:Number(opts.offset??0),source:opts.source?.[0],query:opts.query};
     if(mode==="ai"){
       console.log(JSON.stringify({mode, ...batchProjectTranslations(project,{...filters,machineDrafts:opts.drafts})}));
@@ -1599,7 +1620,7 @@ function main(argv){
     const usage="na-hook project import-from <old project folder> [--project DIR] [--apply]";
     if(opts.help){ console.log(usage); return 0; }
     if(opts.positional.length!==1) throw new Error(usage);
-    const project=opts.project?projectFiles.readProject(path.resolve(opts.project)):new App().requireProject();
+    const project=opts.project?rememberProject(projectFiles.readProject(path.resolve(opts.project))):new App().requireProject();
     console.log(JSON.stringify(require("../core/project-import").importFromProject(project,path.resolve(opts.positional[0]),{apply:Boolean(opts.apply)}),null,2));
     return 0;
   }
@@ -1616,7 +1637,7 @@ function main(argv){
       // A bare path would otherwise be ignored and the current folder's project opened instead.
       if(opts.positional.length){ console.error("Đường dẫn phải đi sau --project. "+usage); return 1; }
       // --project names the project outright: it wins over NA_HOOK_WORKDIR and the current folder.
-      project=opts.project ? projectFiles.readProject(path.resolve(opts.project)) : new App().project;
+      project=opts.project ? rememberProject(projectFiles.readProject(path.resolve(opts.project))) : new App().project;
     }catch(e){
       // A project that exists but cannot be opened (game folder moved, bad manifest, location conflict) says why.
       console.error("Không mở được project: "+e.message+". "+usage);
@@ -1648,6 +1669,7 @@ function main(argv){
     console.log("      agents: claude-code, claude-desktop, codex, vscode, cursor, opencode, gemini, windsurf");
     console.log("  na-hook skills install [dir] [--global] [--target claude,agents] | skills list  # copy the agent skills");
     console.log('  na-hook profile [dir] [--exe <file>] [--json] # one-shot game profile');
+    console.log("  na-hook ui                      # project list in the terminal: progress, open folder, edit");
     console.log('  na-hook project init --game <dir>  # initialize from a separate project directory');
     console.log('  na-hook project status [--json] | na-hook inventory | na-hook extract');
     console.log('  na-hook nikke --help  # NIKKE PC locale commands');

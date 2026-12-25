@@ -39,6 +39,13 @@
       "splitArgs"
     ]
   },
+  "cli/tui": {
+    "type": "object",
+    "keys": [
+      "ProjectUi",
+      "render"
+    ]
+  },
   "core/detect": {
     "type": "object",
     "keys": [
@@ -124,6 +131,17 @@
     "keys": [
       "importFromProject",
       "readSource"
+    ]
+  },
+  "core/project-registry": {
+    "type": "object",
+    "keys": [
+      "addProjects",
+      "hideProject",
+      "listProjects",
+      "progressStamp",
+      "projectProgress",
+      "rememberProject"
     ]
   },
   "core/project-skill": {
