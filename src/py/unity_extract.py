@@ -5,7 +5,7 @@ usage: unity_extract.py <game_dir | *_Data dir | asset file> <out.json> [--max-s
        unity_extract.py <game_dir | ...> <out.json> --fonts [--out-dir DIR]   (font inventory only)
 
 Reads TextAsset contents (JSON / CSV / TSV / plain lines) and MonoBehaviour fields
-(when type trees are available: Mono builds, or IL2CPP builds with embedded trees),
+(when type trees are embedded, or rebuilt from the game code by the optional package TypeTreeGeneratorAPI),
 one asset file at a time. Writes:
   {"files": n, "strings": [{"text": "...", "source": "TextAsset:<name>"}],
    "monobehaviours_without_typetree": n, "errors": ["..."]}
@@ -21,8 +21,13 @@ import sys
 LETTER = re.compile(r"[A-Za-z\u00C0-\u024F\u0370-\u04FF\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF\uFF21-\uFF5A]")
 ID_LIKE = re.compile(r"[\\/._]|[a-z][A-Z]|^[a-z0-9]+$")
 HEXISH = re.compile(r"^[0-9a-fA-F-]{16,}$")
+ASSEMBLY = re.compile(r", (Assembly-CSharp|Version=\d|Unity[\w.]*$)")
 URL = re.compile(r"^[a-z]+://", re.I)
-SKIP_KEYS = {"m_Name", "m_Script", "guid", "m_GameObject"}
+SKIP_KEYS = {"m_Name", "m_Script", "guid", "m_GameObject",
+             # Unity UI/event fields that hold names used by code, never shown text
+             "m_MethodName", "m_TargetAssemblyTypeName", "m_ObjectArgumentAssemblyTypeName", "m_HorizontalAxis", "m_VerticalAxis",
+             "m_SubmitButton", "m_CancelButton", "m_NormalTrigger", "m_HighlightedTrigger", "m_PressedTrigger", "m_SelectedTrigger",
+             "m_DisabledTrigger", "m_FamilyName", "m_StyleName", "m_OpeningDefinition", "m_ClosingDefinition"}
 ASSET_EXT = re.compile(r"\.(assets|bundle|unity3d|ab|resource)$|^(level\d+|sharedassets\d+\.assets|globalgamemanagers|resources\.assets|data\.unity3d)$", re.I)
 
 
@@ -31,13 +36,20 @@ def keep(s):
     if not isinstance(s, str):
         return False
     s = s.strip()
+    if is_binary(s):
+        return False
     if len(s) < 2 or len(s) > 5000 or not LETTER.search(s):
         return False
     if " " not in s and (ID_LIKE.search(s) or HEXISH.match(s)):
         return False
-    if URL.match(s):
+    if URL.match(s) or ASSEMBLY.search(s) or s.endswith("/"):   # address, .NET type name, resource folder
         return False
     return True
+
+
+def is_binary(text):
+    """UnityPy decodes TextAssets with surrogateescape: bytes that are not UTF-8 become lone surrogates."""
+    return any("\ud800" <= ch <= "\udfff" for ch in text)
 
 
 def _json_leaves(v, out):
@@ -106,15 +118,57 @@ def find_inputs(p):
     return sorted(files)
 
 
+class TypeTrees:
+    """Lets UnityPy read MonoBehaviours whose type trees were stripped, using the game's own code files."""
+
+    def __init__(self, game):
+        self.game, self.status, self.generators = game, "not needed", {}
+
+    def attach(self, env):
+        if not any(o.type.name == "MonoBehaviour" for o in env.objects):
+            return
+        version = next((a.unity_version for a in getattr(env, "assets", []) if getattr(a, "unity_version", None)), None)
+        if not self.game or not version:
+            return
+        if version not in self.generators:
+            self.generators[version] = None
+            try:
+                from UnityPy.helpers.TypeTreeGenerator import TypeTreeGenerator
+                generator = TypeTreeGenerator(version)
+                generator.load_local_game(self.game)
+                self.generators[version] = generator
+                self.status = "rebuilt from game code"
+            except ImportError:
+                self.status = "TypeTreeGeneratorAPI is not installed: pip install TypeTreeGeneratorAPI to read more MonoBehaviour text"
+            except Exception as error:
+                self.status = "could not rebuild from game code: %s" % str(error)[:200]
+        if self.generators[version]:
+            env.typetree_generator = self.generators[version]
+
+
+def type_trees(path, unitypy=None):
+    """TypeTrees for the game that contains path (a game folder, its _Data folder, or a file inside)."""
+    folder = os.path.abspath(path)
+    while os.path.dirname(folder) != folder:
+        if folder.lower().endswith("_data"):
+            return TypeTrees(os.path.dirname(folder))
+        if os.path.isdir(folder) and any(n.lower().endswith("_data") for n in os.listdir(folder)):
+            return TypeTrees(folder)
+        folder = os.path.dirname(folder)
+    return TypeTrees(None)
+
+
 def extract(paths, max_strings=200000, unitypy=None):
     if unitypy is None:
         import UnityPy as unitypy  # noqa: N813
+    trees = type_trees(paths[0]) if paths else TypeTrees(None)
     seen, strings, errors = set(), [], []
     no_tree = 0
     files = 0
     for f in paths:
         try:
             env = unitypy.load(f)
+            trees.attach(env)
         except Exception as e:  # not a Unity file / unsupported
             errors.append("%s: %s" % (os.path.basename(f), e))
             continue
@@ -133,6 +187,8 @@ def extract(paths, max_strings=200000, unitypy=None):
                             raw = bytes(raw).decode("utf-8")
                         except UnicodeDecodeError:
                             continue  # binary TextAsset
+                    elif is_binary(raw or ""):
+                        continue
                     name = getattr(data, "m_Name", None) or getattr(data, "name", "")
                     src = "TextAsset:" + str(name)
                     found = strings_from_text(raw or "")
@@ -150,7 +206,7 @@ def extract(paths, max_strings=200000, unitypy=None):
                         strings.append({"text": s, "source": src + "@" + os.path.basename(f)})
             except Exception as e:
                 errors.append("%s/%s: %s" % (os.path.basename(f), getattr(obj, "path_id", "?"), e))
-    return {"files": files, "strings": strings, "monobehaviours_without_typetree": no_tree, "errors": errors[:200]}
+    return {"files": files, "strings": strings, "monobehaviours_without_typetree": no_tree, "type_trees": trees.status, "errors": errors[:200]}
 
 
 TMP_CHAR_KEYS = (("m_CharacterTable", ("m_Unicode", "unicode")), ("m_glyphInfoList", ("id", "m_Unicode")), ("m_characterInfo", ("id", "m_Unicode")))

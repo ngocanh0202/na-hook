@@ -171,7 +171,7 @@ const TOOLS = [
       dir: { type: "string", description: "Game directory (default: the bound or current game)" },
       exe: { type: "string", description: "Explicit target executable within the game directory" },
     }),
-  T("project_extract", "Extract supported static localization data into the configured project: RPG Maker MV/MZ data/*.json (player-visible text only), Ren'Py scripts (.rpyc/.rpa/.rpy, needs Python 3), Unity assets (UnityPy), Unreal .locres from paks (repak), bundled game adapters (see the game-text-extraction skill for explicit source paths), or one JSON file.", {
+  T("project_extract", "Extract supported static localization data into the configured project: RPG Maker MV/MZ data/*.json (player-visible text only), Ren'Py scripts (.rpyc/.rpa/.rpy, needs Python 3), Unity assets (UnityPy; TypeTreeGeneratorAPI also reads MonoBehaviour text of builds without type trees), Unreal .locres from paks (repak), bundled game adapters (see the game-text-extraction skill for explicit source paths), or one JSON file.", {
     source: { type: "string", description: "Optional source path relative to the bound game" },
     project_extractor: { type: "string", enum: ["check", "run"], description: "Explicit opt-in for the approved project-local extractor.json. Check dependencies or run and import; use without source, aes_key or culture." },
     aes_key: { type: "string", description: "Unreal: AES key of encrypted paks (0x...)" },
@@ -293,7 +293,7 @@ const TOOLS = [
     { dir: { type: "string", description: "Folder to scan (default game dir)" }, refresh: { type: "boolean", description: "Rescan packed fonts instead of using the cached result" } }),
 
   T("unity_extract",
-    "Unity: read text straight from the asset files with UnityPy (TextAsset JSON/CSV/TSV/lines, MonoBehaviour fields when type trees exist) and merge it into translations.json, so the AI can translate BEFORE anyone plays. Runtime hooks (load_hook unity / translate_inject / native_build) then apply these translations. Needs Python 3 + pip install UnityPy.",
+    "Unity: read text straight from the asset files with UnityPy (TextAsset JSON/CSV/TSV/lines, MonoBehaviour fields when type trees exist) and merge it into translations.json, so the AI can translate BEFORE anyone plays. In a project, patch_build / release_prepare write the translations into copies of those asset files; runtime hooks (load_hook unity / translate_inject / native_build) can apply them too. Needs Python 3 + pip install UnityPy TypeTreeGeneratorAPI.",
     { path: { type: "string", description: "Game dir, *_Data dir or one asset file (default: game dir)" }, translation_file: { type: "string" } }),
 
   // ---- Unreal Engine (UE4 / UE5) ----
@@ -322,7 +322,7 @@ const TOOLS = [
     observed: { type: "object", properties: { dialogue: {type:"string"}, menus: {type:"string"}, vietnamese_glyphs: {type:"string"}, uninstall: {type:"string"} } },
   }),
   T("patch_build",
-    "Rebuild <project>/release/patch from reviewed project translations: RPG Maker translated data JSON (+ font swap), Ren'Py game/zz_na_hook_vi.rpy (+ font map), Unreal ~mods/zz_na-hook_P.pak. Files placed by hand in release/patch-extra are added. Reports stale rows (source changed), long RPG Maker messages and game fonts lacking Vietnamese letters. A row with broken placeholders/tags is left out (the game keeps its original text) instead of failing the build. by_source lists, per source file, the row ids held back and why (invalid, stale, unmatched, changes_requested, needs_review, source_missing, not_approved): fetch them with translation_batch {id}, fix, rebuild (see next). rollback says how to undo. A successful build does not show the text renders in game.",
+    "Rebuild <project>/release/patch from reviewed project translations: RPG Maker translated data JSON (+ font swap), Ren'Py game/zz_na_hook_vi.rpy (+ font map), Unreal ~mods/zz_na-hook_P.pak, Unity copies of the asset files with TextAsset / MonoBehaviour text replaced (needs UnityPy; ids and technical fields are kept, see unmatched_reasons and skipped_files; fonts are not changed). Files placed by hand in release/patch-extra are added. Reports stale rows (source changed), long RPG Maker messages and game fonts lacking Vietnamese letters. A row with broken placeholders/tags is left out (the game keeps its original text) instead of failing the build. by_source lists, per source file, the row ids held back and why (invalid, stale, unmatched, changes_requested, needs_review, source_missing, not_approved): fetch them with translation_batch {id}, fix, rebuild (see next). rollback says how to undo. A successful build does not show the text renders in game.",
     { font: { type: "string", description: "Project-relative .ttf/.otf/.woff font with Vietnamese letters to bundle (checked: all 134 letters required)" },
       require_approved: { type: "boolean", description: "Only ship rows a human approved (default false: every translation except 'changes requested' ones)" } }),
   T("proxy_template",

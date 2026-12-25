@@ -49,7 +49,7 @@ iex (irm https://raw.githubusercontent.com/ngocanh0202/na-hook/main/install.ps1)
 
 (macOS/Linux: `curl -fsSL https://raw.githubusercontent.com/ngocanh0202/na-hook/main/install.sh | bash`)
 
-> `frida` là dependency nên tự được cài theo. Nếu thiếu, REPL sẽ **hỏi** trước khi cài (không tự cài khi chạy qua pipe/MCP; tắt hẳn bằng `NA_HOOK_NO_AUTOINSTALL=1`). Muốn bảng import trong `/pe`, thêm: `npm i -g pe-library`. Các phần cần thêm tuỳ engine: Python 3 (Ren'Py), Python + `pip install UnityPy` (Unity assets), `repak` (Unreal), Visual Studio C++ (DLL proxy), Ollama + model Hy-MT cho dịch máy offline (`na-hook mt setup` cài giúp).
+> `frida` là dependency nên tự được cài theo. Nếu thiếu, REPL sẽ **hỏi** trước khi cài (không tự cài khi chạy qua pipe/MCP; tắt hẳn bằng `NA_HOOK_NO_AUTOINSTALL=1`). Muốn bảng import trong `/pe`, thêm: `npm i -g pe-library`. Các phần cần thêm tuỳ engine: Python 3 (Ren'Py), Python + `pip install UnityPy TypeTreeGeneratorAPI` (Unity assets), `repak` (Unreal), Visual Studio C++ (DLL proxy), Ollama + model Hy-MT cho dịch máy offline (`na-hook mt setup` cài giúp).
 
 #### Cập nhật na-hook
 
@@ -221,7 +221,8 @@ Với agent: `release_prepare {package_installer: true}` dựng bản vá, kiể
 | RPG Maker MV/MZ | `na-hook extract` → dịch → `na-hook patch build [--font vi.ttf]` → `na-hook package` | `project_extract` → `translation_batch`/`translation_apply` → `release_prepare` (hoặc `patch_build` → `release_package`) |
 | Ren'Py (cần Python 3) | như trên; bản vá là `game/zz_na_hook_vi.rpy` | như trên |
 | Unreal (cần repak) | `na-hook extract [--aes-key 0x…] [--culture en]` → dịch → `na-hook patch build` → `na-hook package` | `project_extract {aes_key, culture}` → … → `release_prepare` |
-| Unity / Lua (dịch lúc chạy) | `na-hook proxy template [--dll version]` → `na-hook proxy build --recipe adapter/recipe.json` → thử DLL trên **bản sao** game → `na-hook proxy evidence --file adapter/version.dll --observed "<chữ đã thấy>"` → `na-hook proxy verify --file adapter/version.dll` → `na-hook package --proxy adapter/version.dll` | `proxy_template` → `proxy_build` → (người thử) → `proxy_evidence` → `proxy_verify` → `release_package {proxy}` |
+| Unity (cần Python + UnityPy) | `na-hook extract` → dịch → `na-hook patch build` → `na-hook package`; bản vá là bản sao đã dịch của các tệp asset | `project_extract` → … → `release_prepare` |
+| Unity / Lua (chữ chỉ có lúc chạy) | `na-hook proxy template [--dll version]` → `na-hook proxy build --recipe adapter/recipe.json` → thử DLL trên **bản sao** game → `na-hook proxy evidence --file adapter/version.dll --observed "<chữ đã thấy>"` → `na-hook proxy verify --file adapter/version.dll` → `na-hook package --proxy adapter/version.dll` | `proxy_template` → `proxy_build` → (người thử) → `proxy_evidence` → `proxy_verify` → `release_package {proxy}` |
 
 Hai loại có thể đi chung một bộ cài: `package --proxy` cũng đóng gói `release/patch/` nếu có.
 
@@ -380,8 +381,7 @@ Trong thư mục dự án na-hook của game, chạy một trong các lệnh sau
 
 | Lệnh | Dữ liệu đầu vào |
 | --- | --- |
-| `na-hook package --game offline` | Dựng lại bản vá RPG Maker, Ren'Py, Unreal hoặc engine có bộ dựng tương ứng. Unreal cần repak và dữ liệu đã trích xuất. |
-| `na-hook package --game shadow` | Dùng Python với UnityPy để thay ô trong cột EN của bảng TSV trong resources.assets. Bỏ qua dòng sai tag. Số ô có thể lớn hơn số câu do nhiều bảng dùng cùng câu. |
+| `na-hook package --game offline` | Dùng cho mọi game offline có bộ dựng: RPG Maker, Ren'Py, Unreal, Unity. Unreal cần repak, Unity cần Python với UnityPy; cả hai cần dữ liệu đã trích xuất. |
 | `na-hook package --game reverse1999` | Thay trực tiếp bảng đăng nhập và bảng tiếng Anh .json.dat trên bản sao. Giữ 48 byte đầu và giải mã lại để kiểm tra. Game có thể tải lại tài nguyên hoặc từ chối dữ liệu đã thay đổi. |
 | `na-hook package --game nikke` | Dùng Python với pycryptodome để kiểm tra gói có sẵn trong story/UI-vi gồm catalog.before, package/catalog.ndb và các tài nguyên thay đổi. Cần thư mục NIKKE/game và Unity cùng trong một thư mục cha. |
 
@@ -400,8 +400,8 @@ Thoát game và launcher. Đặt EXE cạnh thư mục dữ liệu của game ho
 | **RPG Maker MV/MZ** | `na-hook extract` (lời thoại, lựa chọn, tên người nói, database, thuật ngữ System) | – (không cần) | – | ✅ thay `data/*.json` (+ font) | Giữ mã `\C[n]`, `\N[n]`, `\.`, `\|` (`/validate` kiểm tra); tối đa 4 dòng mỗi hộp thoại |
 | **Ren'Py** | `na-hook extract` (đọc `.rpyc` / `.rpa` / `.rpy` offline, cần Python 3) | – (không cần) | – | ✅ thêm `game/zz_na_hook_vi.rpy` (+ font) | Giữ tag `{b}`, `{w=0.5}`, `[player]` |
 | **Unreal UE4 / UE5** | `na-hook extract` trong project, hoặc `/unreal_extract` → `/unreal_import` (`.locres` trong pak, cần [repak](https://github.com/trumank/repak)) | ✅ patch pak + `/unreal_mount` | ✅ (mount ảo trong DLL) | ✅ pak vào `Paks/~mods` | Pak mã hoá: cần khoá AES (`--aes` / `--aes-key`). Game bật kiểm tra chữ ký pak có thể từ chối pak lạ |
-| **Unity Mono** | `na-hook extract` / `/unity_extract` (UnityPy), `/hook unity` | ✅ setters + `OnEnable` | ✅ | ✅ DLL proxy | API `mono_*` |
-| **Unity IL2CPP** | `na-hook extract` / `/unity_extract` (MonoBehaviour cần type tree), `/hook unity` | ✅ setters + `OnEnable` | ✅ | ✅ DLL proxy | API `il2cpp_*` của `GameAssembly.dll` (game xoá/làm rối export thì không dùng được) |
+| **Unity Mono** | `na-hook extract` / `/unity_extract` (UnityPy), `/hook unity` | ✅ setters + `OnEnable` | ✅ | ✅ thay tệp asset (+ DLL proxy cho chữ tạo trong code) | API `mono_*` |
+| **Unity IL2CPP** | `na-hook extract` / `/unity_extract` (UnityPy), `/hook unity` | ✅ setters + `OnEnable` | ✅ | ✅ thay tệp asset (+ DLL proxy cho chữ tạo trong code) | API `il2cpp_*` của `GameAssembly.dll` (game xoá/làm rối export thì không dùng được) |
 | **Lua** (DLL riêng: `lua51.dll`, `xlua.dll`, `tolua.dll`…) | `/hook lua` | ✅ `lua_tolstring` | ✅ | ✅ DLL proxy | Lua link tĩnh vào exe: `/hook_exports` |
 | **Native / GDI** | `/hook generic`, `/hook_exports` | ✅ `DrawTextW`/`TextOutW`/`ExtTextOutW` | ✖ | ✖ | |
 | **Godot** | `/hook godot` (thử nghiệm) | ✖ | ✖ | ✖ | Nên dùng `.translation` / CSV trong `.pck` (GDRE Tools) |
@@ -420,7 +420,13 @@ fg> /export translations.json        # merge, rồi dịch
 fg> /inject translations.json        # áp bản dịch trong RAM, vẫn bắt chuỗi chưa dịch (/untranslated)
 ```
 
-`/unity_extract` cần Python 3 + `pip install UnityPy` (`NA_HOOK_PYTHON` để chọn interpreter). Bản IL2CPP: MonoBehaviour không có type tree sẽ bị bỏ qua (được báo số lượng); TextAsset vẫn đọc được.
+Cần Python 3 + `pip install UnityPy TypeTreeGeneratorAPI` (`NA_HOOK_PYTHON` để chọn interpreter). Gói thứ hai dựng lại type tree mà bản phát hành của game thường bỏ đi; MonoBehaviour vẫn không đọc được sẽ bị bỏ qua và được báo số lượng.
+
+Trong project, `na-hook patch build` ghi bản dịch vào **bản sao** của các tệp asset (thư mục game không đổi):
+- TextAsset dạng JSON, CSV/TSV hoặc từng dòng: chỉ thay chữ, giữ nguyên định dạng. Bảng có dòng tiêu đề ngôn ngữ (`EN`, `Japanese`…) chỉ đổi cột nguồn; nếu không có thì cột đầu được coi là mã và giữ nguyên.
+- MonoBehaviour: thay các trường chữ, bỏ qua tên, khoá và trường kỹ thuật. Câu không ghi được nằm trong `unmatched` kèm lý do.
+- Mỗi tệp được mở lại để kiểm tra sau khi ghi; tệp không dựng lại được chính xác nằm trong `skipped_files`. Bundle Addressables được tắt kiểm tra CRC trong `catalog.json`.
+- Chưa hỗ trợ: đổi font, catalog Addressables dạng nhị phân, bundle mã hoá. Hãy thử trên bản sao của game.
 
 ### Unreal (UE4 / UE5)
 
@@ -541,7 +547,7 @@ OpenCode / MCP (không admin)
 ### Tính năng
 
 - **Nhận diện engine/runtime** (Unity Mono/IL2CPP, Unreal UE4/UE5, Godot, RPG Maker, Ren'Py, Kirikiri, Lua, 32/64-bit) + **hướng dịch khuyến nghị** theo engine
-- **Engine dịch bằng tệp, không cần Frida**: RPG Maker MV/MZ (`data/*.json`), Ren'Py (`.rpyc` / `.rpa` / `.rpy`, đọc offline), Unity assets (UnityPy), Unreal (`.locres`, hỗ trợ khoá AES) → `patch_build` dựng bản vá trong project
+- **Engine dịch bằng tệp, không cần Frida**: RPG Maker MV/MZ (`data/*.json`), Ren'Py (`.rpyc` / `.rpa` / `.rpy`, đọc offline), Unity assets (UnityPy, TextAsset + MonoBehaviour), Unreal (`.locres`, hỗ trợ khoá AES) → `patch_build` dựng bản vá trong project
 - **Unity (Mono + IL2CPP)**: đọc thẳng TextAsset/MonoBehaviour bằng **UnityPy** để dịch trước khi chơi; chữ còn thiếu thì hook `Text` / `TMP_Text` / `TextMesh` / `TextElement` / `GUIContent` + `OnEnable` qua API `mono_*` / `il2cpp_*`
 - **Unreal (UE4 + UE5)**: tách `.locres` từ pak (repak) → `translations.json` → `.locres` đã dịch → patch pak trong thư mục làm việc → **mount ảo** (engine "thấy" pak trong `Content/Paks` nhưng file thật nằm ngoài)
 - **Lua / native**: `lua_tolstring`, `mono_string_new*`, GDI `*W`, export tùy ý
@@ -847,7 +853,7 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 - **Không ghi vào thư mục game**: mọi file (bản dịch, dump, pak, project native, log) ở `~/.na-hook/games/<game>` hoặc thư mục project (`NA_HOOK_WORKDIR`); na-hook từ chối ghi vào thư mục game. Chỉ **bộ cài** ghi vào game, khi người chơi bấm Cài đặt, và gỡ được. Ngoại lệ có chủ đích: `na-hook nikke apply` ghi vào bộ nhớ đệm của NIKKE theo yêu cầu, có sao lưu và `nikke restore`.
 - **Game online / có anti-cheat** (EAC, BattlEye, Vanguard…): Frida inject, runtime native và DLL proxy có thể bị phát hiện và **khóa tài khoản**. Agent sẽ cảnh báo và hỏi bạn trước khi làm. Đường dịch bằng tệp (bản vá + bộ cài) không đụng vào tiến trình game.
 - **Thử bản vá trên bản sao của game**, không thử trực tiếp vào thư mục game gốc (bộ cài cần thư mục gốc còn nguyên để đóng gói đúng).
-- **Font**: font thiếu chữ tiếng Việt → ô vuông. `/fonts` cho biết font nào thiếu (cả font đóng gói trong asset Unity); thử `--font` khi inject. RPG Maker / Ren'Py: `patch build --font`. Font Unreal và font Unity trong bộ cài (DLL proxy) chưa được ghi đè.
+- **Font**: font thiếu chữ tiếng Việt → ô vuông. `/fonts` cho biết font nào thiếu (cả font đóng gói trong asset Unity); thử `--font` khi inject. RPG Maker / Ren'Py: `patch build --font`. Font Unreal và font Unity trong bộ cài chưa được ghi đè.
 - Unity IL2CPP bị làm rối export `il2cpp_*` → hook không tìm được hàm (báo `NONE`).
 - Unreal: pak mã hoá cần khoá AES; game bật kiểm tra chữ ký pak có thể từ chối patch pak.
 - Runtime native: launcher phải cùng kiến trúc với game (project sinh theo 32/64-bit của exe).
@@ -902,7 +908,7 @@ src/runtime/              # chạy cùng game: Frida, helper UAC, DLL native
     inject_text.js        # inject: Lua, mono_string_new*, GDI *W (+ unity_text)
     lua.js, unity_mono.js, tag_detect.js, generic.js, unreal.js, godot.js
 src/release/              # đóng gói bản Việt hóa
-  patch-build.js          # dựng release/patch (RPG Maker, Ren'Py, Unreal) + kiểm tra font
+  patch-build.js          # dựng release/patch (RPG Maker, Ren'Py, Unreal, Unity) + kiểm tra font
   package-release.js      # manifest + biên dịch bộ cài .exe (csc)
   proxy-template.js, release.js, release-route.js  # mẫu DLL proxy (adapter/), bằng chứng thử nghiệm, xác minh DLL + phiên bản game
   game-installer.js       # bộ cài thử nghiệm có thể gỡ cho game
@@ -912,19 +918,20 @@ src/translation/mt-setup.js    # cài Ollama + model Hy-MT
 src/editor/               # trang sửa + duyệt bản dịch (na-hook translate edit; cũng là giao diện của file review .html)
 src/py/                   # script Python (gọi lẫn nhau theo tên nên để chung một thư mục)
   unity_extract.py        # UnityPy: TextAsset / MonoBehaviour -> chuỗi cần dịch
+  unity_write.py          # UnityPy: ghi bản dịch vào bản sao của tệp asset (gọi từ src/engines/unity.js)
   renpy_extract.py        # Ren'Py: đọc .rpyc / .rpa / .rpy (unpickler giới hạn, không chạy code game)
   nikke_nkdb.py, nikke_patch.py, extract_story.py, game_payload.py, morimens_extract.py
 src/skills/               # bộ skill cho agent: game-translation-workflow (điểm vào), game-discovery, game-text-extraction,
                           # game-runtime-capture, game-translation-review-release, na-hook-setup,
                           # game-nikke, game-reverse1999 (skill riêng từng game)
 test/                     # structure (lưới an toàn cấu trúc: export, đường dẫn, gói npm), agent-setup (mcp-config/skills/plugin), smoke, translate, inject (Frida/IL2CPP/Mono/kernel32 giả lập), inventory, workflow (+MCP),
-                          # unreal (repak giả hoặc thật), unity-extract (Python), native-cpp (C++ vs JS + build MinGW),
+                          # unreal (repak giả hoặc thật), unity-extract + unity-write (Python), native-cpp (C++ vs JS + build MinGW),
                           # project-*, rpgmaker, renpy, unreal-release, proxy-template, release, installer,
                           # packaged-release (biên dịch + chạy bộ cài thật), mcp-release (luồng MCP tới bộ cài)
                           # elevated (chạy riêng: node test/elevated.js — protocol/helper/broker/App + UAC launcher giả lập)
 ```
 
-Chạy test: `npm test` (thêm `python -B test/nikke_patch.py` và `python -B test/game-installer.py` như CI). Quy trình bảo trì: [`docs/project-maintenance.md`](docs/project-maintenance.md).
+Chạy test: `npm test` (thêm `python -B test/nikke_patch.py` như CI). Quy trình bảo trì: [`docs/project-maintenance.md`](docs/project-maintenance.md).
 
 ### Phát hành bản mới (maintainer)
 

@@ -46,16 +46,17 @@ A successful `patch_build`, `release_package`, `translate_inject` or `native_bui
 
 For offline file patches, call `release_prepare {package_installer: true}` after translation and review. It builds the patch, checks preflight and returns the installer path on Windows if packaging is ready. Use `release_prepare {}` to inspect the result before packaging. If it reports `status: "blocked"`, address the preflight checks. Test the installer on a game copy and record the actual observations with `patch_preflight`.
 
-File-based patches use the RPG Maker MV/MZ, Ren'Py or Unreal builders. Unity extraction produces translation rows. For an offline Unity release, supply rebuilt game files in `release/patch-extra`.
+File-based patches use the RPG Maker MV/MZ, Ren'Py, Unreal or Unity builders. The Unity builder writes copies of the asset files with TextAsset (JSON, CSV/TSV, lines) and readable MonoBehaviour text replaced; it needs `pip install UnityPy TypeTreeGeneratorAPI`. Do not write a script for one game first: build, then read the report. Files it cannot rebuild go in `release/patch-extra`.
 1. `patch_build` → `release/patch` (translated files mirroring the game folder). Rows with "changes requested" are always left out; `require_approved: true` ships only approved rows — ask the user which they want. Read the report:
    - `by_source`: per source file, the row ids held back and why (`invalid`, `stale`, `unmatched`, `changes_requested`, `needs_review`, `source_missing`, `not_approved`). Fetch them with `translation_batch {id}`, fix, rebuild (see `next`). Untranslated rows ship as the original text.
    - `stale` / `unmatched` (Unreal): the game changed since extraction → `project_extract` again. Ren'Py cannot check this at build time (`stale_check`): run `project_update`.
+   - Unity: `unmatched_reasons` (`identifier` / `technical_field` = kept on purpose because the game may look it up; `not found` = game changed, extract again), `skipped_files` with the reason, `places` (one text can be in several places). Fonts are not changed: run `font_check`.
    - `long_messages`: RPG Maker messages longer than 4 lines.
    - `review`: approved / pending / changes_requested counts.
    - `game_fonts.advice`: fonts lack Vietnamese letters → ask the user for a .ttf/.otf with Vietnamese, put it in the project, `patch_build {font}`.
 2. `release_package` → `release/na-hook-<id>.exe`.
 
-Runtime-translated engines (Unity UI text, Lua): `proxy_template` (default version.dll) → `proxy_build {recipe: "adapter/recipe.json"}` (Visual Studio C++) → ask the HUMAN to copy the game to a scratch folder, put the DLL + `na-hook-translations.tsv` next to the exe, play and tell you a translated line they saw → `proxy_evidence {file, observed}` with THEIR words → `proxy_verify {file}` → `release_package {proxy: "adapter/<dll>"}`.
+Text that is not in the game's files (Unity UI built in code, Lua): `proxy_template` (default version.dll) → `proxy_build {recipe: "adapter/recipe.json"}` (Visual Studio C++) → ask the HUMAN to copy the game to a scratch folder, put the DLL + `na-hook-translations.tsv` next to the exe, play and tell you a translated line they saw → `proxy_evidence {file, observed}` with THEIR words → `proxy_verify {file}` → `release_package {proxy: "adapter/<dll>"}`.
 
 Both kinds can ship together. Give the user `installer_path` and explain it correctly: it is an **installer for the translation, not a launcher**. Players run it once, choose (or type) the game folder path and press **Cài đặt Việt hóa**; it copies the patch / proxy DLL into the game folder and exits. They then play by launching the game's own exe (or Steam / their usual shortcut) as before. **Gỡ cài đặt** (run the installer again, same folder) restores every original file. The installer refuses a different game version (exe hash). Never describe it as "run this to play"; `play.bat` (native_build) and `na-hook play` are only for testing on the translator's machine.
 

@@ -433,7 +433,7 @@ class App{
       const raw=projectFiles.withProjectLock(project.root,()=>this.unityExtract({source:source?this._resolve(source):null,raw:true}));
       const sourcePath=source?path.relative(this.gameDir,this._resolve(source)).split(path.sep).join("/") : ".";
       const rows=[...new Map(raw.strings.map(row=>[JSON.stringify([row.source,row.text]),row])).entries()];
-      const diagnostics={files:raw.files,errors:raw.errors,monobehaviours_without_typetree:raw.monobehaviours_without_typetree};
+      const diagnostics={files:raw.files,errors:raw.errors,monobehaviours_without_typetree:raw.monobehaviours_without_typetree,type_trees:raw.type_trees};
       if(raw.nikke_locale_cache) diagnostics.nikke_locale_cache=raw.nikke_locale_cache;
       if(!rows.length && raw.nikke_locale_cache?.status==="unsupported_nkdb"){
         return {...diagnostics,status:"unsupported_nkdb",added:0,translations_path:filename};
@@ -979,10 +979,10 @@ class App{
     }
     const localeCache=source?null:inspectNikkeLocaleCache(this.gameDir);
     const py=this._python();
-    if(!py) throw new Error("Python 3 not found (set NA_HOOK_PYTHON). Then: pip install UnityPy");
+    if(!py) throw new Error("Python 3 not found (set NA_HOOK_PYTHON). Then: pip install UnityPy TypeTreeGeneratorAPI");
     const outJson=this._workOut(path.join("unity","extract.json"));
     const r=spawnSync(py[0],py.slice(1).concat([path.join(__dirname,"..","py","unity_extract.py"),src,outJson]),{encoding:"utf8",maxBuffer:256*1024*1024});
-    if(r.status===3) throw new Error("UnityPy is not installed for "+py.join(" ")+": run  "+py.join(" ")+" -m pip install UnityPy");
+    if(r.status===3) throw new Error("UnityPy is not installed for "+py.join(" ")+": run  "+py.join(" ")+" -m pip install UnityPy TypeTreeGeneratorAPI");
     if(r.status!==0) throw new Error("unity_extract failed: "+(r.stderr||r.stdout||"").trim().slice(0,800));
     const res=JSON.parse(fs.readFileSync(outJson,"utf8"));
     if(localeCache) res.nikke_locale_cache=localeCache;
@@ -1678,7 +1678,7 @@ function main(argv){
     console.log('  na-hook translate ai|machine --help  # AI work batch or offline Hy-MT machine drafts');
     console.log('  na-hook mt setup [--status] [--yes]  # install Ollama + Hy-MT for offline machine translation');
     console.log('  na-hook translate edit [--project <dir>] | translate review [--only unreviewed] | translate import <file>');
-    console.log('  na-hook patch build [--require-approved] | na-hook skill export | na-hook package [--proxy <dll> | --game shadow|reverse1999|nikke|offline] [--require-approved]');
+    console.log('  na-hook patch build [--require-approved] | na-hook skill export | na-hook package [--proxy <dll> | --game offline|reverse1999|nikke] [--require-approved]');
     if(bad) console.log(yellow("note: '"+bad+"' is not a directory; use: na-hook run <dir>"));
     return 0;
   }

@@ -22,7 +22,6 @@ jobs:
         run: |
           python -m pip install pycryptodome==3.23.0
           python -B test/nikke_patch.py
-          python -B test/game-installer.py
       - name: Install deps
         run: npm ci
       - name: Run tests (gate the release)

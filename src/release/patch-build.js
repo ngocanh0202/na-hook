@@ -12,6 +12,7 @@ const rpgmaker = require("../engines/rpgmaker");
 const fonts = require("../core/fonts");
 const unreal = require("../engines/unreal");
 const renpy = require("../engines/renpy");
+const unity = require("../engines/unity");
 const adapters = require("../games");
 
 const FONT_EXT = /\.(ttf|otf|woff2?)$/i;
@@ -155,7 +156,9 @@ function buildUnreal(project, root, bySource) {
     unmatched, culture: meta.culture || "en", pak_version: meta.version || "V11" };
 }
 
-const BUILDERS = [buildRpgMaker, buildRenpy, buildUnreal];
+const buildUnity = (project, root, bySource) => unity.buildPatch(project, bySource, (relative, data) => writePatchFile(root, relative, data));
+
+const BUILDERS = [buildRpgMaker, buildRenpy, buildUnreal, buildUnity];
 
 /** Rebuild release/patch from the project's translations. */
 function buildPatch(project, options = {}) {
@@ -173,7 +176,7 @@ function buildPatch(project, options = {}) {
     }
     const extra = resolveWithin(project.root, path.join(project.outputs.release, "patch-extra"));
     if (fs.existsSync(extra)) fs.cpSync(extra, root, { recursive: true });
-    if (!reports.length && !fs.readdirSync(root).length) throw new Error("no patch builder supports this game (RPG Maker MV/MZ, Ren'Py, Unreal, Godot) and release/patch-extra is empty");
+    if (!reports.length && !fs.readdirSync(root).length) throw new Error("no patch builder supports this game (RPG Maker MV/MZ, Ren'Py, Unreal, Unity) and release/patch-extra is empty");
     const generated = [...new Set(reports.flatMap(report => report.generated || []))];
     const files = describePatch(collectPatch(project));
     const applied = reports.reduce((count, report) => count + report.applied, 0);

@@ -1,63 +1,7 @@
 """Build installer inputs in a private staging folder, never in the game."""
-import csv
-import io
 import json
 import sys
 from pathlib import Path
-
-
-def translate(source, edits):
-    rows = list(csv.reader(io.StringIO(source, newline=""), delimiter="\t"))
-    column = None
-    count = 0
-    for row in rows:
-        if "EN" in row and row.count("EN") == 1:
-            column = row.index("EN")
-            continue
-        if column is None or len(row) <= column:
-            continue
-        key = row[column].strip()
-        if key and key in edits and edits[key] != key:
-            row[column] = row[column].replace(key, edits[key], 1)
-            count += 1
-    if not count:
-        return source, 0
-    newline = "\r\n" if "\r\n" in source else "\n"
-    out = io.StringIO(newline="")
-    csv.writer(out, delimiter="\t", lineterminator=newline).writerows(rows)
-    text = out.getvalue()
-    if not source.endswith(("\n", "\r")):
-        text = text[:-len(newline)]
-    if list(csv.reader(io.StringIO(text, newline=""), delimiter="\t")) != rows:
-        raise ValueError("TSV round trip failed")
-    return text, count
-
-
-def unity(source, output):
-    import UnityPy
-    edits = json.load(sys.stdin)
-    env = UnityPy.load(str(source))
-    expected = {}
-    total = 0
-    for obj in env.objects:
-        if obj.type.name != "TextAsset":
-            continue
-        data = obj.read()
-        if data.m_Name not in edits:
-            continue
-        text, count = translate(data.m_Script, edits[data.m_Name])
-        if count:
-            data.m_Script = text
-            data.save()
-            expected[obj.path_id] = text
-            total += count
-    if not total:
-        raise ValueError("No matching English TextAsset cells")
-    output.write_bytes(env.file.save())
-    check = UnityPy.load(str(output))
-    if {o.path_id: o.read().m_Script for o in check.objects if o.path_id in expected} != expected:
-        raise ValueError("Unity asset round trip failed")
-    return total
 
 
 def nikke(folder, raw):
@@ -96,4 +40,4 @@ def nikke(folder, raw):
 
 if __name__ == "__main__":
     args = list(map(Path, sys.argv[2:]))
-    print(json.dumps({"result": {"unity": unity, "nikke": nikke}[sys.argv[1]](*args)}))
+    print(json.dumps({"result": {"nikke": nikke}[sys.argv[1]](*args)}))

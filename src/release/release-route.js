@@ -7,6 +7,7 @@ const { gameFingerprint, getVerifiedProxy } = require("./release");
 const rpgmaker = require("../engines/rpgmaker");
 const renpy = require("../engines/renpy");
 const unreal = require("../engines/unreal");
+const unity = require("../engines/unity");
 
 function routeGuidance(project, { proxy, files = [] } = {}) {
   const config = resolveWithin(project.root, "release-policy.json");
@@ -15,7 +16,8 @@ function routeGuidance(project, { proxy, files = [] } = {}) {
   const blockers = [];
   const builder = rpgmaker.detect(project.game_root) ? "rpgmaker"
     : renpy.detect(project.game_root) ? "renpy"
-    : unreal.paksDir(project.game_root) ? "unreal" : null;
+    : unreal.paksDir(project.game_root) ? "unreal"
+    : unity.detect(project.game_root) ? "unity" : null;
   let fingerprint;
   try { fingerprint = gameFingerprint(project); }
   catch (error) { blockers.push(error.message); }
@@ -34,7 +36,7 @@ function routeGuidance(project, { proxy, files = [] } = {}) {
     if (typeof policy.official_path === "string" && policy.official_path.trim()) route = "official-localization";
     else if (verified) route = "dll-proxy";
     else blockers.push("check the game's official localization or modding policy before deployment");
-  } else if (builder || files.length) {
+  } else if (files.length || builder && !(builder === "unity" && verified)) {   // Unity: a verified DLL proxy is a route of its own
     route = "file-patch";
   } else if (verified) {
     route = "dll-proxy";

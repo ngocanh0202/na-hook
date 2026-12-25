@@ -158,4 +158,4 @@ const FONT_ADVICE = [
   "Bitmap fonts (.fnt + .png atlases) cannot gain glyphs by swapping files; the atlas must be regenerated.",
 ];
 
-module.exports = { checkFont, checkFonts, readCmap, coverageFromCodepoints, coverageFromTtf, classifyPackedFonts, checkPackedFonts, VI_CHARS, FONT_ADVICE };
+module.exports = { checkFont, checkFonts, readCmap, coverageFromCodepoints, coverageFromTtf, classifyPackedFonts, checkPackedFonts, findPython, VI_CHARS, FONT_ADVICE };
