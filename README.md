@@ -7,7 +7,7 @@ Nguyên tắc: **trích xuất chữ từ file game trước** (đầy đủ, l�
 **Mục lục**
 
 - [Bắt đầu nhanh](#bắt-đầu-nhanh)
-  - [1. Cài đặt](#1-cài-đặt) · [2. Kết nối AI agent](#2-kết-nối-ai-agent) · [3. Tạo dự án cho game](#3-tạo-dự-án-cho-game) · [4. Giao việc cho agent](#4-giao-việc-cho-agent) · [5. Xem và sửa bản dịch](#5-xem-và-sửa-bản-dịch) · [6. Đóng gói bộ cài cho người chơi](#6-đóng-gói-bộ-cài-cho-người-chơi)
+  - [1. Cài đặt](#1-cài-đặt) · [2. Kết nối AI agent](#2-kết-nối-ai-agent) · [3. Tạo dự án cho game](#3-tạo-dự-án-cho-game) ([xem mọi dự án: `na-hook ui`](#xem-mọi-dự-án-trong-terminal-na-hook-ui)) · [4. Giao việc cho agent](#4-giao-việc-cho-agent) · [5. Xem và sửa bản dịch](#5-xem-và-sửa-bản-dịch) · [6. Đóng gói bộ cài cho người chơi](#6-đóng-gói-bộ-cài-cho-người-chơi)
 - [Dùng CLI không cần agent](#dùng-cli-không-cần-agent)
 - [Hướng dẫn riêng từng game](#hướng-dẫn-riêng-từng-game)
 - [Engine hỗ trợ](#engine-hỗ-trợ)
@@ -27,7 +27,7 @@ Nguyên tắc: **trích xuất chữ từ file game trước** (đầy đủ, l�
 | 2 | Kết nối AI agent (MCP + skill) | `na-hook setup --agent <agent>` |
 | 3 | Tạo dự án cho một game | `na-hook project init --game "<thư mục game>"` (hoặc để agent tự gọi `project_init`) |
 | 4 | Giao việc cho agent | "Dùng na-hook dịch game tại `<thư mục game>` sang tiếng Việt" |
-| 5 | Xem và sửa bản dịch | Nhờ agent "mở trang sửa bản dịch", hoặc tự chạy `na-hook translate edit --project <thư mục dự án>` |
+| 5 | Xem và sửa bản dịch | Nhờ agent "mở trang sửa bản dịch", hoặc tự chạy `na-hook ui` rồi bấm **Sửa bản dịch** |
 | 6 | Đóng gói bộ cài | Agent gọi `release_prepare`, hoặc `na-hook patch build` → `na-hook package` |
 
 ### 1. Cài đặt
@@ -100,23 +100,6 @@ na-hook setup --project .                                # (tuỳ chọn) cấu 
 
 `project init` tạo `na-hook.project.json` và **tự cài skill** vào `.claude\skills` (Claude Code) + `.agents\skills` (Codex, opencode, Gemini CLI…) của dự án; bỏ qua bằng `--no-skills`. Khi làm qua agent, tool MCP `project_init {game_dir}` làm việc tương tự (mặc định dự án ở `~\.na-hook\projects\<tên game>`). Mở lại dự án ở phiên sau: chạy agent trong thư mục dự án, hoặc đặt `NA_HOOK_WORKDIR=<thư mục dự án>` trong cấu hình MCP.
 
-**Xem tất cả project ngay trong terminal:** chạy `na-hook ui`. Màn hình liệt kê các project và tiến độ dịch của từng project (tự cập nhật khi file dịch thay đổi). Dùng chuột hoặc phím đều được:
-
-| Chuột | Phím | Việc |
-|---|---|---|
-| bấm vào dòng, lăn chuột | `↑` `↓` | chọn project |
-| nhấp đúp, nút **Mở thư mục** | `Enter` | mở thư mục project |
-| nút **Sửa bản dịch** | `E` | mở trình sửa bản dịch trên trình duyệt (dừng khi thoát `na-hook ui`) |
-| nút **Thêm project** | `A` | thêm một project, hoặc một thư mục chứa nhiều project |
-| nút **Bỏ khỏi danh sách** | `D` | bỏ khỏi danh sách, không xoá file |
-| bấm ô tìm | `/` | tìm theo tên hoặc đường dẫn |
-| nhấp phải vào project | `Ctrl+P` | mở bảng lệnh |
-| nút **Thoát** | `Q` | thoát |
-
-Muốn bôi đen chữ để chép trong lúc giao diện đang mở, giữ `Shift` rồi kéo chuột (tuỳ terminal).
-
-Project trong `~\.na-hook\projects` và project bạn tạo hoặc mở bằng na-hook tự có trong danh sách. Project cũ chưa hiện thì thêm bằng `A`. Danh sách lưu ở `~\.na-hook\projects.json`.
-
 **Nâng cấp project tạo bằng bản na-hook cũ.** Project cũ vẫn mở được, nhưng muốn lên định dạng mới thì tạo project mới rồi chuyển công sức dịch sang:
 
 ```powershell
@@ -139,6 +122,31 @@ na-hook skills install --global                 # → ~\.claude\skills, ~\.agent
 na-hook skills install . --target claude        # chỉ Claude Code
 na-hook skills list
 ```
+
+#### Xem mọi dự án trong terminal: `na-hook ui`
+
+```powershell
+na-hook ui        # từ bản 0.11.18; chạy ở thư mục nào cũng được
+```
+
+![Giao diện na-hook ui với dữ liệu mẫu](https://raw.githubusercontent.com/ngocanh0202/na-hook/main/docs/images/na-hook-ui.png)
+
+Màn hình liệt kê các project và tiến độ dịch của từng project (tự cập nhật khi file dịch thay đổi). Dùng chuột hoặc phím đều được:
+
+| Chuột | Phím | Việc |
+|---|---|---|
+| bấm vào dòng, lăn chuột | `↑` `↓` | chọn project |
+| nhấp đúp, nút **Mở thư mục** | `Enter` | mở thư mục project |
+| nút **Sửa bản dịch** | `E` | mở trình sửa bản dịch trên trình duyệt (dừng khi thoát `na-hook ui`) |
+| nút **Thêm project** | `A` | thêm một project, hoặc một thư mục chứa nhiều project |
+| nút **Bỏ khỏi danh sách** | `D` | bỏ khỏi danh sách, không xoá file |
+| bấm ô tìm | `/` | tìm theo tên hoặc đường dẫn |
+| nhấp phải vào project | `Ctrl+P` | mở bảng lệnh |
+| nút **Thoát** | `Q` | thoát |
+
+Phần trăm tính theo số câu đã có bản dịch, kể cả câu đang cần xem lại. Khi thêm project, dán đường dẫn bằng `Ctrl+V`. Muốn bôi đen chữ để chép trong lúc giao diện đang mở, giữ `Shift` rồi kéo chuột (tuỳ terminal).
+
+Project trong `~\.na-hook\projects` và project bạn tạo hoặc mở bằng na-hook tự có trong danh sách. Project cũ chưa hiện thì thêm bằng `A`. Danh sách lưu ở `~\.na-hook\projects.json`.
 
 ### 4. Giao việc cho agent
 
@@ -175,6 +183,7 @@ Mỗi dòng có trạng thái duyệt: **Chờ duyệt** → **Đã duyệt** ho
 **Trang sửa bản dịch** chạy trên máy bạn (`http://127.0.0.1:<port>/`): lọc Chưa dịch / Chờ duyệt / Cần sửa / Đã duyệt / Nguồn đã đổi / Có cảnh báo, tìm kiếm, xem file nguồn, ngữ cảnh, thuật ngữ; nút **Lưu**, **Duyệt**, **Cần sửa**. Có hai cách mở:
 
 - **Nhờ agent**: nói "mở trang sửa bản dịch" ở bất kỳ bước nào, kể cả khi agent đang dịch. Agent gọi `translation_editor`, đưa bạn địa chỉ, tạm dừng ghi bản dịch tới khi bạn bảo tiếp. Trang này chạy bên trong MCP server của agent nên **sẽ tắt khi agent khởi động lại**.
+- **Từ danh sách dự án**: chạy [`na-hook ui`](#xem-mọi-dự-án-trong-terminal-na-hook-ui), chọn dự án rồi bấm **Sửa bản dịch**. Trang dừng khi thoát `na-hook ui`.
 - **Tự mở**, không phụ thuộc agent. Trang chạy trong terminal của bạn tới khi bấm Ctrl+C:
 
   ```powershell
@@ -243,6 +252,7 @@ Toàn bộ quy trình trên đều chạy được bằng lệnh, trong thư m�
 
 ```powershell
 na-hook project init --game 'D:\Games\Ten Game'   # cũng cài skill agent vào .claude/skills + .agents/skills (--no-skills để bỏ)
+na-hook ui                                       # danh sách mọi dự án + tiến độ dịch (chuột hoặc phím)
 na-hook project status
 na-hook profile --json
 na-hook inventory --ext json --limit 20
@@ -536,6 +546,7 @@ OpenCode / MCP (không admin)
 - **Unreal (UE4 + UE5)**: tách `.locres` từ pak (repak) → `translations.json` → `.locres` đã dịch → patch pak trong thư mục làm việc → **mount ảo** (engine "thấy" pak trong `Content/Paks` nhưng file thật nằm ngoài)
 - **Lua / native**: `lua_tolstring`, `mono_string_new*`, GDI `*W`, export tùy ý
 - **Dịch**: `translations.json` (merge, không mất bản dịch cũ), template cho chuỗi động (`Score: %d` → `Score: 120`), glossary, validate (placeholder sai = lỗi), dịch theo lô cho AI (`translation_batch` / `translation_apply`), dịch máy offline Hy-MT (`translation_machine`, cài bằng `mt_setup`), CSV / PO
+- **Danh sách dự án trong terminal** (`na-hook ui`): tiến độ dịch từng dự án, mở thư mục, mở trang sửa bản dịch; dùng được cả chuột và phím
 - **Xem và duyệt**: trang sửa bản dịch cục bộ (`translation_editor` / `na-hook translate edit`), file review `.html` gửi người khác
 - **Áp bản dịch**: Frida (`translate_inject`, `na-hook play`) hoặc **runtime native** không cần Frida (`native_build`: launcher + DLL MinHook, nạp DLL từ thư mục làm việc vào tiến trình game)
 - **Bộ cài cho người chơi** (`release_prepare` / `release_package`): một file `.exe` chỉ để **cài bản dịch vào game** (chọn thư mục game → Cài đặt / Gỡ cài đặt), không dùng để mở game; kiểm tra đúng phiên bản game, sao lưu và khôi phục tệp gốc. Unity / Lua đi kèm DLL proxy (`proxy_template` → `proxy_build`) được chép cạnh exe game, tự nạp khi mở game bằng exe gốc
@@ -559,6 +570,7 @@ na-hook --help                             # mọi lệnh
 | `na-hook "C:\Games\Ten Game"` | Tương đương `run` (positional) |
 | `na-hook mcp` | Chạy **MCP server** (stdio) cho AI agent |
 | `na-hook setup` / `mcp-config` / `skills install` | Kết nối AI agent (xem [Bắt đầu nhanh](#bắt-đầu-nhanh)) |
+| `na-hook ui` | Danh sách mọi dự án và tiến độ dịch ngay trong terminal (xem [`na-hook ui`](#xem-mọi-dự-án-trong-terminal-na-hook-ui)) |
 | `na-hook project init / status / refresh` | Dự án Việt hóa (xem [Tạo dự án](#3-tạo-dự-án-cho-game)) |
 | `na-hook translate edit / review / import / ai / machine` | Sửa, duyệt, nhập bản dịch; xuất lô cho AI; dịch máy Hy-MT (`--check` để kiểm tra) |
 | `na-hook mt setup [--status] [--yes]` | Cài Ollama + model Hy-MT cho dịch máy offline (hỏi trước khi cài) |
@@ -855,11 +867,13 @@ src/cli/
   cli.js                  # REPL + lệnh /..., play, project, package, setup (không bao giờ ghi vào thư mục game)
   agent-setup.js          # mcp-config / skills install: nhận diện agent, ghi JSON/TOML, gọi claude/codex CLI, copy skill
   autocomplete.js         # gợi ý + tab-complete lệnh REPL
+  tui.js, tui-screen.js   # na-hook ui: chuột/phím, vẽ màn hình + vùng bấm
 src/mcp/mcp-server.js     # MCP server (stdio, 57 tools)
 src/core/                 # phần dùng chung cho mọi game/engine
   detect.js, profile.js, routes.js  # nhận diện engine, hồ sơ game, hướng dịch theo engine
   project.js, project-translation.js, project-skill.js, project-update.js, project-extractor.js
                           # project Việt hóa: gắn game, bản dịch theo id/revision, skill riêng, cập nhật nguồn
+  project-registry.js     # danh sách dự án (~/.na-hook/projects.json) + tiến độ dịch cho na-hook ui
   translation-guide.js    # translation-guide.md của dự án (mẫu ở core/templates/), đi kèm mọi lô dịch
   translation-store.js, translate.js  # translations.json: export/merge, CSV/PO/TSV, validate, batch/apply, glossary
   review.js               # file review .html độc lập; nhập lại CSV / PO / kết quả duyệt
