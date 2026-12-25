@@ -16,6 +16,12 @@
 - A project that cannot be opened stays listed with the reason.
 - Projects under the system temp folder are not remembered automatically, so test runs do not fill the list.
 
+## Look and mouse (added after the first version)
+
+- Look follows opencode: dark panels with a coloured left edge, a prompt-style search box, a centred command list (`Ctrl+P`).
+- Every action has a click target; keys keep working. Click selects, double click opens, right click lists commands, the wheel moves the selection.
+- Mouse needs VT input on the Windows console. Node 22 and later turn it on (checked on 22.24, 24.24, 26.1); 16 and 20 do not, so below 24 a short PowerShell helper sets it. If that fails, the keyboard still works.
+
 ## Approaches
 
 1. **Plain Node (`readline` + ANSI), chosen:** no new dependency, works on Node 16.

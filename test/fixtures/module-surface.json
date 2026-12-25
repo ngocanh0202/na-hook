@@ -43,7 +43,16 @@
     "type": "object",
     "keys": [
       "ProjectUi",
-      "render"
+      "inputParser"
+    ]
+  },
+  "cli/tui-screen": {
+    "type": "object",
+    "keys": [
+      "commandsFor",
+      "hit",
+      "render",
+      "visibleItems"
     ]
   },
   "core/detect": {

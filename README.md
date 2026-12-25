@@ -100,17 +100,20 @@ na-hook setup --project .                                # (tuỳ chọn) cấu 
 
 `project init` tạo `na-hook.project.json` và **tự cài skill** vào `.claude\skills` (Claude Code) + `.agents\skills` (Codex, opencode, Gemini CLI…) của dự án; bỏ qua bằng `--no-skills`. Khi làm qua agent, tool MCP `project_init {game_dir}` làm việc tương tự (mặc định dự án ở `~\.na-hook\projects\<tên game>`). Mở lại dự án ở phiên sau: chạy agent trong thư mục dự án, hoặc đặt `NA_HOOK_WORKDIR=<thư mục dự án>` trong cấu hình MCP.
 
-**Xem tất cả project ngay trong terminal:** chạy `na-hook ui`. Màn hình liệt kê các project, tiến độ dịch của từng project (tự cập nhật khi file dịch thay đổi) và các phím:
+**Xem tất cả project ngay trong terminal:** chạy `na-hook ui`. Màn hình liệt kê các project và tiến độ dịch của từng project (tự cập nhật khi file dịch thay đổi). Dùng chuột hoặc phím đều được:
 
-| Phím | Việc |
-|---|---|
-| `↑` `↓` | chọn project |
-| `Enter` | mở thư mục project |
-| `E` | mở trình sửa bản dịch trên trình duyệt (dừng khi thoát `na-hook ui`) |
-| `A` | thêm một project, hoặc một thư mục chứa nhiều project |
-| `D` | bỏ khỏi danh sách, không xoá file |
-| `/` | tìm theo tên hoặc đường dẫn |
-| `Q` | thoát |
+| Chuột | Phím | Việc |
+|---|---|---|
+| bấm vào dòng, lăn chuột | `↑` `↓` | chọn project |
+| nhấp đúp, nút **Mở thư mục** | `Enter` | mở thư mục project |
+| nút **Sửa bản dịch** | `E` | mở trình sửa bản dịch trên trình duyệt (dừng khi thoát `na-hook ui`) |
+| nút **Thêm project** | `A` | thêm một project, hoặc một thư mục chứa nhiều project |
+| nút **Bỏ khỏi danh sách** | `D` | bỏ khỏi danh sách, không xoá file |
+| bấm ô tìm | `/` | tìm theo tên hoặc đường dẫn |
+| nhấp phải vào project | `Ctrl+P` | mở bảng lệnh |
+| nút **Thoát** | `Q` | thoát |
+
+Muốn bôi đen chữ để chép trong lúc giao diện đang mở, giữ `Shift` rồi kéo chuột (tuỳ terminal).
 
 Project trong `~\.na-hook\projects` và project bạn tạo hoặc mở bằng na-hook tự có trong danh sách. Project cũ chưa hiện thì thêm bằng `A`. Danh sách lưu ở `~\.na-hook\projects.json`.
 

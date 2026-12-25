@@ -15,11 +15,12 @@ const { initProject, readProject } = require("../src/core/project");
 const { readTranslations } = require("../src/core/project-translation");
 const { migrateStore } = require("../src/core/translation-store");
 const registry = require("../src/core/project-registry");
-const { ProjectUi, render } = require("../src/cli/tui");
+const { ProjectUi, inputParser } = require("../src/cli/tui");
+const { render } = require("../src/cli/tui-screen");
 
 const listFile = path.join(process.env.HOME, ".na-hook", "projects.json");
 const strip = text => text.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "");
-const screen = (state, options) => render(state, { color: false, ...options }).join("\n");
+const screen = (state, options) => render(state, { depth: 1, ...options }).lines.map(strip).join("\n");
 
 function makeProject(dir, rows, name = path.basename(dir)) {
   const game = path.join(temp, "games", name);
@@ -95,13 +96,13 @@ async function main() {
 
   // ---- screen ----
   const state = { items: [], selected: null, mode: "list", query: "", input: "", message: "" };
-  assert.match(screen(state), /Nhấn A để thêm/);
+  assert.match(screen(state), /Bấm “Thêm project”/);
   const item = (root, progress, error = null) => ({ root, progress, error });
   state.items = [item("/p/Một", { total: 10024, translated: 8120, untranslated: 1904, needs_review: 37, approved: 5200 }),
     item("/p/\x1b[2JEvil\u202e", null, "không thấy thư mục game"), item("/p/日本語ゲーム", { total: 1000, translated: 999, untranslated: 1, needs_review: 0, approved: 0 })];
   state.selected = "/p/Một";
   const shown = screen(state);
-  assert.match(shown, /❯ Một +████████░░  81%  8\.120\/10\.024/);
+  assert.match(shown, /❯ Một +█████████░░░  81% +8\.120\/10\.024/);
   assert.match(shown, /Chưa dịch 1\.904 · Cần xem lại 37 · Đã duyệt 5\.200/);
   assert.match(shown, /99%/, "one row left is not 100%");
   assert.match(shown, /⚠ không thấy thư mục game/);
@@ -109,7 +110,9 @@ async function main() {
   state.items.push(...Array.from({ length: 50 }, (_, i) => item("/p/" + "Tên rất dài ".repeat(12) + i, null)));
   for (const selected of [0, 25, 52]) for (const [cols, rows] of [[80, 24], [40, 12], [20, 8], [200, 60]]) {
     state.selected = state.items[selected].root;
-    const lines = render(state, { cols, rows, color: false });
+    const view = render(state, { cols, rows, depth: 1 }), lines = view.lines.map(strip);
+    for (const z of view.zones) assert.ok(z.x >= 0 && z.y >= 0 && z.x + z.w <= cols && z.y + z.h <= rows, cols + "x" + rows + " zone " + z.id + " is on screen");
+    for (const id of ["open", "edit", "hide", "add", "quit"]) assert.ok(view.zones.some(z => z.id === id), cols + "x" + rows + " has button " + id);
     assert.ok(lines.length <= rows, cols + "x" + rows + " fits the height");
     assert.ok(lines.some(text => text.includes("❯")), cols + "x" + rows + " shows the selection");
     for (const text of lines) {
@@ -117,6 +120,22 @@ async function main() {
       assert.ok([...text].length + wide < cols, cols + "x" + rows + " fits the width: " + text);
     }
   }
+
+  for (const mode of ["add", "menu"]) for (const [cols, rows] of [[80, 24], [40, 12], [20, 8]]) {
+    const view = render({ ...state, mode }, { cols, rows });
+    assert.ok(view.lines.length <= rows);
+    assert.ok(!view.zones.some(z => ["row", "open", "quit"].includes(z.id)), "a dialog blocks the screen behind it");
+  }
+
+  // ---- input parsing ----
+  const seen = [];
+  const parser = inputParser({ onMouse: e => seen.push(e), onText: t => seen.push(t), onEscape: () => seen.push("ESC") });
+  for (const part of ["a\x1b[<0;1", "0;5Mb", "\x1b[<65;1;2M\x1b[B", "\x1b", "[A"]) parser.push(Buffer.from(part));
+  const accent = Buffer.from("é");
+  parser.push(accent.subarray(0, 1)); parser.push(accent.subarray(1));
+  parser.push(Buffer.from("\x1b"));
+  await new Promise(r => setTimeout(r, 120));
+  assert.deepEqual(seen, ["a", { code: 0, x: 9, y: 4, down: true }, "b", { code: 65, x: 0, y: 1, down: true }, "\x1b[B", "\x1b[A", "é", "ESC"]);
 
   // ---- keys, through real keypress parsing ----
   const input = new PassThrough(), output = new PassThrough();
@@ -150,7 +169,7 @@ async function main() {
   await send("pha\r");
   assert.equal(ui.state.query, "alpha");
   assert.equal(ui.state.selected, alpha);
-  await send("/"); ui.key("", { name: "escape" });
+  await send("/"); await send("\x1b"); await new Promise(r => setTimeout(r, 80));
   assert.equal(ui.state.query, "");
 
   await send("a"); await send(path.join(temp, "nowhere") + "\r");
@@ -160,6 +179,45 @@ async function main() {
   await send("d");
   assert.ok(!ui.state.items.some(x => x.root === gamma));
   assert.equal(ui.state.selected, beta, "selection moves to a neighbour");
+
+  // ---- mouse ----
+  const mouse = async (id, arg, code = 0, end = "M") => {
+    const z = [...ui.zones].reverse().find(q => q.id === id && (arg === undefined || q.arg === arg));
+    assert.ok(z, "zone " + id + " exists");
+    await send("\x1b[<" + code + ";" + (z.x + 2) + ";" + (z.y + 1) + end);
+  };
+  opened.length = 0;
+  await mouse("row", alpha); await mouse("row", alpha, 0, "m");
+  assert.equal(ui.state.selected, alpha);
+  assert.deepEqual(opened, [], "one click only selects");
+  await mouse("row", alpha);
+  assert.deepEqual(opened, [alpha], "double click opens");
+  await mouse("row", beta); await mouse("open");
+  assert.deepEqual(opened, [alpha, beta]);
+  await mouse("edit");
+  assert.equal(opened.length, 3);
+  await send("\x1b[<64;5;5M");
+  assert.equal(ui.state.selected, alpha, "wheel moves the selection");
+  await mouse("quit", undefined, 35);
+  assert.equal(ui.state.hover.id, "quit", "hover does not click");
+  assert.equal(ended, false);
+  await mouse("row", beta, 2);
+  assert.equal(ui.state.mode, "menu", "right click opens commands");
+  assert.equal(ui.state.selected, beta);
+  await mouse("dialog");
+  assert.equal(ui.state.mode, "menu", "clicking inside a dialog keeps it open");
+  await send("\x1b[<0;1;1M");
+  assert.equal(ui.state.mode, "list", "clicking outside closes it");
+  await mouse("add"); await send(gamma); await mouse("confirm");
+  assert.equal(ui.state.selected, gamma);
+  await mouse("hide");
+  assert.ok(!ui.state.items.some(x => x.root === gamma));
+  await mouse("search"); await send("beta\r");
+  assert.equal(ui.state.selected, beta);
+  await send("\x10");
+  assert.equal(ui.state.mode, "menu", "ctrl+p opens commands");
+  await mouse("close"); await send("/\x15\r");
+  assert.equal(ui.state.query, "");
 
   // Live update, and a game folder that disappears and comes back.
   const alphaItem = ui.state.items.find(x => x.root === alpha);
@@ -173,10 +231,10 @@ async function main() {
   ui.open = async () => { throw new Error("no file manager"); };
   await send("\r");
   assert.match(ui.state.message, /Lỗi: no file manager/);
-  await send("q");
+  await mouse("quit");
   await done;
   assert.equal(raw, false);
-  assert.ok(written.endsWith("\x1b[?25h\x1b[?1049l"), "terminal is restored");
+  assert.ok(written.endsWith("\x1b[?1006l\x1b[?1003l\x1b[?1000l\x1b[?25h\x1b[?1049l"), "terminal is restored");
 
   // ---- command ----
   const cli = args => spawnSync(process.execPath, [path.join(__dirname, "..", "bin", "na-hook.js"), ...args], { encoding: "utf8", timeout: 30000 });
