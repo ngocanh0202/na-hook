@@ -1445,6 +1445,8 @@ async function releaseCommand(argv){
     const profile=await new App().getProfile();
     result=exportProjectSkill(project,profile,getVerifiedProxy(project,opts.proxy));
   }else if(action==="package"){
+    // A NIKKE project has one kind of installer: no --game needed.
+    if(!opts.game && !opts.proxy && require("../games/nikke/nikke").isNikke(project)) opts.game="nikke";
     if(opts.game){
       if(opts.proxy || opts.icon) throw new Error("--game builds a standalone game installer");
       const built=await require("../release/game-installer").buildInstaller(project,opts.game,!!opts["require-approved"]);
@@ -1672,7 +1674,7 @@ function main(argv){
     console.log("  na-hook ui                      # project list in the terminal: progress, open folder, edit");
     console.log('  na-hook project init --game <dir>  # initialize from a separate project directory');
     console.log('  na-hook project status [--json] | na-hook inventory | na-hook extract');
-    console.log('  na-hook nikke --help  # NIKKE PC locale commands');
+    console.log('  na-hook nikke --help  # NIKKE PC commands; na-hook nikke package [project] builds the installer EXE');
     console.log('  na-hook proxy-import <project> [file] [--swap] [--apply]  # continue from an installed proxy Việt hóa');
     console.log('  na-hook project import-from <old project> [--project DIR] [--apply]  # upgrade: move translations from an older project');
     console.log('  na-hook translate ai|machine --help  # AI work batch or offline Hy-MT machine drafts');

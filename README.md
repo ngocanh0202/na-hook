@@ -32,7 +32,13 @@ Nguyên tắc: **trích xuất chữ từ file game trước** (đầy đủ, l�
 
 > **Rủi ro khóa tài khoản.** NIKKE là game online có chống gian lận (ACE). na-hook thay `sqlite3.dll` của game; việc này có thể vi phạm điều khoản và khiến tài khoản bị khóa, kể cả khi game đang chạy bình thường. na-hook không che giấu việc này. Hãy thử bằng tài khoản phụ trước. Vì lý do đó lệnh cài bắt buộc có `--accept-ban-risk`.
 
-**Cần có:** Windows, NIKKE PC đã tải xong dữ liệu, Node.js **22.13+**, Python **3.11+** với `python -m pip install pycryptodome` (đặt `NA_HOOK_PYTHON` nếu muốn chỉ định Python), và na-hook **0.11.20 trở lên** (bản cũ hơn cài bằng cách sửa catalog và bị game từ chối).
+**Cần có:** Windows, NIKKE PC đã tải xong dữ liệu, Node.js **22.13+**, và na-hook **0.12.0 trở lên**. Phần Python chỉ cần chuẩn bị một lần:
+
+```powershell
+na-hook nikke setup
+```
+
+Lệnh này dùng Python 3.11+ có sẵn PyCryptodome nếu tìm thấy; nếu không, nó tạo môi trường riêng ở `~\.na-hook\python` (qua `uv` hoặc Python 3.11+ đang có), không đụng tới Python của máy. Muốn tự chỉ định Python: đặt `NA_HOOK_PYTHON`.
 
 **1. Tạo dự án và lấy chữ** (chỉ đọc game):
 
@@ -65,12 +71,23 @@ na-hook nikke apply . --all --accept-ban-risk
 
 **Gỡ:** thoát game và launcher, rồi `na-hook nikke restore .` để trả lại `sqlite3.dll` gốc và xóa các bảng đã dịch.
 
+**5. Đóng gói cho người khác, một lệnh** (trong thư mục dự án; ở chỗ khác thì thêm đường dẫn dự án):
+
+```powershell
+na-hook nikke package
+```
+
+Ra file `release\NIKKE-Viet-hoa-<ngày>.exe`. Qua agent (MCP): nói "đóng gói bản Việt hóa", agent gọi `release_package`. Người chơi chỉ cần chạy file này, không cần Node.js hay Python. Lệnh lấy mọi câu đã dịch trong dự án, câu chưa dịch giữ tiếng Anh, và không đổi gì trong game của bạn.
+
+- Bộ cài chỉ chạy với đúng phiên bản dữ liệu game lúc đóng gói. Game cập nhật thì `extract`, `import`, dịch phần mới rồi đóng gói lại.
+- Người chơi gỡ bản cũ bằng chính EXE cũ trước khi cài bản mới, nên file cũ không bị ghi đè.
+- File chứa DLL và bảng chữ của game; cân nhắc bản quyền trước khi đăng công khai. Rủi ro khóa tài khoản áp dụng cho mọi người cài, bộ cài có hỏi trước.
+
 **Khi cần xem lại**
 
 - **Game có đọc bản dịch không?** Mỗi lần mở game, `%LOCALAPPDATA%\na-hook\nikke-proxy.log` được ghi mới; dòng `opened <mã>` nghĩa là game đã mở một bảng tiếng Việt. `nikke check` báo điều này ở `proxy.last_run`. Bảng chỉ được mở khi game cần tới nó.
 - **Sau khi game cập nhật**, bảng nào đổi sẽ tự về tiếng Anh. Chạy lại `extract`, `import`, dịch phần mới rồi `apply`. Nếu na-hook báo game có `sqlite3.dll` khác thì cần cập nhật na-hook.
 - **Từng cài bằng na-hook 0.11.19 trở về trước** (game báo `database disk image is malformed`): chạy `na-hook nikke restore .` một lần trước, hoặc để game tự Repair.
-- **Chia sẻ cho người khác:** `na-hook package --game nikke` tạo bộ cài EXE, xem [bên dưới](#bộ-cài-exe-thử-nghiệm-cho-từng-game).
 
 **Cách hoạt động.** Các bảng của NIKKE có chữ ký, sửa bảng nào game từ chối bảng đó ([`docs/nikke-catalog-probe.md`](docs/nikke-catalog-probe.md)). `apply` không sửa chúng: nó đặt một `sqlite3.dll` trung gian (mã nguồn ở `src/games/nikke/proxy`) để mở bản sao đã dịch của từng bảng, và chuyển mọi việc khác cho DLL gốc, được giữ lại với tên `sqlite3_orig.dll`.
 
@@ -430,7 +447,7 @@ Trong thư mục dự án na-hook của game, chạy một trong các lệnh sau
 | --- | --- |
 | `na-hook package --game offline` | Dùng cho mọi game offline có bộ dựng: RPG Maker, Ren'Py, Unreal, Unity. Unreal cần repak, Unity cần Python với UnityPy; cả hai cần dữ liệu đã trích xuất. |
 | `na-hook package --game reverse1999` (tạm dừng) | Thay trực tiếp bảng đăng nhập và bảng tiếng Anh .json.dat trên bản sao. Giữ 48 byte đầu và giải mã lại để kiểm tra. Game có thể tải lại tài nguyên hoặc từ chối dữ liệu đã thay đổi. |
-| `na-hook package --game nikke` | Đóng gói các dòng đã dịch trong project (như `nikke apply`): bảng đã dịch, DLL trung gian và `sqlite3.dll` gốc của game. Cần Python với pycryptodome, thư mục NIKKE/game và Unity cùng trong một thư mục cha. Bộ cài hỏi người chơi về rủi ro khóa tài khoản trước khi cài. |
+| `na-hook nikke package` (hoặc `na-hook package` trong dự án NIKKE) | Đóng gói các dòng đã dịch trong project (như `nikke apply`): bảng đã dịch, DLL trung gian và `sqlite3.dll` gốc của game. Cần `na-hook nikke setup`, thư mục NIKKE/game và Unity cùng trong một thư mục cha. Bộ cài hỏi người chơi về rủi ro khóa tài khoản trước khi cài. |
 
 Các lệnh xuất EXE trong `release` và in JSON có `installer_path`. Thêm `--require-approved` để chỉ dùng dòng đã duyệt, trừ gói NIKKE. Hãy thử trên bản sao trước khi phát hành. Các gói thay tệp có thể chứa tài nguyên của game.
 
@@ -852,7 +869,7 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 | `proxy_build` {recipe} | Biên dịch adapter (native: Visual Studio C++; managed: csc) |
 | `proxy_evidence` {file, observed} | Ghi bằng chứng người chơi thử đã thấy chữ dịch (chỉ sau khi người dùng xác nhận) |
 | `proxy_verify` {file} | Đối chiếu DLL với bằng chứng + phiên bản game, chọn để đóng gói |
-| `release_package` {proxy?, icon?, require_approved?} | Tạo bộ cài `release/na-hook-<id>.exe` (chọn thư mục game, Cài đặt / Gỡ cài đặt; không phải launcher, người chơi vẫn mở game bằng exe gốc) |
+| `release_package` {proxy?, icon?, require_approved?} | Tạo bộ cài `release/na-hook-<id>.exe` (chọn thư mục game, Cài đặt / Gỡ cài đặt; không phải launcher, người chơi vẫn mở game bằng exe gốc). Project NIKKE: không cần tham số, tạo `release/NIKKE-Viet-hoa-<ngày>.exe` |
 | `nikke_extract` {} | NIKKE PC: đọc bảng locale tiếng Anh từ cache đã tải vào `story/locale.sqlite3` (cần Python 3.11+ và PyCryptodome); từ chối khi game còn bản vá tiếng Việt của na-hook |
 | `nikke_import` {tables?} | NIKKE PC: gộp các bảng locale vào bản dịch của project (mặc định: tất cả); dòng đổi → `needs_review`, dòng mất → `source_missing` |
 | `nikke_apply` {tables?, apply?} | NIKKE PC: mặc định chỉ kiểm tra; `apply:true` cùng `accept_ban_risk:true` cài các bảng đã dịch qua `sqlite3.dll` trung gian (có rủi ro khóa tài khoản). Báo theo từng bảng, kèm id các dòng bị giữ lại; bảng lỗi bị bỏ, bảng khác vẫn áp |
@@ -944,7 +961,7 @@ src/engines/              # game offline: xử lý theo engine
   unreal.js, locres.js    # Unreal: repak, .locres đọc/ghi (Legacy → Optimized_CityHash64_UTF16), patch pak
 src/games/                # code riêng từng game
   index.js                # danh sách adapter game cho release
-  nikke/                  # NIKKE: nikke.js (lệnh na-hook nikke), nikke-locale.js, nikke-proxy.js (cài/gỡ), proxy/ (sqlite3.dll trung gian: mã C, .def, build.js)
+  nikke/                  # NIKKE: nikke.js (lệnh na-hook nikke), nikke-locale.js, nikke-python.js (tìm/tạo Python), nikke-proxy.js (cài/gỡ), proxy/ (sqlite3.dll trung gian: mã C, .def, build.js)
   reverse1999/            # Reverse:1999: reverse1999.js (định dạng dữ liệu), adapter.js (patch/release)
 src/runtime/              # chạy cùng game: Frida, helper UAC, DLL native
   frida-ctrl.js           # Frida: 3 script slot (capture, inject, mount)

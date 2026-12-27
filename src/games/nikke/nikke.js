@@ -10,6 +10,7 @@ const { mergeSources, readTranslations, rowId } = require("../../core/project-tr
 const { migrateStore, readEntry } = require("../../core/translation-store");
 const { capIds, ROLLBACK } = require("../../release/release-rows");
 const proxy = require("./nikke-proxy");
+const { nikkePython, setupPython } = require("./nikke-python");
 
 const TABLE = /^Locale_[A-Za-z0-9_]+$/;
 const SOURCE = /^nikke-locale\/download\/(Locale_[A-Za-z0-9_]+)\.lsc$/;
@@ -58,9 +59,9 @@ function readCoverage(project) {
 }
 
 function defaultRunPython(script, args, input) {
-  const exe = process.env.NA_HOOK_PYTHON || process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
+  const [exe, ...before] = nikkePython();
   return new Promise((resolve, reject) => {
-    const child = spawn(exe, ["-X", "utf8", path.join(PY_DIR, script), ...args], { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(exe, [...before, "-X", "utf8", path.join(PY_DIR, script), ...args], { stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "", stderr = "";
     child.stdout.on("data", chunk => { stdout += chunk; });
     child.stderr.on("data", chunk => { stderr += chunk; process.stderr.write(chunk); });
@@ -249,10 +250,33 @@ async function restoreGame(project, { runPython, closed } = {}) {
   return { restored: true, removed: removed ? "proxy and catalog patch" : "catalog patch" };
 }
 
+/** Whether a project's game folder is NIKKE PC. */
+function isNikke(project) {
+  return fs.existsSync(path.join(project.game_root, "nikke.exe")) && fs.existsSync(path.join(project.game_root, "nikke_Data"));
+}
+
+/** Per table: how many rows ship, how many stay English, and the rows held back for a problem (with ids to fix). */
+function packageSummary(reports) {
+  return reports.map(({ table, changes, held }) => {
+    const { untranslated, ...problems } = held;
+    return { table, translated: changes, untranslated: untranslated?.count || 0, ...(Object.keys(problems).length ? { held: problems } : {}) };
+  });
+}
+
+/** Build the installer EXE for other players and report what a person needs to know about it. */
+async function packageGame(project) {
+  const built = await require("../../release/game-installer").buildInstaller(project, "nikke");
+  return { installer_path: built.installer_path, size_mb: Math.round(fs.statSync(built.installer_path).size / 1e6), translated: built.applied, tables: packageSummary(built.tables),
+    note: "Works only on the game data version it was built from: package again after a game update. Players uninstall the old version with its own EXE before installing a new one.",
+    risk: proxy.RISK };
+}
+
 async function run([action, root, ...rest]) {
+  if (action === "setup" && root === undefined) { console.log(JSON.stringify(setupPython(), null, 2)); return 0; }
+  if (action === "package" && !rest.length) { console.log(JSON.stringify(await packageGame(readProject(path.resolve(root || "."))), null, 2)); return 0; }
   const acceptRisk = action === "apply" && rest.includes("--accept-ban-risk");
   if (acceptRisk) rest = rest.filter(item => item !== "--accept-ban-risk");
-  const usage = "na-hook nikke extract|restore <project> OR na-hook nikke import|check|apply <project> <Locale_Table...|--all> (apply also needs --accept-ban-risk)";
+  const usage = "na-hook nikke extract|restore <project> OR na-hook nikke import|check|apply <project> <Locale_Table...|--all> (apply also needs --accept-ban-risk) OR na-hook nikke package [project] (installer EXE for other players) OR na-hook nikke setup (once: Python for NIKKE)";
   if (action === "--help" || !action) { console.log(usage); return 0; }
   const many = ["import", "check", "apply"].includes(action);
   if (!root || !(["extract", "restore"].includes(action) ? !rest.length :
@@ -268,4 +292,4 @@ async function run([action, root, ...rest]) {
   return result.tables?.some(item => item.status === "failed") ? 1 : 0;
 }
 
-module.exports = { run, editsFor, looksVietnamese, cachePaths, catalogState, extractLocale, importTables, buildTables, withBuildFolder, applyTables, restoreGame };
+module.exports = { run, editsFor, looksVietnamese, cachePaths, catalogState, extractLocale, importTables, buildTables, withBuildFolder, applyTables, restoreGame, isNikke, packageGame, packageSummary };

@@ -45,6 +45,24 @@ assert.rejects(Promise.resolve().then(() => run(["restore", ".", table])), /na-h
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
+{
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+  const { isNikke, packageSummary } = require("../src/games/nikke/nikke");
+  const { freeName } = require("../src/release/package-release");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nikke-package-"));
+  try {
+    fs.writeFileSync(path.join(dir, "nikke.exe"), "");
+    assert.equal(isNikke({ game_root: dir }), false);
+    fs.mkdirSync(path.join(dir, "nikke_Data"));
+    assert.equal(isNikke({ game_root: dir }), true);
+    assert.equal(path.basename(freeName(dir, "NIKKE-Viet-hoa-2026-01-02")), "NIKKE-Viet-hoa-2026-01-02.exe");
+    fs.writeFileSync(path.join(dir, "NIKKE-Viet-hoa-2026-01-02.exe"), "given to players");
+    assert.equal(path.basename(freeName(dir, "NIKKE-Viet-hoa-2026-01-02")), "NIKKE-Viet-hoa-2026-01-02-2.exe", "an earlier installer is kept");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  const invalid = { count: 1, ids: ["a"] };
+  assert.deepEqual(packageSummary([{ table: "Locale_A", changes: 3, held: { untranslated: { count: 9, ids: ["b"] }, invalid } }, { table: "Locale_B", changes: 2, held: {} }]),
+    [{ table: "Locale_A", translated: 3, untranslated: 9, held: { invalid } }, { table: "Locale_B", translated: 2, untranslated: 0 }]);
+}
 console.log("NIKKE project selection OK");
 
 if (Number(process.versions.node.split(".")[0]) >= 22 && require("node:module").isBuiltin("node:sqlite")) {

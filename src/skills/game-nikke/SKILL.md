@@ -7,7 +7,7 @@ description: "Use when the game is GODDESS OF VICTORY: NIKKE on PC (nikke.exe, n
 
 Use the MCP tools below (project mode). The CLI does the same: `na-hook nikke extract <project>`, `na-hook nikke import|check <project> --all` (or table names), `na-hook nikke apply <project> --all --accept-ban-risk`, `na-hook nikke restore <project>`. Track UI, lobby and story coverage separately. The general translate loop and review rules are in **game-translation-workflow** and **game-translation-review-release**.
 
-Requirements: Node 22.13+ (node:sqlite), Python 3.11+ with PyCryptodome.
+Requirements: Node 22.13+ (node:sqlite), Python 3.11+ with PyCryptodome. When a tool says Python is missing, ask the user, then run `na-hook nikke setup` once: it makes a private environment in `~/.na-hook/python`.
 
 ## Upgrade from an older project
 
@@ -51,7 +51,7 @@ Old project made by an earlier na-hook: create a new project for the same game, 
 
 ## Installer EXE for other players (experimental)
 
-`na-hook package --game nikke` packs the project's translated rows with the proxy and the game's original library. It installs only on the same game data version, asks the player to accept the ban risk, and uninstalls with the same EXE. Select the parent folder containing NIKKE and Unity. Use either the EXE or `nikke_apply` on one install, not both. The EXE contains game data; keep it out of toolkit releases.
+One command: `release_package {}` or `na-hook nikke package <project>` writes `release/NIKKE-Viet-hoa-<date>.exe`. It packs the project's translated rows with the proxy and the game's original library; report `translated` and the `held` rows per table, and that untranslated rows stay English. It installs only on the same game data version, asks the player to accept the ban risk, and uninstalls with the same EXE (players remove an old version with the old EXE first). Select the parent folder containing NIKKE and Unity. Use either the EXE or `nikke_apply` on one install, not both. The EXE contains game data; keep it out of toolkit releases.
 
 ## Edit translations
 

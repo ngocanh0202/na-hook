@@ -218,7 +218,15 @@ function packageRelease(project, proxy, { icon, requireApproved = false, testTra
   return { ...compile(project, prepared, icon), ...(prepared.invalid ? { invalid: prepared.invalid } : {}), rollback: ROLLBACK.patch };
 }
 
-function compile(project, { manifest, payloads }, icon) {
+/** <release>/<name>.exe, or <name>-2.exe ...: an installer already given to players is never overwritten, they need it to uninstall. */
+function freeName(release, name) {
+  for (let n = 1; ; n++) {
+    const file = path.join(release, name + (n > 1 ? "-" + n : "") + ".exe");
+    if (!fs.existsSync(file)) return file;
+  }
+}
+
+function compile(project, { manifest, payloads }, icon, name) {
   const testTranslations = manifest.test_installer;
   const release = resolveWithin(project.root, project.outputs.release);
   fs.mkdirSync(release, { recursive: true });
@@ -239,7 +247,7 @@ function compile(project, { manifest, payloads }, icon) {
     // A response file keeps large patch releases under the Windows command-line limit.
     fs.writeFileSync(path.join(stage, "build.rsp"), args.map(arg => '"' + arg + '"').join("\r\n"), "utf8");
     execute(compiler(), ["@build.rsp"], { cwd: stage });
-    const finalPath = resolveWithin(project.root, path.join(release, (testTranslations ? "na-hook-test-" : "na-hook-") + manifest.release_id + ".exe"));
+    const finalPath = name ? freeName(release, name) : resolveWithin(project.root, path.join(release, (testTranslations ? "na-hook-test-" : "na-hook-") + manifest.release_id + ".exe"));
     fs.renameSync(path.join(stage, "installer.exe"), finalPath);
     return {
       installer_path: finalPath, release_id: manifest.release_id, manifest,
@@ -251,4 +259,4 @@ function compile(project, { manifest, payloads }, icon) {
   }
 }
 
-module.exports = { assemble, compile, prepareRelease, packageRelease, proxyPayloads, collectPatch, describePatch, patchPreflight, patchRoot, generatedPath, PATCH_DIR };
+module.exports = { assemble, compile, freeName, prepareRelease, packageRelease, proxyPayloads, collectPatch, describePatch, patchPreflight, patchRoot, generatedPath, PATCH_DIR };

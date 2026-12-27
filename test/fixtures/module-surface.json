@@ -348,7 +348,10 @@
       "editsFor",
       "extractLocale",
       "importTables",
+      "isNikke",
       "looksVietnamese",
+      "packageGame",
+      "packageSummary",
       "restoreGame",
       "run",
       "withBuildFolder"
@@ -373,6 +376,15 @@
       "proxyStatus",
       "removeProxy",
       "requireClosed"
+    ]
+  },
+  "games/nikke/nikke-python": {
+    "type": "object",
+    "keys": [
+      "environment",
+      "environmentPython",
+      "nikkePython",
+      "setupPython"
     ]
   },
   "games/nikke/proxy/build": {
@@ -433,6 +445,7 @@
       "collectPatch",
       "compile",
       "describePatch",
+      "freeName",
       "generatedPath",
       "packageRelease",
       "patchPreflight",
