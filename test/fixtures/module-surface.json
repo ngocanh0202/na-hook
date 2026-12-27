@@ -55,6 +55,15 @@
       "visibleItems"
     ]
   },
+  "core/agents-file": {
+    "type": "object",
+    "keys": [
+      "AGENTS_FILE",
+      "CLAUDE_FILE",
+      "agentsBlock",
+      "ensureAgents"
+    ]
+  },
   "core/detect": {
     "type": "object",
     "keys": [
@@ -234,6 +243,7 @@
       "ensureGuide",
       "guideForBatch",
       "guideTemplate",
+      "isUntouchedGuide",
       "readGuide",
       "writeGuide"
     ]

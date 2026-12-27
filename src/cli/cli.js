@@ -31,6 +31,7 @@ const {flattenMap}=require("../runtime/frida-ctrl");
 const inventory=require("../core/inventory");
 const projectFiles=require("../core/project");
 const translationGuide=require("../core/translation-guide");
+const { ensureAgents }=require("../core/agents-file");
 const { buildProfile, readProfile }=require("../core/profile");
 const { mergeJsonSource, mergeSourceEntries, mergeSources, batchProjectTranslations, applyProjectTranslations, mergeCaptures, importProjectTranslations, readTranslations, BATCH_FILTERS, rowId }=require("../core/project-translation");
 const review=require("../core/review");
@@ -165,6 +166,14 @@ function buildAdvice(p){
   return a;
 }
 
+/** Everything an AI needs in a project folder: skills, AGENTS.md + CLAUDE.md, translation guide. */
+function prepareForAgents(project){
+  const game=require("../games/nikke/nikke").isNikke(project)?"nikke":undefined;
+  const guide=translationGuide.ensureGuide(project,{game});
+  const agents=ensureAgents(project,{game});
+  return { guide, agents, skills:agentSetup.installSkills({dir:project.root}) };
+}
+
 class App{
   constructor(startDir){
     this.project=rememberProject(projectFiles.resolveProject({workdir:process.env.NA_HOOK_WORKDIR,gameDir:startDir}));
@@ -246,11 +255,11 @@ class App{
     this.lastScan=null;
     this.inventoryCache=null;
     const persistent=process.env.NA_HOOK_WORKDIR&&path.resolve(process.env.NA_HOOK_WORKDIR)===project.root;
-    let agentSkills=null;
-    try{ agentSkills=agentSetup.installSkills({dir:project.root}).roots; }catch(e){ agentSkills={error:e.message}; }
+    let agentSkills=null, agentsFile=null;
+    try{ const prepared=prepareForAgents(project); agentSkills=prepared.skills.roots; agentsFile=prepared.agents; }catch(e){ agentSkills={error:e.message}; }
     const guide=translationGuide.ensureGuide(project);
     return { created, project_root:project.root, game_root:project.game_root, selected_exe:project.selected_exe||null,
-      translations_path:this._work(project.outputs.translations), translation_guide:guide.path, agent_skills:agentSkills,
+      translations_path:this._work(project.outputs.translations), translation_guide:guide.path, agent_skills:agentSkills, agents_file:agentsFile,
       note:persistent?null:"This session is bound to the project. To reopen it automatically later, set NA_HOOK_WORKDIR="+project.root+" in the MCP config (or start in that folder), or call project_init with project_dir again." };
   }
 
@@ -1340,6 +1349,12 @@ async function setupCommand(argv){
   return code;
 }
 
+function printPrepared({guide,agents,skills}){
+  console.log("Translation guide: "+guide.path);
+  console.log("AI instructions: "+agents.path+" ("+agents.status+")"+(agents.status==="kept"?" - your own file, na-hook did not change it":"")+", "+agents.claude.path+" ("+agents.claude.status+")");
+  console.log("Agent skills: "+skills.roots.join(", "));
+}
+
 async function projectCommand(argv){
   const sub=argv[1];
   const options=commandOptions(argv.slice(2),{switches:["json","no-skills"],values:["game","exe","source"]});
@@ -1349,11 +1364,12 @@ async function projectCommand(argv){
     rememberProject(saved);
     console.log("Project: "+saved.root);
     console.log("Game: "+saved.game_root);
-    console.log("Translation guide: "+translationGuide.ensureGuide(saved).path);
-    if(!options["no-skills"]){
-      const r=agentSetup.installSkills({dir:saved.root});
-      console.log("Agent skills: "+r.roots.join(", "));
-    }
+    if(options["no-skills"]) console.log("Translation guide: "+translationGuide.ensureGuide(saved).path);
+    else printPrepared(prepareForAgents(saved));
+    return 0;
+  }
+  if(sub==="agents"){
+    printPrepared(prepareForAgents(new App().requireProject()));
     return 0;
   }
   const app=new App();
@@ -1367,7 +1383,7 @@ async function projectCommand(argv){
     console.log(JSON.stringify(await app.projectRefresh({sources:options.source}),null,2));
     return 0;
   }
-  throw new Error("usage: na-hook project <init|status|refresh>");
+  throw new Error("usage: na-hook project <init|status|refresh|agents>");
 }
 
 async function inventoryCommand(argv){
@@ -1669,6 +1685,7 @@ function main(argv){
     console.log("  na-hook setup [--agent <id|all>] [--project [dir]]  # MCP config + skills for your AI agent(s) in one step");
     console.log("  na-hook mcp-config [--agent <id|a,b|all>] [--project [dir]] [--list] [--print] [--dry-run] [--json] [--cmd <cmd...>]");
     console.log("      agents: claude-code, claude-desktop, codex, vscode, cursor, opencode, gemini, windsurf");
+    console.log("  na-hook project agents          # create or refresh AGENTS.md, CLAUDE.md and the skills in this project");
     console.log("  na-hook skills install [dir] [--global] [--target claude,agents] | skills list  # copy the agent skills");
     console.log('  na-hook profile [dir] [--exe <file>] [--json] # one-shot game profile');
     console.log("  na-hook ui                      # project list in the terminal: progress, open folder, edit");

@@ -11,12 +11,20 @@ const { resolveWithin, withProjectLock, writeFileAtomic } = require("./project")
 const GUIDE_FILE = "translation-guide.md";
 const GUIDE_LIMIT = 12 * 1024;
 const TEMPLATE = path.join(__dirname, "templates", "translation-guide.md");
+const GAME_TEMPLATES = { nikke: path.join(__dirname, "templates", "translation-guide-nikke.md") };
 
 const digest = text => createHash("sha256").update(text).digest("hex");
 const guidePath = project => resolveWithin(project.root, GUIDE_FILE);
 
-function guideTemplate() {
-  return fs.readFileSync(TEMPLATE, "utf8");
+/** game: "nikke" gives that game's starter guide (characters, address pairs, terms). */
+function guideTemplate(game) {
+  return fs.readFileSync(GAME_TEMPLATES[game] || TEMPLATE, "utf8");
+}
+
+/** True while nobody has edited the guide: it still equals a template (line endings aside). */
+function isUntouchedGuide(content) {
+  const plain = text => text.replace(/\r\n/g, "\n").trim();
+  return [undefined, ...Object.keys(GAME_TEMPLATES)].some(game => plain(guideTemplate(game)) === plain(content));
 }
 
 function readGuide(project) {
@@ -31,11 +39,12 @@ function readGuide(project) {
   return { path: filename, exists: true, content, hash: digest(content), bytes: Buffer.byteLength(content), limit_bytes: GUIDE_LIMIT };
 }
 
-function ensureGuide(project) {
+function ensureGuide(project, { game } = {}) {
   const filename = guidePath(project);
   return withProjectLock(project.root, () => {
-    if (fs.existsSync(filename)) return { path: filename, created: false };
-    writeFileAtomic(filename, guideTemplate());
+    // A guide nobody has filled in yet may still move from the general template to the game's own.
+    if (fs.existsSync(filename) && !(GAME_TEMPLATES[game] && isUntouchedGuide(fs.readFileSync(filename, "utf8")))) return { path: filename, created: false };
+    writeFileAtomic(filename, guideTemplate(game));
     return { path: filename, created: true };
   });
 }
@@ -71,4 +80,4 @@ function guideForBatch(project) {
     warning: `translation guide is ${current.bytes} bytes; only the first 12 KiB is sent. Read the full guide with translation_guide before editing it, and shorten it.` };
 }
 
-module.exports = { GUIDE_FILE, GUIDE_LIMIT, guideTemplate, ensureGuide, readGuide, writeGuide, guideForBatch };
+module.exports = { GUIDE_FILE, GUIDE_LIMIT, guideTemplate, isUntouchedGuide, ensureGuide, readGuide, writeGuide, guideForBatch };

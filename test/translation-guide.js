@@ -122,6 +122,71 @@ try {
     assert.deepEqual(fs.readFileSync(manifest), before);
   });
 
+  const { ensureAgents, agentsBlock } = require("../src/core/agents-file");
+  const readIn = (project, name) => fs.readFileSync(path.join(project.root, name), "utf8");
+
+  test("ensureAgents creates both files, refreshes only its own block", () => {
+    const project = freshProject();
+    const first = ensureAgents(project);
+    assert.deepEqual([first.status, first.claude.status], ["created", "created"]);
+    assert.equal(readIn(project, "CLAUDE.md"), "@AGENTS.md\n");
+    const created = readIn(project, "AGENTS.md");
+    assert.match(created, /translation_batch[\s\S]*translation_apply[\s\S]*## Tiến độ và bàn giao/);
+    assert.doesNotMatch(created, /NIKKE/);
+    assert.equal(ensureAgents(project).status, "unchanged");
+    // Notes around the block survive a refresh byte for byte, "$&" included, in a CRLF file too.
+    const edited = ("# Của tôi $&\n\n" + created.replace("## Trước khi dịch", "## Cũ") + "- ghi chú $1\n").replace(/\n/g, "\r\n");
+    fs.writeFileSync(first.path, edited);
+    assert.equal(ensureAgents(project, { game: "nikke" }).status, "updated");
+    const after = readIn(project, "AGENTS.md");
+    assert.ok(after.startsWith("# Của tôi $&\r\n\r\n<!-- na-hook:start"));
+    assert.ok(after.endsWith("- Bước kế tiếp:\r\n- ghi chú $1\r\n"));
+    assert.ok(after.includes(agentsBlock("nikke").replace(/\n/g, "\r\n")));
+    assert.doesNotMatch(after, /[^\r]\n/);
+    assert.equal(ensureAgents(project, { game: "nikke" }).status, "unchanged");
+  });
+
+  test("ensureAgents keeps files the user wrote", () => {
+    const project = freshProject();
+    fs.writeFileSync(path.join(project.root, "AGENTS.md"), "mine");
+    fs.writeFileSync(path.join(project.root, "CLAUDE.md"), "mine too");
+    const r = ensureAgents(project);
+    assert.deepEqual([r.status, r.claude.status], ["kept", "kept"]);
+    assert.equal(readIn(project, "AGENTS.md"), "mine");
+    assert.equal(readIn(project, "CLAUDE.md"), "mine too");
+  });
+
+  test("a NIKKE guide replaces only an untouched template", () => {
+    const project = freshProject();
+    const { path: file } = guide.ensureGuide(project);
+    guide.ensureGuide(project, { game: "nikke" });
+    assert.equal(fs.readFileSync(file, "utf8"), guide.guideTemplate("nikke"));
+    assert.ok(Buffer.byteLength(guide.guideTemplate("nikke")) < guide.GUIDE_LIMIT / 2, "leaves room to grow");
+    for (const heading of ["## Nhân vật", "## Xưng hô", "## Giọng văn", "## Chờ người dùng xác nhận"]) assert.ok(guide.guideTemplate("nikke").includes(heading), heading);
+    fs.appendFileSync(file, "- của tôi\n");
+    const mine = fs.readFileSync(file, "utf8");
+    guide.ensureGuide(project, { game: "nikke" });
+    assert.equal(fs.readFileSync(file, "utf8"), mine);
+  });
+
+  test("CLI and project_init write the NIKKE files for a NIKKE game", () => {
+    const game = path.join(root, "nikke-game"), dir = path.join(root, "nikke-project");
+    fs.mkdirSync(path.join(game, "nikke_Data"), { recursive: true });
+    fs.writeFileSync(path.join(game, "nikke.exe"), "MZ");
+    fs.mkdirSync(dir);
+    const cli = (...args) => spawnSync(process.execPath, [bin, "project", ...args], { cwd: dir, encoding: "utf8", timeout: 15000 });
+    const init = cli("init", "--game", game);
+    assert.equal(init.status, 0, init.stderr);
+    assert.match(init.stdout, /AI instructions: .*AGENTS\.md \(created\)/);
+    assert.match(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8"), /## Riêng cho NIKKE/);
+    assert.match(fs.readFileSync(path.join(dir, "translation-guide.md"), "utf8"), /sư phụ/);
+    fs.rmSync(path.join(dir, "AGENTS.md"));
+    const agents = cli("agents");
+    assert.equal(agents.status, 0, agents.stderr);
+    assert.ok(fs.existsSync(path.join(dir, "AGENTS.md")));
+    assert.equal(quiet(() => new App().projectInit({ dir })).agents_file.status, "unchanged");
+  });
+
   test("CLI project init creates the guide", () => {
     const game = path.join(root, "cli-game"), dir = path.join(root, "cli-project");
     fs.mkdirSync(game);
@@ -129,10 +194,20 @@ try {
     const run = spawnSync(process.execPath, [bin, "project", "init", "--game", game, "--no-skills"], { cwd: dir, encoding: "utf8", timeout: 15000 });
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /Translation guide:/);
+    assert.ok(!fs.existsSync(path.join(dir, "AGENTS.md")), "--no-skills leaves out the AI files");
     assert.ok(fs.existsSync(path.join(dir, "translation-guide.md")));
   });
 
   const { batchProjectTranslations, mergeSourceEntries } = require("../src/core/project-translation");
+
+  test("translation_batch locator takes a prefix ending in *", () => {
+    const project = freshProject();
+    mergeSourceEntries(project, "s.json", ["a_1", "a_2", "ab_1", "a*"].map(locator => ({ locator, value: "Text " + locator })));
+    const got = locator => batchProjectTranslations(project, { locator }).items.map(i => i.source_ref.locator);
+    assert.deepEqual(got("a_*"), ["a_1", "a_2"]);
+    assert.deepEqual(got("a_1"), ["a_1"]);
+    assert.deepEqual(got("a_"), []);
+  });
   const withRow = project => mergeSourceEntries(project, "data.json", [{ locator: "a", value: "Hello." }]);
 
   test("batch includes the guide", () => {

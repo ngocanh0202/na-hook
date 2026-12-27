@@ -154,7 +154,7 @@ const q = (v) => String(v == null ? "" : v);
 const TOOLS = [
   // ---- static analysis ----
   T("project_init",
-    "Create a na-hook project for a game (or reopen an existing one) and bind this session to it. Project mode is required by project_extract, translation_editor, patch_build, proxy_* and release_package. The project folder holds every file na-hook writes; it must be outside the game folder. Call project_status first: when it already shows a project, do not create another.",
+    "Create a na-hook project for a game (or reopen an existing one) and bind this session to it. Project mode is required by project_extract, translation_editor, patch_build, proxy_* and release_package. The project folder holds every file na-hook writes; it must be outside the game folder. It also gets AGENTS.md (translation rules and hand-over notes for any AI: read it before translating, update its hand-over section before stopping), CLAUDE.md, a translation guide and the skills; files the user wrote are kept. Call project_status first: when it already shows a project, do not create another.",
     { game_dir: { type: "string", description: "Game folder (absolute). Required to create a project" },
       project_dir: { type: "string", description: "Project folder (default: NA_HOOK_WORKDIR, else ~/.na-hook/projects/<game folder name>). Created if missing" },
       exe: { type: "string", description: "Main executable relative to the game folder (when game_profile says it is ambiguous)" } }),
@@ -251,7 +251,7 @@ const TOOLS = [
       only: { type: "string", enum: ["untranslated", "flagged", "needs_review", "unreviewed", "machine_drafts", "changes_requested", "approved", "all", "update_delta"],
         description: "machine_drafts = unreviewed machine drafts (project only) | update_delta = source changes from latest applied project update | untranslated (default) | flagged = validation errors/warnings, or the source changed / disappeared | needs_review = source text changed since it was translated (value reset; see previous_translation) | unreviewed = translated, no human decision yet | changes_requested = a reviewer asked for changes (read review.note, fix, resend) | approved | all" },
       query: { type: "string", description: "Case-insensitive substring filter over key and value" },
-      source: { type: "string" }, locator: { type: "string" }, id: { type: "string" }, cursor: { type: "string" } }),
+      source: { type: "string" }, locator: { type: "string", description: "Exact source_ref.locator, or a prefix ending in * for a whole scene or table part (project only), e.g. Locale_MainScenario:d_main_30_01_s_*" }, id: { type: "string" }, cursor: { type: "string" } }),
   T("translation_apply",
     "Write translations into translations.json: entries [{key (or index), value}] (project mode: [{id, value}] + the batch revision). Each entry is validated; entries breaking placeholders are REJECTED (not written) and reported so you can resend them. Optional glossary [{term, translation, note}] is merged and then checked on every entry (warnings). Changing a value clears its earlier review decision. Review decisions (approve / request changes) belong to the human: translation_editor or translation_review_export + translation_import.",
     { translation_file: { type: "string" }, revision: { type: "integer" },

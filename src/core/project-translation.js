@@ -216,12 +216,14 @@ function batchProjectTranslations(project, {
     }
     offset = decoded.offset;
   }
+  // "Table:scene_*" takes every row whose locator starts that way: a whole scene, in file order.
+  const prefix = locator?.length > 1 && locator.endsWith("*") ? locator.slice(0, -1) : null;
   const translator = new TranslateModule();
   const page = translator.batch(data, { offset, limit, only, query, live,
     sinceRevision: only === "update_delta" ? data.metadata?.update_revision ?? Infinity : undefined,
     match: row => (!machineDrafts || (!row.source_missing && Boolean(row.machine_provider))) &&
       (source == null || row.source_ref?.path === source) &&
-      (locator == null || row.source_ref?.locator === locator) && (id == null || rowId(row) === id),
+      (locator == null || row.source_ref?.locator === locator || prefix !== null && Boolean(row.source_ref?.locator?.startsWith(prefix))) && (id == null || rowId(row) === id),
   });
   const items = page.items.map(item => {
     const row = multipart ? multipart.rowAt(item.index) : data.strings[item.index];

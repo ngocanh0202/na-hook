@@ -155,7 +155,7 @@ na-hook skills install --global   # chép lại skill mới cho agent (skill là
 
 - **Đóng agent trước khi cập nhật** (Claude Code, Codex, VS Code…): MCP server `na-hook` đang chạy giữ file, Windows có thể báo lỗi `EBUSY` / `EPERM`. Cập nhật xong mở lại agent để nạp phiên bản mới.
 - **Cấu hình MCP không cần làm lại**: đường dẫn `…\npm\node_modules\na-hook\bin\na-hook-mcp.js` không đổi khi cập nhật. Chỉ chạy lại `na-hook setup --agent <agent>` nếu đổi cách cài (global ↔ npx ↔ thư mục code) hoặc đổi bản Node.
-- **Skill trong từng dự án**: chạy lại `na-hook skills install .` trong thư mục dự án (skill do `project init` chép vào là bản cũ).
+- **Skill và `AGENTS.md` trong từng dự án**: chạy lại `na-hook project agents` trong thư mục dự án (skill do `project init` chép vào là bản cũ).
 - **Dùng qua npx**: `npx -y na-hook@latest …` luôn lấy bản mới nhất (`npx` có cache, thêm `@latest` để chắc chắn).
 - **Plugin Claude Code**: `/plugin marketplace update na-hook` rồi cài lại plugin trong `/plugin`. Plugin ưu tiên bản `na-hook` cài global, nên `npm i -g na-hook@latest` cũng cập nhật luôn MCP của plugin.
 - **Cài bằng script**: chạy lại đúng lệnh cài để lấy bản mới.
@@ -191,7 +191,7 @@ na-hook project init --game 'D:\Games\Ten Game'          # thêm --exe '<exe tư
 na-hook setup --project .                                # (tuỳ chọn) cấu hình MCP cấp dự án cho agent mở trong thư mục này
 ```
 
-`project init` tạo `na-hook.project.json` và **tự cài skill** vào `.claude\skills` (Claude Code) + `.agents\skills` (Codex, opencode, Gemini CLI…) của dự án; bỏ qua bằng `--no-skills`. Khi làm qua agent, tool MCP `project_init {game_dir}` làm việc tương tự (mặc định dự án ở `~\.na-hook\projects\<tên game>`). Mở lại dự án ở phiên sau: chạy agent trong thư mục dự án, hoặc đặt `NA_HOOK_WORKDIR=<thư mục dự án>` trong cấu hình MCP.
+`project init` tạo `na-hook.project.json` và **tự cài skill** vào `.claude\skills` (Claude Code) + `.agents\skills` (Codex, opencode, Gemini CLI…) của dự án, kèm **`AGENTS.md`** (quy tắc dịch và mục bàn giao cho mọi AI) và `CLAUDE.md` trỏ tới nó; bỏ qua bằng `--no-skills`. Dự án cũ: chạy `na-hook project agents` trong thư mục dự án để thêm hoặc cập nhật. File `AGENTS.md`, `CLAUDE.md` bạn tự viết được giữ nguyên; trong file do na-hook tạo, chỉ phần giữa hai dấu `na-hook:start` và `na-hook:end` được cập nhật. Khi làm qua agent, tool MCP `project_init {game_dir}` làm việc tương tự (mặc định dự án ở `~\.na-hook\projects\<tên game>`). Mở lại dự án ở phiên sau: chạy agent trong thư mục dự án, hoặc đặt `NA_HOOK_WORKDIR=<thư mục dự án>` trong cấu hình MCP.
 
 **Nâng cấp project tạo bằng bản na-hook cũ.** Project cũ vẫn mở được, nhưng muốn lên định dạng mới thì tạo project mới rồi chuyển công sức dịch sang:
 
@@ -260,7 +260,7 @@ Agent nạp skill **điểm vào** rồi đi lần lượt các skill sau. Bộ 
 | — | `game-nikke`, `game-reverse1999` | Skill riêng từng game (NIKKE PC; Reverse:1999 đang tạm dừng): trích xuất, thứ tự dịch, thử và phát hành. Skill chung trỏ tới khi nhận ra game | `na-hook nikke …`, `project_extract`, `proxy_*` | quay lại skill chung |
 | — | `project-upgrade` | Nâng cấp project tạo bằng bản na-hook cũ, chuyển bản dịch sang project mới, hỏi xoá project cũ | `project_init`, `project_import_from`, `project_extract` / `nikke_extract` | skill chung |
 
-**Hướng dẫn dịch:** `project init` tạo `translation-guide.md` trong thư mục dự án: bảng nhân vật, cặp xưng hô (ai gọi ai là gì, tự xưng là gì), giọng văn. Mỗi lô dịch đều kèm file này nên agent không quên; agent điền bảng từ tên người nói và **hỏi bạn** khi chưa rõ giới tính hay quan hệ, thay vì đoán. Bạn sửa file bằng trình soạn thảo bất kỳ.
+**Hướng dẫn dịch:** `project init` tạo `translation-guide.md` trong thư mục dự án: bảng nhân vật, cặp xưng hô (ai gọi ai là gì, tự xưng là gì), giọng văn. Mỗi lô dịch đều kèm file này nên agent không quên; agent điền bảng từ tên người nói và **hỏi bạn** khi chưa rõ giới tính hay quan hệ, thay vì đoán. Dự án NIKKE có sẵn bảng nhân vật chính, xưng hô và thuật ngữ để bạn duyệt. Bạn sửa file bằng trình soạn thảo bất kỳ.
 
 Giữa bước 3/4 và bước 5 là vòng dịch của skill 1: `translation_batch` → dịch → `translation_apply` → `validate_translations` → `font_check`. Agent không tự duyệt thay bạn; bạn duyệt trong trang sửa bản dịch (hoặc file `.html` gửi người khác) trước khi đóng gói.
 
@@ -647,7 +647,7 @@ na-hook --help                             # mọi lệnh
 | `na-hook mcp` | Chạy **MCP server** (stdio) cho AI agent |
 | `na-hook setup` / `mcp-config` / `skills install` | Kết nối AI agent (xem [Bắt đầu nhanh](#bắt-đầu-nhanh)) |
 | `na-hook ui` | Danh sách mọi dự án và tiến độ dịch ngay trong terminal (xem [`na-hook ui`](#xem-mọi-dự-án-trong-terminal-na-hook-ui)) |
-| `na-hook project init / status / refresh` | Dự án Việt hóa (xem [Tạo dự án](#3-tạo-dự-án-cho-game)) |
+| `na-hook project init / status / refresh / agents` | Dự án Việt hóa (xem [Tạo dự án](#3-tạo-dự-án-cho-game)) |
 | `na-hook translate edit / review / import / ai / machine` | Sửa, duyệt, nhập bản dịch; xuất lô cho AI; dịch máy Hy-MT (`--check` để kiểm tra) |
 | `na-hook mt setup [--status] [--yes]` | Cài Ollama + model Hy-MT cho dịch máy offline (hỏi trước khi cài) |
 | `na-hook nikke …` | Lệnh riêng NIKKE PC (`na-hook nikke --help`) |
@@ -825,7 +825,7 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 
 | Tool | Ý nghĩa |
 |---|---|
-| `translation_batch` {translation_file, limit?, offset?, only?, query?} | Lô entry (JSON) kèm ngữ cảnh câu trước/sau, tag bắt buộc, thuật ngữ glossary, gợi ý độ dài, trạng thái duyệt. `only`: `untranslated` (mặc định), `flagged` (lỗi/cảnh báo hoặc nguồn đổi/mất), `needs_review` (nguồn đã đổi), `unreviewed`, `changes_requested`, `approved`, `machine_drafts`, `all`; `query`: tìm chuỗi |
+| `translation_batch` {translation_file, limit?, offset?, only?, query?} | Lô entry (JSON) kèm ngữ cảnh câu trước/sau, tag bắt buộc, thuật ngữ glossary, gợi ý độ dài, trạng thái duyệt. `only`: `untranslated` (mặc định), `flagged` (lỗi/cảnh báo hoặc nguồn đổi/mất), `needs_review` (nguồn đã đổi), `unreviewed`, `changes_requested`, `approved`, `machine_drafts`, `all`; `query`: tìm chuỗi; `source`: đúng một nguồn; `locator`: đúng một dòng, hoặc cả cảnh khi kết thúc bằng `*` |
 | `translation_apply` {translation_file, entries, glossary?, revision?} | Ghi bản dịch vào file (client không ghi file được vẫn dùng được); entry sai placeholder bị **từ chối** và báo lại; glossary được lưu trong file và kiểm tra trên mọi entry. Không nhận quyết định duyệt |
 | `translation_machine` {all?, save?, limit?, offset?, source?, query?, check?} | Dịch máy offline Hy-MT Anh → Việt cho dòng chưa dịch (chỉ trong project). `save:true` lưu bản nháp, không duyệt; `check:true` chỉ kiểm tra server |
 | `mt_setup` {confirm?, model?} | Xem kế hoạch / trạng thái cài Ollama + Hy-MT; `confirm:true` (sau khi người dùng đồng ý) chạy cài nền |
@@ -951,6 +951,7 @@ src/core/                 # phần dùng chung cho mọi game/engine
                           # project Việt hóa: gắn game, bản dịch theo id/revision, skill riêng, cập nhật nguồn
   project-registry.js     # danh sách dự án (~/.na-hook/projects.json) + tiến độ dịch cho na-hook ui
   translation-guide.js    # translation-guide.md của dự án (mẫu ở core/templates/), đi kèm mọi lô dịch
+  agents-file.js          # AGENTS.md + CLAUDE.md của dự án: quy tắc cho AI dịch, giữ nguyên phần bàn giao
   translation-store.js, translate.js  # translations.json: export/merge, CSV/PO/TSV, validate, batch/apply, glossary
   review.js               # file review .html độc lập; nhập lại CSV / PO / kết quả duyệt
   inventory.js            # game_inventory: quét 1 lần + cache, manifest ngoài game folder, JSON giới hạn

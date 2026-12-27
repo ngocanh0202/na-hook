@@ -11,7 +11,7 @@ const { isInside, resolveWithin, withProjectLock, writeFileAtomic } = require(".
 const { readTranslations, rowId, revisionOf } = require("./project-translation");
 const { TranslateModule } = require("./translate");
 const multipartStore = require("./translation-store");
-const { GUIDE_FILE, guideTemplate, readGuide } = require("./translation-guide");
+const { GUIDE_FILE, isUntouchedGuide, readGuide } = require("./translation-guide");
 
 const MANIFEST = "na-hook.project.json";
 const CAP = 20;
@@ -183,7 +183,7 @@ function planGuide(project, source) {
   const oldContent = fs.readFileSync(oldFile, "utf8");
   const current = readGuide(project);
   if (current.exists && current.content === oldContent) return { status: "kept" };
-  if (!current.exists || current.content === guideTemplate()) return { status: "copied", content: oldContent, path: current.path };
+  if (!current.exists || isUntouchedGuide(current.content)) return { status: "copied", content: oldContent, path: current.path };
   return { status: "kept", current_hash: current.hash, old_hash: sha256(oldContent) };
 }
 
