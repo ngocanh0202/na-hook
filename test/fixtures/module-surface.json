@@ -342,14 +342,16 @@
     "type": "object",
     "keys": [
       "applyTables",
+      "buildTables",
       "cachePaths",
       "catalogState",
       "editsFor",
       "extractLocale",
       "importTables",
       "looksVietnamese",
-      "restoreCatalog",
-      "run"
+      "restoreGame",
+      "run",
+      "withBuildFolder"
     ]
   },
   "games/nikke/nikke-locale": {
@@ -357,6 +359,32 @@
     "keys": [
       "hasNkdbHeader",
       "inspectNikkeLocaleCache"
+    ]
+  },
+  "games/nikke/nikke-proxy": {
+    "type": "object",
+    "keys": [
+      "BUNDLED",
+      "RISK",
+      "TABLES",
+      "gameLibrary",
+      "installProxy",
+      "paths",
+      "proxyStatus",
+      "removeProxy",
+      "requireClosed"
+    ]
+  },
+  "games/nikke/proxy/build": {
+    "type": "object",
+    "keys": [
+      "defFile"
+    ]
+  },
+  "games/nikke/proxy/pe-exports": {
+    "type": "object",
+    "keys": [
+      "peExports"
     ]
   },
   "games/reverse1999/adapter": {

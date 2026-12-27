@@ -1,15 +1,24 @@
-# na-hook — Việt hóa game Windows (CLI + MCP cho AI agent)
+# na-hook — Việt hóa NIKKE PC và game offline trên Windows
 
-CLI và MCP server cho **dịch game Windows**. na-hook lưu kết quả khảo sát và bản dịch trong thư mục làm việc riêng và **không bao giờ tự ghi vào thư mục game**: khi thử, bản dịch được áp trong RAM; khi phát hành, na-hook đóng gói **một file `.exe` cài đặt bản dịch**: người chơi chạy nó một lần, chọn thư mục game, bấm **Cài đặt Việt hóa** (gỡ được, trả lại tệp gốc). File này **không phải launcher**: sau khi cài, vẫn vào thư mục game và mở game bằng exe gốc như bình thường.
+na-hook là công cụ (CLI + MCP cho AI agent) để **đưa tiếng Việt vào game**. Trọng tâm là **GODDESS OF VICTORY: NIKKE bản PC**: trích xuất bảng chữ, dịch, cài thẳng vào game và gỡ ra được. Cùng quy trình đó dùng cho game offline làm bằng RPG Maker MV/MZ, Ren'Py, Unity và Unreal.
 
-Nguyên tắc: **trích xuất chữ từ file game trước** (đầy đủ, lặp lại được, không đụng vào tiến trình game). Frida chỉ là phương án cuối, khi đọc file không ra chữ.
+| Game | Tình trạng |
+|---|---|
+| **NIKKE PC** | ✅ **Hỗ trợ chính.** Đã thấy cốt truyện chính tiếng Việt trong game (27/12/2026). Có rủi ro khóa tài khoản. → [Việt hóa NIKKE](#việt-hóa-nikke-pc) |
+| **Game offline**: RPG Maker MV/MZ, Ren'Py, Unity, Unreal | 🧪 Dùng được, tùy từng game; luôn thử trên bản sao. → [Game offline làm được tới đâu](#game-offline-làm-được-tới-đâu) |
+| **Reverse:1999 PC** | ⏸️ **Tạm dừng.** Code vẫn còn nhưng không được phát triển hay kiểm tra với bản game mới. → [Chi tiết](#reverse1999-pc-global-tạm-dừng) |
+| Game online khác | ❌ Không hỗ trợ |
+
+Nguyên tắc: **trích xuất chữ từ file game trước** (đầy đủ, lặp lại được, không đụng vào tiến trình game). Frida chỉ là phương án cuối. Bản dịch nằm trong thư mục dự án riêng; na-hook không ghi vào thư mục game, trừ khi bạn chạy `nikke apply` / `nikke restore`. Với game offline, kết quả là **một file `.exe` cài đặt bản dịch**, gỡ được và không phải launcher.
 
 **Mục lục**
 
+- [Việt hóa NIKKE PC](#việt-hóa-nikke-pc)
+- [Game offline làm được tới đâu](#game-offline-làm-được-tới-đâu)
 - [Bắt đầu nhanh](#bắt-đầu-nhanh)
   - [1. Cài đặt](#1-cài-đặt) · [2. Kết nối AI agent](#2-kết-nối-ai-agent) · [3. Tạo dự án cho game](#3-tạo-dự-án-cho-game) ([xem mọi dự án: `na-hook ui`](#xem-mọi-dự-án-trong-terminal-na-hook-ui)) · [4. Giao việc cho agent](#4-giao-việc-cho-agent) · [5. Xem và sửa bản dịch](#5-xem-và-sửa-bản-dịch) · [6. Đóng gói bộ cài cho người chơi](#6-đóng-gói-bộ-cài-cho-người-chơi)
 - [Dùng CLI không cần agent](#dùng-cli-không-cần-agent)
-- [Hướng dẫn riêng từng game](#hướng-dẫn-riêng-từng-game)
+- [Bộ cài EXE thử nghiệm](#bộ-cài-exe-thử-nghiệm-cho-từng-game) · [Reverse:1999 (tạm dừng)](#reverse1999-pc-global-tạm-dừng)
 - [Engine hỗ trợ](#engine-hỗ-trợ)
 - [Khi trích xuất offline không được: dịch lúc chạy bằng Frida](#khi-trích-xuất-offline-không-được-dịch-lúc-chạy-bằng-frida)
 - [Tham khảo](#tham-khảo): [tính năng](#tính-năng) · [lệnh REPL](#lệnh-trong-repl--command) · [MCP server](#mcp-server) · [định dạng bản dịch](#định-dạng-bản-dịch-và-placeholder)
@@ -19,7 +28,74 @@ Nguyên tắc: **trích xuất chữ từ file game trước** (đầy đủ, l�
 
 ---
 
+## Việt hóa NIKKE PC
+
+> **Rủi ro khóa tài khoản.** NIKKE là game online có chống gian lận (ACE). na-hook thay `sqlite3.dll` của game; việc này có thể vi phạm điều khoản và khiến tài khoản bị khóa, kể cả khi game đang chạy bình thường. na-hook không che giấu việc này. Hãy thử bằng tài khoản phụ trước. Vì lý do đó lệnh cài bắt buộc có `--accept-ban-risk`.
+
+**Cần có:** Windows, NIKKE PC đã tải xong dữ liệu, Node.js **22.13+**, Python **3.11+** với `python -m pip install pycryptodome` (đặt `NA_HOOK_PYTHON` nếu muốn chỉ định Python), và na-hook **0.11.20 trở lên** (bản cũ hơn cài bằng cách sửa catalog và bị game từ chối).
+
+**1. Tạo dự án và lấy chữ** (chỉ đọc game):
+
+```powershell
+mkdir 'D:\VietHoa\Nikke'; cd 'D:\VietHoa\Nikke'
+na-hook project init --game 'D:\Nikke\NIKKE\game'     # thư mục chứa nikke.exe
+na-hook nikke extract .
+na-hook nikke import . Locale_MainScenario Locale_System
+```
+
+| Bảng | Nội dung |
+|---|---|
+| `Locale_MainScenario` | Cốt truyện chính |
+| `Locale_SubScenario` | Cốt truyện phụ (rất dài) |
+| `Locale_System` | Nút, menu, thông báo |
+| `Locale_Character` | Lời thoại tương tác nhân vật |
+
+`import . --all` nhập mọi bảng.
+
+**2. Dịch:** nhờ agent ("dịch project NIKKE này sang tiếng Việt", skill `game-nikke`), tự sửa bằng `na-hook translate edit --project .`, hoặc [dịch máy Hy-MT](#dịch-bằng-ai-hoặc-dịch-máy-hy-mt) rồi rà lại. na-hook không kèm bản dịch sẵn.
+
+**3. Kiểm tra rồi cài.** Thoát game **và** launcher trước khi cài:
+
+```powershell
+na-hook nikke check . --all                      # không ghi vào game; liệt kê câu bị giữ lại vì sai thẻ, biến
+na-hook nikke apply . --all --accept-ban-risk
+```
+
+**4. Mở game, chọn ngôn ngữ tiếng Anh.** Câu đã dịch hiện tiếng Việt, câu chưa dịch vẫn là tiếng Anh. Dịch thêm thì chạy lại `apply`.
+
+**Gỡ:** thoát game và launcher, rồi `na-hook nikke restore .` để trả lại `sqlite3.dll` gốc và xóa các bảng đã dịch.
+
+**Khi cần xem lại**
+
+- **Game có đọc bản dịch không?** Mỗi lần mở game, `%LOCALAPPDATA%\na-hook\nikke-proxy.log` được ghi mới; dòng `opened <mã>` nghĩa là game đã mở một bảng tiếng Việt. `nikke check` báo điều này ở `proxy.last_run`. Bảng chỉ được mở khi game cần tới nó.
+- **Sau khi game cập nhật**, bảng nào đổi sẽ tự về tiếng Anh. Chạy lại `extract`, `import`, dịch phần mới rồi `apply`. Nếu na-hook báo game có `sqlite3.dll` khác thì cần cập nhật na-hook.
+- **Từng cài bằng na-hook 0.11.19 trở về trước** (game báo `database disk image is malformed`): chạy `na-hook nikke restore .` một lần trước, hoặc để game tự Repair.
+- **Chia sẻ cho người khác:** `na-hook package --game nikke` tạo bộ cài EXE, xem [bên dưới](#bộ-cài-exe-thử-nghiệm-cho-từng-game).
+
+**Cách hoạt động.** Các bảng của NIKKE có chữ ký, sửa bảng nào game từ chối bảng đó ([`docs/nikke-catalog-probe.md`](docs/nikke-catalog-probe.md)). `apply` không sửa chúng: nó đặt một `sqlite3.dll` trung gian (mã nguồn ở `src/games/nikke/proxy`) để mở bản sao đã dịch của từng bảng, và chuyển mọi việc khác cho DLL gốc, được giữ lại với tên `sqlite3_orig.dll`.
+
+---
+
+## Game offline làm được tới đâu
+
+Đánh giá ngày 27/12/2026. "Dữ liệu thật" là chạy phần đọc và ghi trên file của game hoặc công cụ thật; **chưa engine nào được mở game lên để nhìn chữ** trong lần đánh giá này.
+
+| Engine | Khả năng | Đã kiểm tra | Chưa dịch được |
+|---|---|---|---|
+| **RPG Maker MV/MZ** | **Cao**, nên bắt đầu từ đây | 4 game mã nguồn mở (3 MV, 1 MZ): 1.553/1.553 dòng đọc được đều ghi lại đúng | Chữ do plugin hiển thị (lệnh plugin, `js/plugins.js`), chữ trong lệnh Script, chữ vẽ trong ảnh; dữ liệu bị mã hóa |
+| **Ren'Py** | **Cao** | Kịch bản `.rpy` của game mẫu chính thức *The Question*: 195 dòng, không lỗi. `.rpyc` / `.rpa` mới qua test giả lập | Chữ ghép trong code Python, chữ trong ảnh |
+| **Unity** | **Trung bình**, tùy game | File asset của 2 game Unity: đọc, ghi và mở lại được TextAsset. MonoBehaviour mới qua test giả lập | Chữ tạo trong code (cần DLL proxy), bundle mã hóa, catalog Addressables nhị phân, thay font. MonoBehaviour cần dựng được type tree từ file game |
+| **Unreal 4/5** | **Trung bình** | Đóng và mở pak V8B, V11 bằng `repak` thật với `.locres` tự tạo. Pak mã hóa mới qua test giả lập | Chữ không nằm trong `.locres`, pak kiểm tra chữ ký, thay font. Pak mã hóa cần khóa AES |
+| **Lua, Native/GDI** | Thấp | Test giả lập | Chỉ bắt được chữ lúc chạy, cần Frida hoặc DLL proxy |
+| **Godot, RPG Maker XP/VX/Ace, Kirikiri** | Chưa có bộ dựng bản vá | – | Dùng tool riêng của engine |
+
+Trước khi dịch cả game, hãy thử nhỏ trên **bản sao**: trích xuất, dịch vài chục câu ở đầu game, dựng bản vá, mở game xem chữ có hiện và có đủ dấu không. Bước này cho biết sớm game có thiếu font, giấu chữ trong code hay từ chối file đã đổi. Quy trình đầy đủ ở [Bắt đầu nhanh](#bắt-đầu-nhanh), chi tiết từng engine ở [Engine hỗ trợ](#engine-hỗ-trợ).
+
+---
+
 ## Bắt đầu nhanh
+
+Quy trình chung cho game offline. Với NIKKE, làm theo [mục riêng ở trên](#việt-hóa-nikke-pc); bước 1, 2 và 5 giống nhau.
 
 | Bước | Làm gì | Lệnh |
 |---|---|---|
@@ -32,7 +108,7 @@ Nguyên tắc: **trích xuất chữ từ file game trước** (đầy đủ, l�
 
 ### 1. Cài đặt
 
-Cần **Node.js 16+**; Frida, inject và bộ cài chỉ chạy trên **Windows**.
+Cần **Node.js 16+** (NIKKE cần 22.13+); Frida, inject và bộ cài chỉ chạy trên **Windows**.
 
 ```powershell
 npm i -g na-hook          # khuyến nghị: lệnh "na-hook" có sẵn ở mọi nơi
@@ -164,7 +240,7 @@ Agent nạp skill **điểm vào** rồi đi lần lượt các skill sau. Bộ 
 | 3 | `game-text-extraction` | **Trích xuất chữ từ file game** theo engine: RPG Maker, Ren'Py, Unity (UnityPy, StreamingAssets), Unreal (pak + khoá AES), JSON, Lua/native; Godot/Kirikiri qua tool ngoài | `project_extract`, `extract_strings` | dịch (trong skill 1), rồi 5 |
 | 4 | `game-runtime-capture` | **Chỉ khi** bước 3 đã thử hết mà không có chữ **và bạn đồng ý**, hoặc bạn yêu cầu Frida; cũng dùng để thử bản dịch trong game | `frida_spawn`, `load_hook`, `translate_inject`, `native_build` | dịch, rồi 5 |
 | 5 | `game-translation-review-release` | Xem, sửa, duyệt bản dịch; dựng bản vá, đóng gói bộ cài | `translation_editor`, `release_prepare`, `release_package` | xong |
-| — | `game-nikke`, `game-reverse1999` | Skill riêng từng game (NIKKE PC, Reverse:1999 PC Global): trích xuất, thứ tự dịch, thử và phát hành. Skill chung trỏ tới khi nhận ra game | `na-hook nikke …`, `project_extract`, `proxy_*` | quay lại skill chung |
+| — | `game-nikke`, `game-reverse1999` | Skill riêng từng game (NIKKE PC; Reverse:1999 đang tạm dừng): trích xuất, thứ tự dịch, thử và phát hành. Skill chung trỏ tới khi nhận ra game | `na-hook nikke …`, `project_extract`, `proxy_*` | quay lại skill chung |
 | — | `project-upgrade` | Nâng cấp project tạo bằng bản na-hook cũ, chuyển bản dịch sang project mới, hỏi xoá project cũ | `project_init`, `project_import_from`, `project_extract` / `nikke_extract` | skill chung |
 
 **Hướng dẫn dịch:** `project init` tạo `translation-guide.md` trong thư mục dự án: bảng nhân vật, cặp xưng hô (ai gọi ai là gì, tự xưng là gì), giọng văn. Mỗi lô dịch đều kèm file này nên agent không quên; agent điền bảng từ tên người nói và **hỏi bạn** khi chưa rõ giới tính hay quan hệ, thay vì đoán. Bạn sửa file bằng trình soạn thảo bất kỳ.
@@ -271,14 +347,14 @@ na-hook patch build                              # rồi: na-hook package
 
 ### Sửa bản dịch khi đang chơi
 
-**OCR cho NIKKE, Reverse:1999 và các game khác**
+**OCR cho NIKKE và các game khác**
 
 1. Chạy `na-hook translate edit --project 'D:\VietHoa\Nikke'` (thay đường dẫn bằng project của bạn). Mở URL cục bộ trong trình duyệt, mở **Đang chơi** rồi bấm **Chọn cửa sổ game**.
 2. Chỉ cấp quyền chia sẻ cửa sổ game. Kéo chuột khoanh vùng hội thoại trên ảnh xem trước, bấm **Bắt đầu OCR**. Trình duyệt đọc vùng này mỗi giây bằng bộ nhận dạng tiếng Việt và tiếng Anh trên máy. Ảnh không được lưu hoặc gửi ra ngoài máy.
 3. Chọn một trong 50 câu gần nhất để tìm theo nguyên văn hoặc bản dịch. Nếu OCR đọc sai hoặc bạn không muốn chia sẻ cửa sổ, nhập lời thoại rồi bấm **Tìm câu**. Kiểm tra ngữ cảnh và mã dòng trước khi sửa và bấm **Lưu**.
 4. Bấm **Dừng** để ngừng chia sẻ. Nếu đổi kích thước cửa sổ, chọn lại cửa sổ và khoanh lại vùng thoại.
 
-**Với NIKKE**, dùng OCR hoặc tìm tay, không kết nối Frida. Lưu chỉ cập nhật project. Thoát game và launcher trước khi [áp dụng lại bảng dịch NIKKE](#nikke-pc). OCR không can thiệp vào tiến trình game. Việc cài bản vá vẫn có rủi ro với game online.
+**Với NIKKE**, dùng OCR hoặc tìm tay, không kết nối Frida. Lưu chỉ cập nhật project. Thoát game và launcher trước khi [áp dụng lại bảng dịch NIKKE](#việt-hóa-nikke-pc). OCR không can thiệp vào tiến trình game. Việc cài bản vá vẫn có rủi ro với game online.
 
 **Hook cho game offline**
 
@@ -346,37 +422,6 @@ Dùng `--query` để lọc văn bản, `--source` cho đường dẫn nguồn t
 
 ## Hướng dẫn riêng từng game
 
-Agent có skill riêng cho các game này (`game-nikke`, `game-reverse1999`) và tự nạp khi nhận ra game. Phần dưới là lệnh để bạn tự chạy.
-
-### NIKKE PC
-
-Dùng Node.js 22.13 trở lên, Python 3.11 trở lên có SQLite deserialize và `python -m pip install pycryptodome`. Có thể đặt biến `NA_HOOK_PYTHON` trỏ đến trình thông dịch. Khởi tạo dự án với thư mục chứa `nikke.exe` và trích xuất từ bản game gốc.
-
-```powershell
-na-hook nikke extract D:/VietHoa/Nikke
-na-hook nikke import D:/VietHoa/Nikke Locale_System
-# Dịch qua translation_batch và translation_apply hoặc trang sửa bản dịch
-na-hook nikke check D:/VietHoa/Nikke Locale_System
-```
-
-Thay `Locale_System` bằng `Locale_MainScenario` cho cốt truyện, `Locale_SubScenario` cho hội thoại phụ hoặc `Locale_Character` cho tương tác nhân vật. Mỗi lần nhập một bảng tải về theo khóa gốc. Lệnh `check` chỉ kiểm tra trên bản sao.
-
-Hai lệnh sau ghi vào bộ nhớ đệm của game. Thoát game và launcher, tạm dừng trình quản lý mod và giữ thư mục `story/nikke-backups`.
-
-```powershell
-na-hook nikke apply D:/VietHoa/Nikke Locale_System
-# Chỉ chạy dòng tiếp theo khi muốn hoàn tác lần cài gần nhất
-na-hook nikke restore D:/VietHoa/Nikke
-```
-
-Chọn tiếng Anh trong game để kiểm tra dấu và độ dài nút. Hoàn tác theo thứ tự ngược trước khi sửa lại câu đã cài. Nếu danh mục thay đổi sau khi game cập nhật, trích xuất lại từ bản gốc mới. Gói na-hook không kèm dữ liệu game hay bản dịch sẵn.
-
-Với na-hook 0.11.16, `apply` báo đã cài nhưng NIKKE báo catalog hỏng (`database disk image is malformed`) và đòi Repair. Đừng cài lại. Phép thử trong [`docs/nikke-catalog-probe.md`](docs/nikke-catalog-probe.md) cho biết game có nhận một catalog đã sửa hay không.
-
-### Reverse:1999 PC Global
-
-Trích xuất bằng `project_extract` từ các bảng `json_language_*.json.dat` và `EN_Language.json`. Bản dịch hiện trong game qua DLL proxy `version.dll` + `na-hook-translations.tsv` (đã kiểm chứng trên PC Global 3.9.1), không thay bảng gốc. Thứ tự dịch (UI trước, rồi cốt truyện theo chương), cách thử và phát hành nằm trong skill [`game-reverse1999`](src/skills/game-reverse1999/SKILL.md).
-
 ### Bộ cài EXE thử nghiệm cho từng game
 
 Trong thư mục dự án na-hook của game, chạy một trong các lệnh sau trên Windows. Máy đóng gói cần Node.js và trình biên dịch .NET Framework. Máy người chơi dùng EXE với .NET Framework, không cần Node.js hoặc Python.
@@ -384,14 +429,20 @@ Trong thư mục dự án na-hook của game, chạy một trong các lệnh sau
 | Lệnh | Dữ liệu đầu vào |
 | --- | --- |
 | `na-hook package --game offline` | Dùng cho mọi game offline có bộ dựng: RPG Maker, Ren'Py, Unreal, Unity. Unreal cần repak, Unity cần Python với UnityPy; cả hai cần dữ liệu đã trích xuất. |
-| `na-hook package --game reverse1999` | Thay trực tiếp bảng đăng nhập và bảng tiếng Anh .json.dat trên bản sao. Giữ 48 byte đầu và giải mã lại để kiểm tra. Game có thể tải lại tài nguyên hoặc từ chối dữ liệu đã thay đổi. |
-| `na-hook package --game nikke` | Dùng Python với pycryptodome để kiểm tra gói có sẵn trong story/UI-vi gồm catalog.before, package/catalog.ndb và các tài nguyên thay đổi. Cần thư mục NIKKE/game và Unity cùng trong một thư mục cha. |
+| `na-hook package --game reverse1999` (tạm dừng) | Thay trực tiếp bảng đăng nhập và bảng tiếng Anh .json.dat trên bản sao. Giữ 48 byte đầu và giải mã lại để kiểm tra. Game có thể tải lại tài nguyên hoặc từ chối dữ liệu đã thay đổi. |
+| `na-hook package --game nikke` | Đóng gói các dòng đã dịch trong project (như `nikke apply`): bảng đã dịch, DLL trung gian và `sqlite3.dll` gốc của game. Cần Python với pycryptodome, thư mục NIKKE/game và Unity cùng trong một thư mục cha. Bộ cài hỏi người chơi về rủi ro khóa tài khoản trước khi cài. |
 
-Các lệnh xuất EXE trong `release` và in JSON có `installer_path`. Thêm `--require-approved` để chỉ dùng dòng đã duyệt, trừ gói NIKKE đã dựng sẵn. Hãy thử trên bản sao trước khi phát hành. Các gói thay tệp có thể chứa tài nguyên của game.
+Các lệnh xuất EXE trong `release` và in JSON có `installer_path`. Thêm `--require-approved` để chỉ dùng dòng đã duyệt, trừ gói NIKKE. Hãy thử trên bản sao trước khi phát hành. Các gói thay tệp có thể chứa tài nguyên của game.
 
-Thoát game và launcher. Đặt EXE cạnh thư mục dữ liệu của game hoặc chọn thư mục gốc thủ công. Với NIKKE chọn thư mục chứa cả `NIKKE` và `Unity`. Mở cùng EXE để **Cài đặt** hoặc **Gỡ cài đặt**. Gỡ bằng phiên bản cũ trước khi cập nhật bản dịch. Nhật ký và bản sao lưu nằm trong `%LOCALAPPDATA%/na-hook/installs`. Nếu game cập nhật làm thay đổi tệp, bộ cài có thể từ chối thao tác để tránh ghi đè. NIKKE nhận diện cả bản UI cũ khi catalog và tài nguyên khớp chính xác, chỉ khôi phục catalog trước bản UI và giữ nguyên các tệp có sẵn.
+Thoát game và launcher. Đặt EXE cạnh thư mục dữ liệu của game hoặc chọn thư mục gốc thủ công. Với NIKKE chọn thư mục chứa cả `NIKKE` và `Unity`. Mở cùng EXE để **Cài đặt** hoặc **Gỡ cài đặt**. Gỡ bằng phiên bản cũ trước khi cập nhật bản dịch. Nhật ký và bản sao lưu nằm trong `%LOCALAPPDATA%/na-hook/installs`. Nếu game cập nhật làm thay đổi tệp, bộ cài có thể từ chối thao tác để tránh ghi đè. Gói NIKKE chỉ cài được lên đúng phiên bản dữ liệu game đã dùng để đóng gói.
 
 Để kiểm tra tự động, lưu JSON của lệnh đóng gói dưới dạng UTF-8 rồi chạy `node test/check-game-install.js <project> <result.json>` từ kho mã nguồn với EXE do bạn tự dựng. Bài thử dùng thư mục tạm và gọi mã cài/gỡ trong EXE. Cần kiểm tra riêng hội thoại, phông chữ và giao diện khi chơi.
+
+### Reverse:1999 PC Global (tạm dừng)
+
+> **Tạm dừng.** Phần này được giữ nguyên nhưng hiện không phát triển thêm. Lần cuối kiểm chứng là PC Global 3.9.1; bản game mới hơn có thể không chạy. Đây là game online nên cũng có rủi ro tài khoản.
+
+Trích xuất bằng `project_extract` từ các bảng `json_language_*.json.dat` và `EN_Language.json`. Bản dịch hiện trong game qua DLL proxy `version.dll` + `na-hook-translations.tsv` (kiểm chứng trên PC Global 3.9.1), không thay bảng gốc. Thứ tự dịch (UI trước, rồi cốt truyện theo chương), cách thử và phát hành nằm trong skill [`game-reverse1999`](src/skills/game-reverse1999/SKILL.md).
 
 ---
 
@@ -559,7 +610,7 @@ OpenCode / MCP (không admin)
 - **Áp bản dịch**: Frida (`translate_inject`, `na-hook play`) hoặc **runtime native** không cần Frida (`native_build`: launcher + DLL MinHook, nạp DLL từ thư mục làm việc vào tiến trình game)
 - **Bộ cài cho người chơi** (`release_prepare` / `release_package`): một file `.exe` chỉ để **cài bản dịch vào game** (chọn thư mục game → Cài đặt / Gỡ cài đặt), không dùng để mở game; kiểm tra đúng phiên bản game, sao lưu và khôi phục tệp gốc. Unity / Lua đi kèm DLL proxy (`proxy_template` → `proxy_build`) được chép cạnh exe game, tự nạp khi mở game bằng exe gốc
 - **Kiểm tra font** tiếng Việt (đọc `cmap` TTF/OTF/TTC; font đưa vào bản vá phải đủ 134 chữ cái tiếng Việt)
-- **MCP Server** (stdio, 57 tools) + **bộ skill** (có skill riêng cho NIKKE, Reverse:1999) + **plugin Claude Code**: Claude Code, Codex, Claude Desktop, VS Code, Cursor, opencode, Gemini CLI, Windsurf… điều khiển toàn bộ quy trình; skill bắt agent **trích xuất chữ từ file game trước**, Frida chỉ là phương án cuối
+- **MCP Server** (stdio, 57 tools) + **bộ skill** (có skill riêng cho NIKKE; skill Reverse:1999 đang tạm dừng) + **plugin Claude Code**: Claude Code, Codex, Claude Desktop, VS Code, Cursor, opencode, Gemini CLI, Windsurf… điều khiển toàn bộ quy trình; skill bắt agent **trích xuất chữ từ file game trước**, Frida chỉ là phương án cuối
 - **Game inventory** (`game_inventory` MCP tool + `/inventory` REPL): quét game một lần → manifest toàn bộ file (ngoài game folder) → JSON giới hạn + lọc/paging trên snapshot đã cache
 
 ### Chạy CLI / REPL trực tiếp
@@ -804,8 +855,8 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 | `release_package` {proxy?, icon?, require_approved?} | Tạo bộ cài `release/na-hook-<id>.exe` (chọn thư mục game, Cài đặt / Gỡ cài đặt; không phải launcher, người chơi vẫn mở game bằng exe gốc) |
 | `nikke_extract` {} | NIKKE PC: đọc bảng locale tiếng Anh từ cache đã tải vào `story/locale.sqlite3` (cần Python 3.11+ và PyCryptodome); từ chối khi game còn bản vá tiếng Việt của na-hook |
 | `nikke_import` {tables?} | NIKKE PC: gộp các bảng locale vào bản dịch của project (mặc định: tất cả); dòng đổi → `needs_review`, dòng mất → `source_missing` |
-| `nikke_apply` {tables?, apply?} | NIKKE PC: mặc định chỉ kiểm tra; `apply:true` cài mọi bảng trong **một** lần đổi catalog, một bản sao lưu. Báo theo từng bảng, kèm id các dòng bị giữ lại; bảng lỗi bị bỏ, bảng khác vẫn áp |
-| `nikke_restore` {} | NIKKE PC: hoàn tác lần `nikke_apply` gần nhất (mỗi lần apply một lần restore, mới nhất trước) |
+| `nikke_apply` {tables?, apply?} | NIKKE PC: mặc định chỉ kiểm tra; `apply:true` cùng `accept_ban_risk:true` cài các bảng đã dịch qua `sqlite3.dll` trung gian (có rủi ro khóa tài khoản). Báo theo từng bảng, kèm id các dòng bị giữ lại; bảng lỗi bị bỏ, bảng khác vẫn áp |
+| `nikke_restore` {} | NIKKE PC: trả lại `sqlite3.dll` gốc và xóa các bảng đã dịch; cũng gỡ được bản sửa catalog của na-hook 0.11.19 trở về trước |
 | `proxy_import` {file?, format?, swap?, apply?} | Game đã cài sẵn bản Việt hóa dạng DLL proxy/plugin: không có file thì liệt kê file bản dịch trong thư mục game (na-hook-translations.tsv, untranslated.txt, XUnity, TSV/CSV/JSON); có file thì xem trước, `apply:true` mới ghi: điền dòng chưa dịch, thêm câu project chưa có, báo xung đột (không ghi đè), không tự duyệt. Không đọc được bản dịch nhúng trong DLL |
 
 #### Game inventory (`game_inventory`)
@@ -852,7 +903,7 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 
 ## Lưu ý an toàn & giới hạn
 
-- **Không ghi vào thư mục game**: mọi file (bản dịch, dump, pak, project native, log) ở `~/.na-hook/games/<game>` hoặc thư mục project (`NA_HOOK_WORKDIR`); na-hook từ chối ghi vào thư mục game. Chỉ **bộ cài** ghi vào game, khi người chơi bấm Cài đặt, và gỡ được. Ngoại lệ có chủ đích: `na-hook nikke apply` ghi vào bộ nhớ đệm của NIKKE theo yêu cầu, có sao lưu và `nikke restore`.
+- **Không ghi vào thư mục game**: mọi file (bản dịch, dump, pak, project native, log) ở `~/.na-hook/games/<game>` hoặc thư mục project (`NA_HOOK_WORKDIR`); na-hook từ chối ghi vào thư mục game. Chỉ **bộ cài** ghi vào game, khi người chơi bấm Cài đặt, và gỡ được. Ngoại lệ có chủ đích: `na-hook nikke apply --accept-ban-risk` thay `sqlite3.dll` của NIKKE theo yêu cầu, giữ bản gốc và gỡ được bằng `nikke restore`.
 - **Game online / có anti-cheat** (EAC, BattlEye, Vanguard…): Frida inject, runtime native và DLL proxy có thể bị phát hiện và **khóa tài khoản**. Agent sẽ cảnh báo và hỏi bạn trước khi làm. Đường dịch bằng tệp (bản vá + bộ cài) không đụng vào tiến trình game.
 - **Thử bản vá trên bản sao của game**, không thử trực tiếp vào thư mục game gốc (bộ cài cần thư mục gốc còn nguyên để đóng gói đúng).
 - **Font**: font thiếu chữ tiếng Việt → ô vuông. `/fonts` cho biết font nào thiếu (cả font đóng gói trong asset Unity); thử `--font` khi inject. RPG Maker / Ren'Py: `patch build --font`. Font Unreal và font Unity trong bộ cài chưa được ghi đè.
@@ -893,7 +944,7 @@ src/engines/              # game offline: xử lý theo engine
   unreal.js, locres.js    # Unreal: repak, .locres đọc/ghi (Legacy → Optimized_CityHash64_UTF16), patch pak
 src/games/                # code riêng từng game
   index.js                # danh sách adapter game cho release
-  nikke/                  # NIKKE: nikke.js (lệnh na-hook nikke), nikke-locale.js
+  nikke/                  # NIKKE: nikke.js (lệnh na-hook nikke), nikke-locale.js, nikke-proxy.js (cài/gỡ), proxy/ (sqlite3.dll trung gian: mã C, .def, build.js)
   reverse1999/            # Reverse:1999: reverse1999.js (định dạng dữ liệu), adapter.js (patch/release)
 src/runtime/              # chạy cùng game: Frida, helper UAC, DLL native
   frida-ctrl.js           # Frida: 3 script slot (capture, inject, mount)
@@ -922,7 +973,7 @@ src/py/                   # script Python (gọi lẫn nhau theo tên nên để
   unity_extract.py        # UnityPy: TextAsset / MonoBehaviour -> chuỗi cần dịch
   unity_write.py          # UnityPy: ghi bản dịch vào bản sao của tệp asset (gọi từ src/engines/unity.js)
   renpy_extract.py        # Ren'Py: đọc .rpyc / .rpa / .rpy (unpickler giới hạn, không chạy code game)
-  nikke_nkdb.py, nikke_patch.py, extract_story.py, game_payload.py, morimens_extract.py
+  nikke_nkdb.py, nikke_patch.py, extract_story.py, morimens_extract.py
   nikke_header_probe.py   # phép thử độc lập: NIKKE có nhận catalog chỉ đổi bộ đếm header (docs/nikke-catalog-probe.md)
 src/skills/               # bộ skill cho agent: game-translation-workflow (điểm vào), game-discovery, game-text-extraction,
                           # game-runtime-capture, game-translation-review-release, na-hook-setup,

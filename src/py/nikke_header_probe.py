@@ -229,7 +229,9 @@ def default_state():
 
 
 def default_logs():
-    return Path(os.environ.get("USERPROFILE", Path.home())) / "AppData/LocalLow/com_proximabeta/NIKKE"
+    low = Path(os.environ.get("USERPROFILE", Path.home())) / "AppData/LocalLow"
+    folders = [low / name / "NIKKE" for name in ("com.proximabeta", "com_proximabeta")]
+    return next((folder for folder in folders if folder.is_dir()), folders[0])
 
 
 def closed():

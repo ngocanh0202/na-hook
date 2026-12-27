@@ -80,7 +80,7 @@ const cwd = process.cwd();
   const stale = buildPatch(project);
   assert.equal(stale.counts.unmatched, 1);
   assert.deepEqual(stale.engines[0].unmatched_reasons, { "not found": 1 });
-  assert.throws(() => buildInstaller(project, "shadow"), /Choose offline/, "no game-specific mode is needed");
+  await assert.rejects(() => buildInstaller(project, "shadow"), /Choose offline/, "no game-specific mode is needed");
   console.log("unity write tests passed");
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {
   process.chdir(cwd);

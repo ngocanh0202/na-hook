@@ -281,7 +281,7 @@ namespace NaHook.Installer
                 if (journal == null)
                 {
                     VerifyGame();
-                    return PreviousUiActive() ? "already_installed" : "not_installed";
+                    return "not_installed";
                 }
                 return journal.phase == "installed" ? "already_installed" : "interrupted";
             }
@@ -290,47 +290,10 @@ namespace NaHook.Installer
         private void CheckOriginals()
         {
             if (manifest.game_mode != "nikke") return;
-            if (manifest.prerequisites == null || manifest.prerequisites.Count < 2)
+            if (manifest.prerequisites == null || manifest.prerequisites.Count < 1)
                 throw new InvalidDataException("Thiếu thông tin tài nguyên gốc NIKKE.");
             foreach (var file in manifest.prerequisites)
                 VerifyHash(SafePath.Within(root, SafePath.NormalizeRelative(file.path)), file.sha256, Text.GameFileDiffers);
-        }
-
-        // Recognize only the exact pre-installer UI snapshot. Its raw files are never ours to remove.
-        private bool PreviousUiActive()
-        {
-            if (manifest.game_mode != "nikke") return false;
-            var catalog = manifest.files[manifest.files.Count - 1];
-            var target = SafePath.Within(root, catalog.path);
-            if (!File.Exists(target) || !SafePath.Equal(HashOf(target), catalog.sha256)) return false;
-            CheckOriginals();
-            foreach (var file in manifest.files)
-                VerifyHash(SafePath.Within(root, file.path), file.sha256, Text.InstalledModified);
-            return true;
-        }
-
-        private string RestorePreviousUi()
-        {
-            VerifyGame();
-            if (!PreviousUiActive()) return "not_installed";
-            var catalog = manifest.files[manifest.files.Count - 1];
-            var target = SafePath.Within(root, catalog.path);
-            var temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            using (var input = resource("previous.ndb"))
-            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                try { input.CopyTo(output); output.Flush(true); }
-                catch { output.Close(); File.Delete(temp); throw; }
-            }
-            try
-            {
-                VerifyHash(temp, catalog.replace_sha256, Text.BackupDamaged);
-                RequireClosed();
-                VerifyHash(target, catalog.sha256, Text.InstalledModified);
-                File.Replace(temp, target, null);
-                return "removed";
-            }
-            finally { if (File.Exists(temp)) File.Delete(temp); }
         }
 
         private void RequireClosed()
@@ -357,7 +320,6 @@ namespace NaHook.Installer
                 }
 
                 CheckOriginals();
-                if (PreviousUiActive()) return "already_installed";
                 var reused = new HashSet<string>();
                 foreach (var file in manifest.files)
                 {
@@ -406,8 +368,7 @@ namespace NaHook.Installer
             {
                 var journal = ReadJournal();
                 RequireClosed();
-                if (journal == null) return manifest.game_mode == "nikke" ? RestorePreviousUi() : "not_installed";
-                CheckOriginals();
+                if (journal == null) return "not_installed";
                 RecoverPending(journal);
 
                 // Preflight: nothing changes unless every step can complete.

@@ -218,7 +218,7 @@ function packageRelease(project, proxy, { icon, requireApproved = false, testTra
   return { ...compile(project, prepared, icon), ...(prepared.invalid ? { invalid: prepared.invalid } : {}), rollback: ROLLBACK.patch };
 }
 
-function compile(project, { manifest, payloads, previous }, icon) {
+function compile(project, { manifest, payloads }, icon) {
   const testTranslations = manifest.test_installer;
   const release = resolveWithin(project.root, project.outputs.release);
   fs.mkdirSync(release, { recursive: true });
@@ -231,9 +231,7 @@ function compile(project, { manifest, payloads, previous }, icon) {
 
     fs.writeFileSync(path.join(stage, "manifest.json"), JSON.stringify(manifest), "utf8");
     for (const [index, payload] of payloads.entries()) fs.writeFileSync(path.join(stage, "payload." + index), payload);
-    if (previous) fs.writeFileSync(path.join(stage, "previous.ndb"), previous);
     const args = [
-      ...(previous ? ["/resource:previous.ndb,previous.ndb"] : []),
       "/nologo", "/codepage:65001", "/target:winexe", "/main:NaHook.Installer.InstallerForm", "/out:installer.exe", "/win32icon:game.ico",
       "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll", "/r:System.Web.Extensions.dll", "/resource:manifest.json,manifest.json",
       ...manifest.files.map(entry => "/resource:" + entry.resource + "," + entry.resource), ...INSTALLER_SOURCES,

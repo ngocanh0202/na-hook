@@ -10,7 +10,7 @@ if (probe.status !== 0) {
   process.exit(0);
 }
 for (const [script, passed] of [
-  ["nikke_patch.py", "NIKKE batch apply: one catalog switch, held rows, failed tables and restore passed"],
+  ["nikke_patch.py", "NIKKE table build: translated copies, held rows, failed tables and old catalog restore passed"],
   ["nikke_header_probe.py", "NIKKE catalog probe: Hash128, counter-only test catalog, install, status and restore passed"],
 ]) {
   const result = spawnSync(python, ["-X", "utf8", "-B", script], { cwd: __dirname, encoding: "utf8" });

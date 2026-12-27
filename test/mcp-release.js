@@ -57,6 +57,7 @@ async function main() {
     for (const name of ["nikke_extract", "nikke_import", "nikke_apply", "nikke_restore"]) assert.ok(listing.includes(name), name);
     const nikkeSchema = (await call("tools/list", {})).result.tools.find(item => item.name === "nikke_apply").inputSchema;
     assert.equal(nikkeSchema.properties.apply.type, "boolean");
+    assert.equal(nikkeSchema.properties.accept_ban_risk.type, "boolean");
     assert.equal(nikkeSchema.properties.tables.type, "array");
     const notNikke = await call("tools/call", { name: "nikke_apply", arguments: {} });
     assert.equal(notNikke.result.isError, true);

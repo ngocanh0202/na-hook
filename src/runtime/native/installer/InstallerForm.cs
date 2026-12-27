@@ -153,6 +153,10 @@ namespace NaHook.Installer
                 gameFolder.Focus();
                 return;
             }
+            if (action == "install" && manifest.game_mode == "nikke" && pendingAction != "install" &&
+                MessageBox.Show(this, "Bản Việt hóa này thay tệp sqlite3.dll của NIKKE. Game có hệ thống chống gian lận (ACE): " +
+                    "việc này có thể vi phạm điều khoản và khiến tài khoản bị khóa. Nên thử bằng tài khoản phụ trước.\n\nBạn vẫn muốn cài?",
+                    "Rủi ro tài khoản", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             busy = true;
             gameFolder.Enabled = browse.Enabled = install.Enabled = uninstall.Enabled = false;
             status.ForeColor = ForeColor;

@@ -123,15 +123,44 @@ if (Number(process.versions.node.split(".")[0]) >= 22 && require("node:module").
     let data = readTranslations(file);
     for (const r of data.strings) if (r.source_ref.locator === "Locale_System:OK" || r.source_ref.locator === "Locale_Other:HI") { r.value = "Đã dịch"; r.status = "translated"; }
     fs.writeFileSync(file, JSON.stringify(data));
-    let input = null;
+    const { paths, BUNDLED, RISK } = require("../src/games/nikke/nikke-proxy");
+    const { defFile } = require("../src/games/nikke/proxy/build");
+    const { peExports } = require("../src/games/nikke/proxy/pe-exports");
+    const bundled = fs.readFileSync(BUNDLED);
+    assert.equal(fs.readFileSync(path.join(path.dirname(BUNDLED), "nikke_sqlite_proxy.def"), "utf8").replace(/\r\n/g, "\n"), defFile(peExports(bundled)),
+      "the committed DLL exports what the .def file lists");
+    // A stand-in for the game's library: same exports as the proxy, without its marker.
+    const own = Buffer.from(bundled);
+    own.write("another library....", own.indexOf("na-hook NIKKE proxy "));
+    const at = paths(game);
+    fs.mkdirSync(at.folder, { recursive: true });
+    fs.writeFileSync(at.library, own);
+    const log = path.join(tmp, "proxy.log");
+    const closed = () => {};
+    const [a, b, old] = ["a", "b", "c"].map(c => c.repeat(32));
+    let input = null, current = [a, b];
     const fake = async (script, args, stdin) => {
       input = JSON.parse(stdin);
-      return { status: 0, stderr: "", stdout: JSON.stringify({ tables: [
-        { table, status: "ready", verified: 0, changes: 0, held: { invalid: ["OK"], stale: [] } },
-        { table: "Locale_Other", status: "ready", verified: 1, changes: 1, held: { invalid: [], stale: [] } }],
-      changes: 1, installed: true, catalog_sha256: "f".repeat(64), in_game_verified: false }) };
+      assert.equal(args[0], "build");
+      fs.writeFileSync(path.join(args[2], a + ".db"), "vi");
+      return { status: 0, stderr: "", stdout: JSON.stringify({ current, changes: 1, tables: [
+        { table, status: "nothing_to_apply", verified: 0, changes: 0, held: { invalid: ["OK"], stale: [] } },
+        { table: "Locale_Other", status: "ready", verified: 1, changes: 1, held: { invalid: [], stale: [] }, file: a + ".db" }] }) };
     };
-    const applied = await nikke.applyTables(project, { apply: true, runPython: fake });
+    const options = { runPython: fake, closed, log };
+    const installedFiles = () => fs.readdirSync(at.folder, { recursive: true }).map(name => String(name).replaceAll("\\", "/")).sort();
+
+    // check writes nothing; apply needs the risk confirmed
+    const checked = await nikke.applyTables(project, options);
+    assert.deepEqual(installedFiles(), ["sqlite3.dll"]);
+    assert.equal(checked.installed, false);
+    assert.equal(checked.risk, RISK);
+    await assert.rejects(nikke.applyTables(project, { ...options, apply: true }), /accept-ban-risk/);
+    await assert.rejects(run(["apply", root, table]), /accept-ban-risk/);
+    assert.deepEqual(installedFiles(), ["sqlite3.dll"]);
+
+    const apply = { ...options, apply: true, acceptRisk: true };
+    const applied = await nikke.applyTables(project, apply);
     assert.deepEqual(Object.keys(input.tables).sort(), ["Locale_Other", "Locale_System"]);
     assert.deepEqual(input.tables[table], [["OK", "Confirm", "Đã dịch"]], "only translated rows are sent");
     const okRow = readTranslations(file).strings.find(r => r.source_ref.locator === "Locale_System:OK");
@@ -139,35 +168,80 @@ if (Number(process.versions.node.split(".")[0]) >= 22 && require("node:module").
     assert.deepEqual(system.held.invalid, { count: 1, ids: [rowId(okRow)] });
     assert.equal(system.held.source_missing.count, 1);
     assert.match(applied.rollback, /nikke_restore/);
-    assert.equal(applied.in_game_verified, false);
-    assert.ok(fs.existsSync(path.join(root, "story/nikke-last-apply.json")));
-    const checked = await nikke.applyTables(project, { runPython: async () => ({ status: 0, stderr: "", stdout: JSON.stringify({ tables: [], changes: 0, installed: false, catalog_sha256: "0", in_game_verified: false }) }) });
-    assert.equal(checked.last_apply.changes, 1);
-    assert.equal(checked.catalog_patched, false);
-    await assert.rejects(nikke.restoreCatalog(project, { runPython: async () => ({ status: 1, stdout: "", stderr: "No matching backup for this catalog" }) }), /not produced by na-hook/);
-    // A failed apply is recorded (the client may have timed out); a started apply shows as in progress.
+    assert.equal(applied.installed, true);
+    assert.equal(applied.in_game_verified, false, "the game has not run yet");
+    const installed = ["na-hook-vi", "na-hook-vi/" + a + ".db", "sqlite3.dll", "sqlite3_orig.dll"];
+    assert.deepEqual(installedFiles(), installed);
+    assert.ok(fs.readFileSync(at.library).equals(bundled));
+    assert.ok(fs.readFileSync(at.original).equals(own));
+    assert.ok(!fs.readdirSync(path.join(root, "story")).some(name => name.startsWith("nikke-build-")), "the build folder is removed");
+
+    // again on top: no restore needed, the original is not lost, tables of an older game version go
+    fs.writeFileSync(path.join(at.tables, old + ".db"), "old game version");
+    await nikke.applyTables(project, apply);
+    assert.deepEqual(installedFiles(), installed);
+    assert.ok(fs.readFileSync(at.original).equals(own));
+
+    // the proxy's log says whether the game used the translation
+    fs.writeFileSync(log, "loaded na-hook NIKKE proxy 1\r\nopened " + a + "\r\nopened " + a + "\r\n");
+    fs.utimesSync(log, new Date(Date.now() + 5000), new Date(Date.now() + 5000));
+    const seen = await nikke.applyTables(project, options);
+    assert.equal(seen.proxy.last_run.opened, 1);
+    assert.equal(seen.in_game_verified, true);
+    assert.equal(seen.last_apply.changes, 1);
+    assert.equal(seen.catalog_patched, false);
+    fs.utimesSync(log, new Date(0), new Date(0));
+    assert.equal((await nikke.applyTables(project, options)).proxy.last_run, undefined, "a log older than the install proves nothing");
+
+    // A failed apply is recorded and leaves the game alone.
+    await assert.rejects(nikke.applyTables(project, { ...apply, closed: () => { throw new Error("Close NIKKE and launcher first"); } }), /Close NIKKE/);
     let during = null;
-    await assert.rejects(nikke.applyTables(project, { apply: true, runPython: async () => {
+    await assert.rejects(nikke.applyTables(project, { ...apply, runPython: async () => {
       during = JSON.parse(fs.readFileSync(path.join(root, "story/nikke-last-apply.json"), "utf8"));
-      return { status: 1, stdout: "", stderr: "Close NIKKE and launcher first" };
-    } }), /Close NIKKE/);
+      return { status: 1, stdout: "", stderr: "broken table" };
+    } }), /broken table/);
     assert.equal(during.in_progress, true);
-    assert.deepEqual(during.tables.sort(), ["Locale_Other", "Locale_System"]);
-    const afterFail = await nikke.applyTables(project, { runPython: async () => ({ status: 0, stderr: "", stdout: JSON.stringify({ tables: [], changes: 0, installed: false, catalog_sha256: "0", in_game_verified: false }) }) });
-    assert.match(afterFail.last_apply.error, /Close NIKKE/);
+    const afterFail = await nikke.applyTables(project, options);
+    assert.match(afterFail.last_apply.error, /broken table/);
     assert.equal(afterFail.last_apply.installed, undefined, "the earlier successful apply is not shown as the last one");
 
-    // On a catalog na-hook already patched, revised rows would look stale: restore first.
-    const current = nikke.catalogState(project).catalog_sha256;
-    fs.mkdirSync(path.join(root, "story/nikke-backups", current), { recursive: true });
-    let ran = false;
-    const onPatched = await nikke.applyTables(project, { runPython: async () => { ran = true; return { status: 0, stdout: "{}", stderr: "" }; } });
-    assert.equal(ran, false);
+    // restore: the game's own library, byte for byte, and nothing left behind
+    await assert.rejects(nikke.restoreGame(project, { closed: () => { throw new Error("Close NIKKE and launcher first"); } }), /Close NIKKE/);
+    assert.deepEqual(installedFiles(), installed);
+    assert.deepEqual(await nikke.restoreGame(project, { closed }), { restored: true, removed: "proxy" });
+    assert.deepEqual(installedFiles(), ["sqlite3.dll"]);
+    assert.ok(fs.readFileSync(at.library).equals(own));
+    await assert.rejects(nikke.restoreGame(project, { closed }), /nothing to restore/);
+
+    // A game update replaced the library: restore only cleans up, apply takes the new one as the original.
+    await nikke.applyTables(project, apply);
+    const updated = Buffer.concat([own, Buffer.from("update")]);
+    fs.writeFileSync(at.library, updated);
+    await nikke.applyTables(project, apply);
+    assert.ok(fs.readFileSync(at.original).equals(updated));
+    fs.writeFileSync(at.library, own);
+    await nikke.restoreGame(project, { closed });
+    assert.ok(fs.readFileSync(at.library).equals(own));
+    // ... and one with other exports is refused before anything is written.
+    const other = Buffer.from(own.toString("latin1").replaceAll("sqlite3_step\0", "sqlite3_stop\0"), "latin1");
+    fs.writeFileSync(at.library, other);
+    await assert.rejects(nikke.applyTables(project, apply), /update na-hook/);
+    assert.deepEqual(installedFiles(), ["sqlite3.dll"]);
+    fs.writeFileSync(at.library, own);
+
+    // The catalog patch of na-hook 0.11.19 and older: restore first.
+    const patched = nikke.catalogState(project).catalog_sha256;
+    fs.mkdirSync(path.join(root, "story/nikke-backups", patched), { recursive: true });
+    let ran = [];
+    const legacy = { closed, runPython: async (script, args) => { ran.push(args[0]); return { status: 0, stdout: "{}", stderr: "" }; } };
+    const onPatched = await nikke.applyTables(project, legacy);
     assert.equal(onPatched.catalog_patched, true);
     assert.deepEqual(onPatched.tables, []);
     assert.match(onPatched.note, /nikke_restore/);
-    await assert.rejects(nikke.applyTables(project, { apply: true, runPython: async () => { ran = true; return { status: 0, stdout: "{}", stderr: "" }; } }), /nikke_restore first/);
-    assert.equal(ran, false);
+    await assert.rejects(nikke.applyTables(project, { ...legacy, apply: true, acceptRisk: true }), /nikke_restore first/);
+    assert.deepEqual(ran, []);
+    assert.deepEqual(await nikke.restoreGame(project, legacy), { restored: true, removed: "catalog patch" });
+    assert.deepEqual(ran, ["restore"]);
     console.log("NIKKE import, update guards, batch apply report and restore message OK");
   })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => fs.rmSync(tmp, { recursive: true, force: true }));
 }

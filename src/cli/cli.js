@@ -1447,7 +1447,7 @@ async function releaseCommand(argv){
   }else if(action==="package"){
     if(opts.game){
       if(opts.proxy || opts.icon) throw new Error("--game builds a standalone game installer");
-      const built=require("../release/game-installer").buildInstaller(project,opts.game,!!opts["require-approved"]);
+      const built=await require("../release/game-installer").buildInstaller(project,opts.game,!!opts["require-approved"]);
       console.log(JSON.stringify(built,null,2));
       return 0;
     }

@@ -1,6 +1,6 @@
 "use strict";
-// NIKKE (PC) downloaded locale tables: extract -> import -> check/apply many tables in one
-// catalog switch -> restore. Used by the CLI (na-hook nikke ...) and the nikke_* MCP tools.
+// NIKKE (PC) downloaded locale tables: extract -> import -> check/apply (translated copies behind a
+// sqlite3.dll proxy, see nikke-proxy.js) -> restore. Used by the CLI (na-hook nikke ...) and the nikke_* MCP tools.
 const path = require("node:path");
 const fs = require("node:fs");
 const { spawn } = require("node:child_process");
@@ -9,6 +9,7 @@ const { readProject, resolveWithin, writeJsonAtomic } = require("../../core/proj
 const { mergeSources, readTranslations, rowId } = require("../../core/project-translation");
 const { migrateStore, readEntry } = require("../../core/translation-store");
 const { capIds, ROLLBACK } = require("../../release/release-rows");
+const proxy = require("./nikke-proxy");
 
 const TABLE = /^Locale_[A-Za-z0-9_]+$/;
 const SOURCE = /^nikke-locale\/download\/(Locale_[A-Za-z0-9_]+)\.lsc$/;
@@ -32,7 +33,7 @@ function cachePaths(project) {
   return { cache, raw: path.join(cache, "raw"), catalog: path.join(cache, "catalog.ndb") };
 }
 
-/** The installed catalog's sha256, and whether na-hook produced it (a backup folder is named after it). */
+/** The installed catalog's sha256, and whether na-hook 0.11.19 or older produced it (a backup folder is named after it). */
 function catalogState(project) {
   const { catalog } = cachePaths(project);
   let catalog_sha256;
@@ -169,8 +170,8 @@ function editsFor(rows, table) {
 
 function lastApplyFile(project) { return storyFile(project, "nikke-last-apply.json"); }
 
-/** Check (default) or apply many tables in one catalog switch. */
-async function applyTables(project, { tables, apply = false, runPython } = {}) {
+/** Build the translated tables into folder: the report of nikke_patch.py plus the row ids it holds back. */
+async function buildTables(project, folder, { tables, runPython } = {}) {
   const rows = readTranslations(resolveWithin(project.root, project.outputs.translations)).strings;
   const names = tables || [...new Set(rows.filter(row => row.source_fn === "nikke-nkdb").map(row => SOURCE.exec(row.source_ref?.path || "")?.[1]).filter(Boolean))].sort();
   if (!names.length) throw new Error("no NIKKE tables in this project: nikke_import first");
@@ -179,26 +180,10 @@ async function applyTables(project, { tables, apply = false, runPython } = {}) {
     if (!TABLE.test(table)) throw new Error("invalid locale table: " + table);
     picked[table] = selectTable(rows, table);
   }
-  const readLast = () => fs.existsSync(lastApplyFile(project)) ? JSON.parse(fs.readFileSync(lastApplyFile(project), "utf8")) : undefined;
-  // On a catalog na-hook already patched, the game holds earlier translations: a revised row would
-  // look stale. Restore first, then check and apply every table again (one switch).
-  if (catalogState(project).patched) {
-    const note = "the game has an earlier na-hook patch: nikke_restore first (repeat until catalog_patched is false), then check and apply again";
-    if (apply) throw new Error(note);
-    return { tables: [], changes: 0, installed: false, catalog_patched: true, note, last_apply: readLast(), in_game_verified: false, rollback: ROLLBACK.nikke };
-  }
   const send = Object.fromEntries(Object.entries(picked).filter(([, pick]) => pick.edits.length).map(([table, pick]) => [table, pick.edits]));
-  const { game_root } = project;
-  if (apply) writeJsonAtomic(lastApplyFile(project), { at: new Date().toISOString(), in_progress: true, tables: Object.keys(send) });
-  let result;
-  try {
-    result = Object.keys(send).length
-      ? JSON.parse(await python(runPython, "nikke_patch.py", [apply ? "apply" : "check", game_root, backupsDir(project)], JSON.stringify({ tables: send })))
-      : { tables: [], changes: 0, installed: false };
-  } catch (error) {
-    if (apply) writeJsonAtomic(lastApplyFile(project), { at: new Date().toISOString(), tables: Object.keys(send), error: error.message });
-    throw error;
-  }
+  const result = Object.keys(send).length
+    ? JSON.parse(await python(runPython, "nikke_patch.py", ["build", project.game_root, folder], JSON.stringify({ tables: send })))
+    : { tables: [], current: [], changes: 0 };
   const reports = names.map(table => {
     const pick = picked[table];
     const done = result.tables.find(item => item.table === table) ||
@@ -211,26 +196,63 @@ async function applyTables(project, { tables, apply = false, runPython } = {}) {
     for (const [reason, list] of Object.entries(pick.held)) held[reason] = capIds(list.map(rowId));
     return { table, status: done.status, verified: done.verified, changes: done.changes, held, ...(done.error ? { error: done.error } : {}) };
   });
-  const out = { tables: reports, changes: result.changes, installed: Boolean(result.installed),
-    catalog_patched: catalogState(project).patched, in_game_verified: false, rollback: ROLLBACK.nikke };
-  if (apply) writeJsonAtomic(lastApplyFile(project), { at: new Date().toISOString(), ...out });
-  else if (readLast()) out.last_apply = readLast();
-  return out;
+  return { result, reports };
 }
 
-/** Undo the last apply (one restore per apply, newest first). */
-async function restoreCatalog(project, { runPython } = {}) {
-  try {
-    return JSON.parse(await python(runPython, "nikke_patch.py", ["restore", project.game_root, backupsDir(project)]));
-  } catch (error) {
-    if (/No matching backup/.test(error.message))
-      throw new Error("the current catalog was not produced by na-hook (a game update replaces it): nothing to restore");
-    throw error;
+/** Run action with an empty folder under story/, removed afterwards. */
+async function withBuildFolder(project, action) {
+  fs.mkdirSync(storyFile(project, ""), { recursive: true });
+  const folder = fs.mkdtempSync(storyFile(project, "nikke-build-"));
+  try { return await action(folder); }
+  finally { fs.rmSync(folder, { recursive: true, force: true }); }
+}
+
+/** Check (default) or install the translated tables behind the sqlite3.dll proxy. */
+async function applyTables(project, { tables, apply = false, acceptRisk = false, runPython, closed, log } = {}) {
+  if (apply && !acceptRisk) throw new Error(proxy.RISK + " To install, confirm this risk: --accept-ban-risk (CLI) or accept_ban_risk: true (nikke_apply)");
+  const readLast = () => fs.existsSync(lastApplyFile(project)) ? JSON.parse(fs.readFileSync(lastApplyFile(project), "utf8")) : undefined;
+  if (catalogState(project).patched) {
+    const note = "the game has a catalog patch from na-hook 0.11.19 or older, which NIKKE refuses: nikke_restore first (repeat until catalog_patched is false)";
+    if (apply) throw new Error(note);
+    return { tables: [], changes: 0, installed: false, catalog_patched: true, note, last_apply: readLast(), in_game_verified: false, rollback: ROLLBACK.nikke };
   }
+  return withBuildFolder(project, async folder => {
+    let built;
+    if (apply) {
+      (closed || proxy.requireClosed)();
+      writeJsonAtomic(lastApplyFile(project), { at: new Date().toISOString(), in_progress: true });
+    }
+    try {
+      built = await buildTables(project, folder, { tables, runPython });
+      if (apply && built.reports.some(item => item.status === "ready")) proxy.installProxy(project.game_root, folder, built.result.current, { closed });
+    } catch (error) {
+      if (apply) writeJsonAtomic(lastApplyFile(project), { at: new Date().toISOString(), error: error.message });
+      throw error;
+    }
+    const status = proxy.proxyStatus(project.game_root, { log });
+    const out = { tables: built.reports, changes: built.result.changes, installed: status.installed, proxy: status,
+      catalog_patched: false, in_game_verified: Boolean(status.last_run?.opened), risk: proxy.RISK, rollback: ROLLBACK.nikke };
+    if (apply) writeJsonAtomic(lastApplyFile(project), { at: new Date().toISOString(), ...out });
+    else if (readLast()) out.last_apply = readLast();
+    return out;
+  });
+}
+
+/** Remove the proxy and the translated tables; without them, undo a catalog patch of na-hook 0.11.19 or older. */
+async function restoreGame(project, { runPython, closed } = {}) {
+  const removed = proxy.removeProxy(project.game_root, { closed });
+  if (!catalogState(project).patched) {
+    if (!removed) throw new Error("no na-hook translation is installed in this game: nothing to restore");
+    return { restored: true, removed: "proxy" };
+  }
+  await python(runPython, "nikke_patch.py", ["restore", project.game_root, backupsDir(project)]);
+  return { restored: true, removed: removed ? "proxy and catalog patch" : "catalog patch" };
 }
 
 async function run([action, root, ...rest]) {
-  const usage = "na-hook nikke extract|restore <project> OR na-hook nikke import|check|apply <project> <Locale_Table...|--all>";
+  const acceptRisk = action === "apply" && rest.includes("--accept-ban-risk");
+  if (acceptRisk) rest = rest.filter(item => item !== "--accept-ban-risk");
+  const usage = "na-hook nikke extract|restore <project> OR na-hook nikke import|check|apply <project> <Locale_Table...|--all> (apply also needs --accept-ban-risk)";
   if (action === "--help" || !action) { console.log(usage); return 0; }
   const many = ["import", "check", "apply"].includes(action);
   if (!root || !(["extract", "restore"].includes(action) ? !rest.length :
@@ -239,11 +261,11 @@ async function run([action, root, ...rest]) {
   const tables = rest[0] === "--all" ? undefined : rest;
   let result;
   if (action === "extract") result = await extractLocale(project);
-  else if (action === "restore") result = await restoreCatalog(project);
+  else if (action === "restore") result = await restoreGame(project);
   else if (action === "import") result = importTables(project, { tables });
-  else result = await applyTables(project, { tables, apply: action === "apply" });
+  else result = await applyTables(project, { tables, apply: action === "apply", acceptRisk });
   console.log(JSON.stringify(result, null, 2));
   return result.tables?.some(item => item.status === "failed") ? 1 : 0;
 }
 
-module.exports = { run, editsFor, looksVietnamese, cachePaths, catalogState, extractLocale, importTables, applyTables, restoreCatalog };
+module.exports = { run, editsFor, looksVietnamese, cachePaths, catalogState, extractLocale, importTables, buildTables, withBuildFolder, applyTables, restoreGame };

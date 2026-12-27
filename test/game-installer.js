@@ -13,21 +13,3 @@ assert.deepEqual(reverse.decodeLanguage(result.data,"language_en")[1], [["langua
 assert.equal(reverse.patchLanguage(result.data,"language_en",rows).applied,0);
 assert.throws(()=>reverse.patchLanguage(input,"language_fr",rows));
 
-const fs = require("node:fs");
-const path = require("node:path");
-const { buildInstaller } = require("../src/release/game-installer");
-const tmp = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "nikke-version-"));
-try {
-  const project = { root: path.join(tmp,"project"), game_root: path.join(tmp,"NIKKE/game"), selected_exe: "nikke.exe" };
-  const snapshot = path.join(project.root,"story/UI-vi");
-  const cache = path.join(tmp,"Unity/com_proximabeta_NIKKE/com.shiftup.patch/saus");
-  for (const dir of [project.game_root, path.join(snapshot,"package"), cache]) fs.mkdirSync(dir,{recursive:true});
-  fs.writeFileSync(path.join(project.game_root,"nikke.exe"), require("./fixtures/pe-images").makePeImage());
-  fs.writeFileSync(path.join(snapshot,"catalog.before"),"before");
-  fs.writeFileSync(path.join(snapshot,"package/catalog.ndb"),"after");
-  fs.writeFileSync(path.join(cache,"catalog.ndb"),"game update");
-  assert.throws(() => buildInstaller(project,"nikke"), /catalog does not match/);
-  assert.equal(fs.readFileSync(path.join(cache,"catalog.ndb"),"utf8"), "game update");
-} finally {
-  fs.rmSync(tmp,{recursive:true,force:true});
-}

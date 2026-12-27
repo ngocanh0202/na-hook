@@ -5,6 +5,8 @@ description: Use when the game is Reverse:1999 PC Global (reverse1999.exe, rever
 
 # Reverse:1999 (PC Global) with na-hook
 
+**Status: on hold.** This route is kept but not being developed or checked against new game versions (last verified: PC Global 3.9.1). Tell the user this first and go on only if they still want it.
+
 The general translate loop and review rules are in **game-translation-workflow** and **game-translation-review-release**.
 
 ## Extract

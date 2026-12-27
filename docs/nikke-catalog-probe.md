@@ -4,6 +4,10 @@ Phép thử này trả lời một câu hỏi: **NIKKE PC có từ chối mọi 
 
 Script: [`src/py/nikke_header_probe.py`](../src/py/nikke_header_probe.py). Đây là một tệp Python độc lập, không cần cài na-hook trên máy chơi game.
 
+## Kết luận hiện tại
+
+Không cần chạy phép thử này để dùng na-hook nữa. Kiểm tra ngoại tuyến cho thấy phần cuối của mọi tệp `.nds` có dạng chữ ký Ed25519 và `GameAssembly.dll` có gọi `crypto_sign_verify_detached`; trên máy thử, game cũng đã từ chối catalog bị sửa. na-hook coi các tệp có chữ ký là không sửa được, và cài bản dịch qua một `sqlite3.dll` trung gian (xem mục "Việt hóa NIKKE PC" trong README); cách này đã hiện được cốt truyện chính tiếng Việt trong game ngày 27/12/2026. Phép thử được giữ lại để xác nhận trực tiếp trong game khi cần; bản thân nó chưa được chạy trong game.
+
 ## Vì sao cần thử
 
 Với na-hook 0.11.16, `na-hook nikke apply --all` báo đã cài, nhưng lần mở game tiếp theo NIKKE báo `database disk image is malformed` khi mở `saus/catalog.ndb`, rồi chuyển sang ResourceRepair và tải lại catalog gốc.
@@ -78,7 +82,7 @@ cd src/py
    python nikke_header_probe.py status "<thư mục game>"
    ```
 
-   Lệnh đọc `Player.log` và `Player-prev.log` trong `%USERPROFILE%\AppData\LocalLow\com_proximabeta\NIKKE`, chỉ tính các log được ghi trong lúc bản thử đang cài. Lệnh xếp từng lỗi theo tệp mà dòng lỗi và stack trace bên dưới nhắc tới. Nếu dòng log có mốc giờ kèm múi giờ, lệnh bỏ những dòng nằm ngoài lần thử. Nếu log nằm chỗ khác, thêm `--log "<tệp hoặc thư mục>"`.
+   Lệnh đọc `Player.log` và `Player-prev.log` trong `%USERPROFILE%\AppData\LocalLow\com.proximabeta\NIKKE` (hoặc `com_proximabeta`), chỉ tính các log được ghi trong lúc bản thử đang cài. Lệnh xếp từng lỗi theo tệp mà dòng lỗi và stack trace bên dưới nhắc tới. Nếu dòng log có mốc giờ kèm múi giờ, lệnh bỏ những dòng nằm ngoài lần thử. Nếu log nằm chỗ khác, thêm `--log "<tệp hoặc thư mục>"`.
 
 6. **Trả catalog gốc** (khi `status` còn nhắc `Run restore`):
 
@@ -92,8 +96,8 @@ cd src/py
 
 | Dòng `RESULT` của `status` | Ý nghĩa | Làm gì tiếp |
 | --- | --- | --- |
-| `failed to open the test catalog` (`rejected`) | Trong lần chạy này, game báo lỗi đúng ở `catalog.ndb` (`CatalogDb.OpenInternal`). Catalog chỉ khác bộ đếm cũng bị từ chối. | Chặn `nikke apply` và gói NIKKE, báo rõ lý do (hướng A). Bản dịch vẫn giữ trong project. |
-| `got past its catalog check` (`accepted`) | Log có bước `IntegrityCheck` hoặc đã vào sảnh (`Home`), và không có lỗi nào. Game không từ chối catalog chỉ vì bị sửa. | Sửa na-hook (Hash128 thay MD5), rồi thử bản vá đầy đủ trên máy chấp nhận được Repair. |
+| `failed to open the test catalog` (`rejected`) | Trong lần chạy này, game báo lỗi đúng ở `catalog.ndb` (`CatalogDb.OpenInternal`). Catalog chỉ khác bộ đếm cũng bị từ chối. | Đúng như na-hook đang giả định: giữ cách cài qua `sqlite3.dll` trung gian. |
+| `got past its catalog check` (`accepted`) | Log có bước `IntegrityCheck` hoặc đã vào sảnh (`Home`), và không có lỗi nào. Game không từ chối catalog chỉ vì bị sửa. | Trái với giả định của na-hook: báo lại, vì khi đó có thể cài mà không cần thay DLL. |
 | `NIKKE failed on a dialogue table / asset index` (`other_error`) | Lỗi nằm ở `.lsc` hoặc `.cat`, là những tệp phép thử không sửa, thường do bản vá cũ để lại. Kết quả này không trả lời được câu hỏi về catalog. | Để game Repair, rồi làm lại phép thử. |
 | `not which file it is about` (`unclear`) | Log có Repair hoặc lỗi SQLite nhưng không ghi tệp nào bị lỗi. | Gửi output của `status` kèm vài dòng quanh lỗi. |
 | `stops before NIKKE checked its catalogs` (`incomplete`) | Log của lần chạy thử dừng trước bước kiểm tra catalog, ví dụ game bị đóng quá sớm. | Mở game, chờ vào sảnh hoặc tới khi game đòi Repair, rồi chạy lại `status`. |
