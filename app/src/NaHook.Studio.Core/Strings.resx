@@ -1,0 +1,612 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Error_Unknown" xml:space="preserve">
+    <value>Có lỗi xảy ra.</value>
+  </data>
+  <data name="Error_INTERNAL" xml:space="preserve">
+    <value>Có lỗi xảy ra. Mở Chi tiết để xem nguyên văn.</value>
+  </data>
+  <data name="Error_BAD_REQUEST" xml:space="preserve">
+    <value>Thông tin gửi đi chưa đúng.</value>
+  </data>
+  <data name="Error_UNKNOWN_METHOD" xml:space="preserve">
+    <value>Bản na-hook đi kèm không có chức năng này. Hãy cài lại app.</value>
+  </data>
+  <data name="Error_WORKER_FAILED" xml:space="preserve">
+    <value>Tác vụ dừng giữa chừng.</value>
+  </data>
+  <data name="Error_CANCELLED" xml:space="preserve">
+    <value>Đã hủy.</value>
+  </data>
+  <data name="Error_PROJECT_LOCKED" xml:space="preserve">
+    <value>Project đang được chương trình khác ghi. Hãy thử lại sau ít giây.</value>
+  </data>
+  <data name="Error_PROJECT_IN_GAME" xml:space="preserve">
+    <value>Thư mục project và thư mục game phải tách rời nhau. Hãy chọn nơi lưu khác.</value>
+  </data>
+  <data name="Error_PROJECT_EXISTS" xml:space="preserve">
+    <value>Thư mục này đang chứa một project khác. Hãy chọn nơi lưu khác.</value>
+  </data>
+  <data name="Error_PROJECT_MISSING" xml:space="preserve">
+    <value>Không tìm thấy project ở thư mục này.</value>
+  </data>
+  <data name="Error_GAME_MISSING" xml:space="preserve">
+    <value>Không tìm thấy thư mục game.</value>
+  </data>
+  <data name="Error_NIKKE_NOT_FOUND" xml:space="preserve">
+    <value>Thư mục này không có đủ nikke.exe và nikke_Data.</value>
+  </data>
+  <data name="Error_NIKKE_LAYOUT" xml:space="preserve">
+    <value>Cấu trúc thư mục không giống bản cài NIKKE. Game phải nằm trong NIKKE\game của thư mục cài.</value>
+  </data>
+  <data name="Error_NIKKE_CATALOG_MISSING" xml:space="preserve">
+    <value>Chưa có danh mục dữ liệu của game. Hãy mở NIKKE, tải xong dữ liệu rồi kiểm tra lại.</value>
+  </data>
+  <data name="Error_NIKKE_CATALOG_DENIED" xml:space="preserve">
+    <value>Không đọc được danh mục dữ liệu của game. Hãy đóng NIKKE và launcher rồi kiểm tra lại; nếu vẫn lỗi thì thư mục dữ liệu đang bị giới hạn quyền.</value>
+  </data>
+  <data name="Error_NIKKE_NO_TEXT" xml:space="preserve">
+    <value>Chưa có dữ liệu chữ. Hãy mở NIKKE, tải xong dữ liệu rồi kiểm tra lại.</value>
+  </data>
+  <data name="Error_NIKKE_PATCHED" xml:space="preserve">
+    <value>Game đang cài bản Việt hóa. Hãy gỡ bản Việt hóa để trả lại file gốc rồi thử lại.</value>
+  </data>
+  <data name="Error_GAME_MISMATCH" xml:space="preserve">
+    <value>Thư mục này không phải game của project.</value>
+  </data>
+  <data name="Error_CONFIRM_GAME" xml:space="preserve">
+    <value>Project chưa ghi lại file chạy của game, nên app không tự biết đây có đúng là game đó không.</value>
+  </data>
+  <data name="Error_JOB_RUNNING" xml:space="preserve">
+    <value>Project này đang có một tác vụ chạy.</value>
+  </data>
+  <data name="Error_ENGINE_UNSUPPORTED" xml:space="preserve">
+    <value>App chưa hỗ trợ tự động cho game này. Hãy giao cho AI.</value>
+  </data>
+  <data name="Error_TOOLS_MISSING" xml:space="preserve">
+    <value>Máy còn thiếu công cụ cần cho game này.</value>
+  </data>
+  <data name="Error_AGENT_CONFIG" xml:space="preserve">
+    <value>Không sửa được file cấu hình của AI này. Hãy xem cách làm bằng tay.</value>
+  </data>
+  <data name="Error_NOT_CONNECTED" xml:space="preserve">
+    <value>AI này chưa có cấu hình na-hook.</value>
+  </data>
+  <data name="Error_RISK_NOT_ACCEPTED" xml:space="preserve">
+    <value>Bạn cần đọc và đồng ý phần rủi ro trước.</value>
+  </data>
+  <data name="Error_PACKAGE_BLOCKED" xml:space="preserve">
+    <value>Chưa thể đóng gói cho game này. Mở Chi tiết để xem lý do.</value>
+  </data>
+  <data name="Error_GAME_CHANGED" xml:space="preserve">
+    <value>Dữ liệu trong thư mục game không còn giống lúc lấy chữ. Có thể game đã cập nhật (hãy lấy lại chữ), hoặc bản dịch đã được chép vào game (hãy trả lại file gốc).</value>
+  </data>
+  <data name="Error_GAME_FILES_PATCHED" xml:space="preserve">
+    <value>Thư mục game đang chứa file đã dịch. Hãy trả lại file gốc của game rồi đóng gói lại.</value>
+  </data>
+  <data name="Error_EXE_REQUIRED" xml:space="preserve">
+    <value>Hãy chọn file chạy chính của game.</value>
+  </data>
+  <data name="Error_NOTHING_TO_PACKAGE" xml:space="preserve">
+    <value>Không có câu dịch nào đóng gói được.</value>
+  </data>
+  <data name="Error_NOT_FOUND" xml:space="preserve">
+    <value>Không tìm thấy chương trình ghi trong cấu hình.</value>
+  </data>
+  <data name="Error_TIMEOUT" xml:space="preserve">
+    <value>na-hook không trả lời trong 15 giây.</value>
+  </data>
+  <data name="Error_EXITED" xml:space="preserve">
+    <value>na-hook vừa chạy đã dừng.</value>
+  </data>
+  <data name="Error_BAD_REPLY" xml:space="preserve">
+    <value>Chương trình trong cấu hình trả lời không đúng.</value>
+  </data>
+  <data name="Error_SERVER_STOPPED" xml:space="preserve">
+    <value>Phần xử lý của app đã dừng.</value>
+  </data>
+  <data name="Error_PROTOCOL_MISMATCH" xml:space="preserve">
+    <value>App và na-hook đi kèm không cùng phiên bản. Hãy cài lại app.</value>
+  </data>
+  <data name="Error_RUNTIME_MISSING" xml:space="preserve">
+    <value>Thiếu phần chạy nền của app. Hãy cài lại app.</value>
+  </data>
+  <data name="Missing_python" xml:space="preserve">
+    <value>Python 3</value>
+  </data>
+  <data name="Missing_python-311" xml:space="preserve">
+    <value>Python 3.11 trở lên</value>
+  </data>
+  <data name="Missing_nikke-packages" xml:space="preserve">
+    <value>Gói Python cho NIKKE (PyCryptodome)</value>
+  </data>
+  <data name="Missing_unity-packages" xml:space="preserve">
+    <value>Gói Python cho Unity (UnityPy, TypeTreeGeneratorAPI)</value>
+  </data>
+  <data name="Missing_repak" xml:space="preserve">
+    <value>repak</value>
+  </data>
+  <data name="Engine_rpgmaker" xml:space="preserve">
+    <value>RPG Maker MV/MZ</value>
+  </data>
+  <data name="Engine_renpy" xml:space="preserve">
+    <value>Ren'Py</value>
+  </data>
+  <data name="Engine_unity" xml:space="preserve">
+    <value>Unity</value>
+  </data>
+  <data name="Engine_unreal" xml:space="preserve">
+    <value>Unreal</value>
+  </data>
+  <data name="Engine_nikke" xml:space="preserve">
+    <value>NIKKE</value>
+  </data>
+  <data name="Engine_other" xml:space="preserve">
+    <value>Chưa hỗ trợ tự động</value>
+  </data>
+  <data name="Check_files" xml:space="preserve">
+    <value>Có nikke.exe và nikke_Data</value>
+  </data>
+  <data name="Check_layout" xml:space="preserve">
+    <value>Đúng cấu trúc thư mục cài</value>
+  </data>
+  <data name="Check_catalog" xml:space="preserve">
+    <value>Đọc được danh mục dữ liệu (catalog.ndb)</value>
+  </data>
+  <data name="Check_text" xml:space="preserve">
+    <value>Đã có dữ liệu chữ</value>
+  </data>
+  <data name="Status_none" xml:space="preserve">
+    <value>Chưa kết nối</value>
+  </data>
+  <data name="Status_connected" xml:space="preserve">
+    <value>Đã kết nối</value>
+  </data>
+  <data name="Status_other" xml:space="preserve">
+    <value>Đang dùng bản na-hook khác</value>
+  </data>
+  <data name="Status_broken" xml:space="preserve">
+    <value>Hỏng: không còn chương trình được trỏ tới</value>
+  </data>
+  <data name="Status_disabled" xml:space="preserve">
+    <value>Đang bị tắt trong cấu hình</value>
+  </data>
+  <data name="Status_unreadable" xml:space="preserve">
+    <value>Không đọc được cấu hình</value>
+  </data>
+  <data name="Action_Connect" xml:space="preserve">
+    <value>Kết nối</value>
+  </data>
+  <data name="Action_Reconnect" xml:space="preserve">
+    <value>Kết nối lại</value>
+  </data>
+  <data name="Action_Switch" xml:space="preserve">
+    <value>Chuyển sang app</value>
+  </data>
+  <data name="Action_Check" xml:space="preserve">
+    <value>Kiểm tra</value>
+  </data>
+  <data name="Action_Disconnect" xml:space="preserve">
+    <value>Ngắt</value>
+  </data>
+  <data name="Action_Manual" xml:space="preserve">
+    <value>Xem cách làm</value>
+  </data>
+  <data name="Check_Ok" xml:space="preserve">
+    <value>na-hook khởi động được, có {0} công cụ.</value>
+  </data>
+  <data name="Step_read" xml:space="preserve">
+    <value>Đang đọc dữ liệu game</value>
+  </data>
+  <data name="Step_merge" xml:space="preserve">
+    <value>Đang ghép vào project</value>
+  </data>
+  <data name="Step_install" xml:space="preserve">
+    <value>Đang cài gói Python</value>
+  </data>
+  <data name="Step_build" xml:space="preserve">
+    <value>Đang tạo file đã dịch</value>
+  </data>
+  <data name="Step_package" xml:space="preserve">
+    <value>Đang đóng thành bộ cài</value>
+  </data>
+  <data name="Held_invalid" xml:space="preserve">
+    <value>Sai thẻ hoặc biến</value>
+  </data>
+  <data name="Held_stale" xml:space="preserve">
+    <value>Chữ gốc trong game đã đổi</value>
+  </data>
+  <data name="Held_unmatched" xml:space="preserve">
+    <value>Không tìm thấy vị trí trong game</value>
+  </data>
+  <data name="Held_changes_requested" xml:space="preserve">
+    <value>Đang yêu cầu sửa</value>
+  </data>
+  <data name="Held_needs_review" xml:space="preserve">
+    <value>Cần xem lại</value>
+  </data>
+  <data name="Held_source_missing" xml:space="preserve">
+    <value>Không còn trong game</value>
+  </data>
+  <data name="Held_not_approved" xml:space="preserve">
+    <value>Chưa duyệt</value>
+  </data>
+  <data name="Warning_fonts" xml:space="preserve">
+    <value>Phông chữ của game có thể thiếu chữ tiếng Việt. Hãy thử trong game, hoặc nhờ AI đóng gói kèm phông khác.</value>
+  </data>
+  <data name="Warning_icon" xml:space="preserve">
+    <value>Game không có biểu tượng nên bộ cài dùng biểu tượng mặc định.</value>
+  </data>
+  <data name="Note_nikke-data-version" xml:space="preserve">
+    <value>Bộ cài này chỉ hợp với phiên bản dữ liệu game lúc đóng gói. Game cập nhật thì phải đóng gói lại.</value>
+  </data>
+  <data name="Reason_engine" xml:space="preserve">
+    <value>App chưa đóng gói được loại game này.</value>
+  </data>
+  <data name="Reason_no-translations" xml:space="preserve">
+    <value>Chưa có câu nào được dịch.</value>
+  </data>
+  <data name="AgentPrompt" xml:space="preserve">
+    <value>Dùng na-hook để dịch project tại &quot;{0}&quot;. Trước tiên gọi project_init với project_dir là đường dẫn đó, rồi đọc AGENTS.md và translation-guide.md trong project trước khi dịch.</value>
+  </data>
+  <data name="Nav_Projects" xml:space="preserve">
+    <value>Project</value>
+  </data>
+  <data name="Nav_Agents" xml:space="preserve">
+    <value>Kết nối AI</value>
+  </data>
+  <data name="Nav_Settings" xml:space="preserve">
+    <value>Cài đặt</value>
+  </data>
+  <data name="Common_Cancel" xml:space="preserve">
+    <value>Hủy</value>
+  </data>
+  <data name="Common_Close" xml:space="preserve">
+    <value>Đóng</value>
+  </data>
+  <data name="Common_Retry" xml:space="preserve">
+    <value>Thử lại</value>
+  </data>
+  <data name="Common_Details" xml:space="preserve">
+    <value>Chi tiết</value>
+  </data>
+  <data name="Common_Choose" xml:space="preserve">
+    <value>Chọn…</value>
+  </data>
+  <data name="Common_Continue" xml:space="preserve">
+    <value>Tiếp tục</value>
+  </data>
+  <data name="Common_CheckAgain" xml:space="preserve">
+    <value>Kiểm tra lại</value>
+  </data>
+  <data name="Common_Copy" xml:space="preserve">
+    <value>Sao chép</value>
+  </data>
+  <data name="Common_Copied" xml:space="preserve">
+    <value>Đã sao chép.</value>
+  </data>
+  <data name="Common_OpenFolder" xml:space="preserve">
+    <value>Mở thư mục</value>
+  </data>
+  <data name="Common_Loading" xml:space="preserve">
+    <value>Đang tải…</value>
+  </data>
+  <data name="Server_Starting" xml:space="preserve">
+    <value>Đang khởi động na-hook…</value>
+  </data>
+  <data name="Server_Restarting" xml:space="preserve">
+    <value>na-hook vừa dừng, app đang khởi động lại…</value>
+  </data>
+  <data name="Projects_Create" xml:space="preserve">
+    <value>Tạo project</value>
+  </data>
+  <data name="Projects_Add" xml:space="preserve">
+    <value>Thêm có sẵn</value>
+  </data>
+  <data name="Projects_Search" xml:space="preserve">
+    <value>Tìm project</value>
+  </data>
+  <data name="Projects_Empty" xml:space="preserve">
+    <value>Chưa có project nào. Tạo project từ thư mục game, hoặc thêm project có sẵn.</value>
+  </data>
+  <data name="Projects_NoMatch" xml:space="preserve">
+    <value>Không có project nào khớp.</value>
+  </data>
+  <data name="Projects_NothingAdded" xml:space="preserve">
+    <value>Không thấy project na-hook trong thư mục đó.</value>
+  </data>
+  <data name="Projects_Counting" xml:space="preserve">
+    <value>Đang đếm…</value>
+  </data>
+  <data name="Projects_Count" xml:space="preserve">
+    <value>{0} / {1} câu</value>
+  </data>
+  <data name="Projects_NeedsReview" xml:space="preserve">
+    <value>Cần xem lại {0}</value>
+  </data>
+  <data name="Projects_Approved" xml:space="preserve">
+    <value>Đã duyệt {0}</value>
+  </data>
+  <data name="Projects_OpenTranslation" xml:space="preserve">
+    <value>Mở bản dịch</value>
+  </data>
+  <data name="Projects_GiveToAi" xml:space="preserve">
+    <value>Giao cho AI</value>
+  </data>
+  <data name="Projects_GiveToAiDone" xml:space="preserve">
+    <value>Đã sao chép lời nhắn. Hãy dán vào AI đã kết nối na-hook.</value>
+  </data>
+  <data name="Projects_More" xml:space="preserve">
+    <value>Thêm thao tác cho {0}</value>
+  </data>
+  <data name="Projects_ExtractAgain" xml:space="preserve">
+    <value>Lấy lại chữ từ game</value>
+  </data>
+  <data name="Projects_Extract" xml:space="preserve">
+    <value>Lấy chữ từ game</value>
+  </data>
+  <data name="Projects_Package" xml:space="preserve">
+    <value>Đóng gói bản dịch</value>
+  </data>
+  <data name="Projects_SetGame" xml:space="preserve">
+    <value>Đổi thư mục game</value>
+  </data>
+  <data name="Projects_OpenEditor" xml:space="preserve">
+    <value>Mở trang sửa trên trình duyệt</value>
+  </data>
+  <data name="Projects_Hide" xml:space="preserve">
+    <value>Bỏ khỏi danh sách</value>
+  </data>
+  <data name="Projects_HideTitle" xml:space="preserve">
+    <value>Bỏ project khỏi danh sách?</value>
+  </data>
+  <data name="Projects_HideText" xml:space="preserve">
+    <value>Chỉ bỏ khỏi danh sách. File trong thư mục project vẫn còn.</value>
+  </data>
+  <data name="Folder_Game" xml:space="preserve">
+    <value>Thư mục game</value>
+  </data>
+  <data name="Folder_GameHint" xml:space="preserve">
+    <value>Dán đường dẫn hoặc bấm Chọn. Với NIKKE, chọn thư mục nào trong bản cài cũng được.</value>
+  </data>
+  <data name="Folder_Found" xml:space="preserve">
+    <value>Đã tìm thấy {0} tại {1}</value>
+  </data>
+  <data name="Folder_Checking" xml:space="preserve">
+    <value>Đang kiểm tra thư mục…</value>
+  </data>
+  <data name="Folder_Engine" xml:space="preserve">
+    <value>Loại game: {0}</value>
+  </data>
+  <data name="Folder_Agent" xml:space="preserve">
+    <value>Chưa tự lấy chữ được từ game này. Bạn vẫn tạo được project, rồi giao cho AI.</value>
+  </data>
+  <data name="Create_Title" xml:space="preserve">
+    <value>Tạo project</value>
+  </data>
+  <data name="Create_Location" xml:space="preserve">
+    <value>Nơi lưu project</value>
+  </data>
+  <data name="Create_Exe" xml:space="preserve">
+    <value>File chạy chính của game</value>
+  </data>
+  <data name="Create_ExePick" xml:space="preserve">
+    <value>Chọn file chạy</value>
+  </data>
+  <data name="Create_Button" xml:space="preserve">
+    <value>Tạo project</value>
+  </data>
+  <data name="Create_Creating" xml:space="preserve">
+    <value>Đang tạo project…</value>
+  </data>
+  <data name="Create_Done" xml:space="preserve">
+    <value>Đã tạo project</value>
+  </data>
+  <data name="Create_Reopened" xml:space="preserve">
+    <value>Đã mở lại project có sẵn của game này</value>
+  </data>
+  <data name="Create_DoneText" xml:space="preserve">
+    <value>Bước tiếp theo là lấy chữ từ game.</value>
+  </data>
+  <data name="Create_DoneAgent" xml:space="preserve">
+    <value>Bước tiếp theo là giao project cho AI đã kết nối.</value>
+  </data>
+  <data name="Create_ToList" xml:space="preserve">
+    <value>Về danh sách</value>
+  </data>
+  <data name="Tools_Title" xml:space="preserve">
+    <value>Máy còn thiếu</value>
+  </data>
+  <data name="Tools_Python" xml:space="preserve">
+    <value>Tải Python tại python.org, khi cài nhớ đánh dấu &quot;Add python.exe to PATH&quot;. Cài xong bấm Kiểm tra lại.</value>
+  </data>
+  <data name="Tools_Repak" xml:space="preserve">
+    <value>Tải repak cho Windows, giải nén rồi đặt repak.exe vào thư mục dưới đây. Xong bấm Kiểm tra lại.</value>
+  </data>
+  <data name="Tools_OpenPython" xml:space="preserve">
+    <value>Mở trang tải Python</value>
+  </data>
+  <data name="Tools_OpenRepak" xml:space="preserve">
+    <value>Mở trang tải repak</value>
+  </data>
+  <data name="Tools_OpenToolsFolder" xml:space="preserve">
+    <value>Mở thư mục đặt repak</value>
+  </data>
+  <data name="Tools_Install" xml:space="preserve">
+    <value>Cài gói Python</value>
+  </data>
+  <data name="Tools_InstallTitle" xml:space="preserve">
+    <value>Cài gói Python?</value>
+  </data>
+  <data name="Tools_InstallText" xml:space="preserve">
+    <value>App sẽ tải và cài {0} vào thư mục riêng {1}. Python của máy không bị thay đổi.</value>
+  </data>
+  <data name="Aes_Label" xml:space="preserve">
+    <value>Khóa AES (nếu file game bị mã hóa)</value>
+  </data>
+  <data name="Aes_Hint" xml:space="preserve">
+    <value>Chỉ dùng cho lần này, app không lưu lại.</value>
+  </data>
+  <data name="SetGame_Title" xml:space="preserve">
+    <value>Đổi thư mục game</value>
+  </data>
+  <data name="SetGame_Text" xml:space="preserve">
+    <value>Bản dịch giữ nguyên, chỉ đổi đường dẫn tới game.</value>
+  </data>
+  <data name="SetGame_Button" xml:space="preserve">
+    <value>Dùng thư mục này</value>
+  </data>
+  <data name="SetGame_Confirm" xml:space="preserve">
+    <value>Đúng, đây là game của project</value>
+  </data>
+  <data name="Job_Extract" xml:space="preserve">
+    <value>Lấy chữ từ game</value>
+  </data>
+  <data name="Job_Package" xml:space="preserve">
+    <value>Đóng gói bản dịch</value>
+  </data>
+  <data name="Job_Setup" xml:space="preserve">
+    <value>Cài gói Python</value>
+  </data>
+  <data name="Job_Elapsed" xml:space="preserve">
+    <value>Đã chạy {0}</value>
+  </data>
+  <data name="Job_Cancelled" xml:space="preserve">
+    <value>Đã hủy. Bản dịch vẫn như cũ.</value>
+  </data>
+  <data name="Job_ExtractDone" xml:space="preserve">
+    <value>Thêm {0} câu, giữ {1} câu, cần xem lại {2} câu.</value>
+  </data>
+  <data name="Job_ExtractPartial" xml:space="preserve">
+    <value>Có phần không đọc được:</value>
+  </data>
+  <data name="Job_SetupDone" xml:space="preserve">
+    <value>Đã cài xong.</value>
+  </data>
+  <data name="Job_Dismiss" xml:space="preserve">
+    <value>Ẩn</value>
+  </data>
+  <data name="Package_Title" xml:space="preserve">
+    <value>Đóng gói: {0}</value>
+  </data>
+  <data name="Package_Count" xml:space="preserve">
+    <value>Đã dịch {0} / {1}. Câu chưa dịch giữ tiếng gốc.</value>
+  </data>
+  <data name="Package_Approved" xml:space="preserve">
+    <value>Chỉ lấy câu đã duyệt</value>
+  </data>
+  <data name="Package_Risk" xml:space="preserve">
+    <value>NIKKE là game online có chống gian lận. Bộ cài thay file sqlite3.dll của game, có thể vi phạm điều khoản và khiến tài khoản bị khóa. Người chơi nên thử bằng tài khoản phụ trước.</value>
+  </data>
+  <data name="Package_RiskAccept" xml:space="preserve">
+    <value>Tôi đã đọc và hiểu rủi ro này</value>
+  </data>
+  <data name="Package_Button" xml:space="preserve">
+    <value>Đóng gói</value>
+  </data>
+  <data name="Package_Done" xml:space="preserve">
+    <value>Đã tạo bộ cài</value>
+  </data>
+  <data name="Package_Shipped" xml:space="preserve">
+    <value>Đưa vào {0} câu, {1} câu giữ tiếng gốc.</value>
+  </data>
+  <data name="Package_Held" xml:space="preserve">
+    <value>Bị giữ lại:</value>
+  </data>
+  <data name="Package_File" xml:space="preserve">
+    <value>File</value>
+  </data>
+  <data name="Package_Size" xml:space="preserve">
+    <value>Dung lượng</value>
+  </data>
+  <data name="Package_TryFirst" xml:space="preserve">
+    <value>Hãy cài thử trên một bản sao của game trước khi gửi cho người khác.</value>
+  </data>
+  <data name="Package_Unsigned" xml:space="preserve">
+    <value>File không có chữ ký số nên Windows có thể cảnh báo người chơi.</value>
+  </data>
+  <data name="Agents_Intro" xml:space="preserve">
+    <value>Kết nối để AI trên máy dùng được na-hook. App chỉ sửa đúng mục na-hook trong cấu hình.</value>
+  </data>
+  <data name="Agents_NotFound" xml:space="preserve">
+    <value>Không thấy trên máy: {0}</value>
+  </data>
+  <data name="Agents_Plugin" xml:space="preserve">
+    <value>Claude Code có thể đã nhận na-hook qua plugin. App chưa kiểm tra được trường hợp này.</value>
+  </data>
+  <data name="Agents_ConnectTitle" xml:space="preserve">
+    <value>Kết nối {0}?</value>
+  </data>
+  <data name="Agents_ConnectText" xml:space="preserve">
+    <value>App sẽ sao lưu rồi thêm mục na-hook vào file này:</value>
+  </data>
+  <data name="Agents_ReplaceText" xml:space="preserve">
+    <value>App sẽ sao lưu rồi thay mục na-hook hiện có trong file này:</value>
+  </data>
+  <data name="Agents_EnvLost" xml:space="preserve">
+    <value>Các biến cài riêng sau sẽ mất: {0}</value>
+  </data>
+  <data name="Agents_DisconnectTitle" xml:space="preserve">
+    <value>Ngắt {0}?</value>
+  </data>
+  <data name="Agents_DisconnectText" xml:space="preserve">
+    <value>App sẽ sao lưu rồi gỡ mục na-hook khỏi file này. Phần khác giữ nguyên.</value>
+  </data>
+  <data name="Agents_Restart" xml:space="preserve">
+    <value>Khởi động lại {0} để nhận thay đổi.</value>
+  </data>
+  <data name="Agents_Backup" xml:space="preserve">
+    <value>Bản sao lưu: {0}</value>
+  </data>
+  <data name="Agents_Checking" xml:space="preserve">
+    <value>Đang kiểm tra…</value>
+  </data>
+  <data name="Agents_Working" xml:space="preserve">
+    <value>Đang sửa cấu hình…</value>
+  </data>
+  <data name="Agents_ManualTitle" xml:space="preserve">
+    <value>Kết nối {0} bằng tay</value>
+  </data>
+  <data name="Agents_ManualText" xml:space="preserve">
+    <value>App không sửa được file này, ví dụ vì có chú thích. Hãy mở file và thêm đoạn dưới đây:</value>
+  </data>
+  <data name="Agents_ManualRemove" xml:space="preserve">
+    <value>Để ngắt kết nối, hãy tự xóa mục na-hook trong file.</value>
+  </data>
+  <data name="Settings_Version" xml:space="preserve">
+    <value>Phiên bản na-hook</value>
+  </data>
+  <data name="Settings_Logs" xml:space="preserve">
+    <value>Nhật ký</value>
+  </data>
+  <data name="Settings_LogsText" xml:space="preserve">
+    <value>Nhật ký giữ 7 ngày, không ghi câu dịch hay khóa AES.</value>
+  </data>
+  <data name="Settings_OpenLogs" xml:space="preserve">
+    <value>Mở thư mục nhật ký</value>
+  </data>
+  <data name="Settings_Tools" xml:space="preserve">
+    <value>Thư mục công cụ dùng chung</value>
+  </data>
+  <data name="Close_Title" xml:space="preserve">
+    <value>Đang có tác vụ chạy</value>
+  </data>
+  <data name="Close_Text" xml:space="preserve">
+    <value>Đóng app sẽ hủy tác vụ đang chạy. Bản dịch vẫn như cũ.</value>
+  </data>
+  <data name="Close_Button" xml:space="preserve">
+    <value>Hủy tác vụ và đóng</value>
+  </data>
+</root>
