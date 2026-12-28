@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 
 namespace NaHook.Studio.Core;
@@ -41,12 +43,37 @@ public static class RuntimeCleaner
             {
                 try
                 {
-                    if (process.StartTime <= update && process.MainModule?.FileName.StartsWith(nodeDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) != false) return true;
+                    if (PathOf(process.Id)?.StartsWith(nodeDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) == true && process.StartTime <= update) return true;
                 }
-                catch (InvalidOperationException) { /* it ended */ }
-                catch (System.ComponentModel.Win32Exception) { return true; }   // not ours to look at: assume it does
+                catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { /* it ended meanwhile */ }
             }
         }
         return false;
     }
+
+    /// <summary>Program of a process, also of an elevated one, which Process.MainModule refuses. Null when it is ending or belongs to another account.</summary>
+    private static string? PathOf(int id)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        var handle = OpenProcess(QueryLimitedInformation, false, id);
+        if (handle == 0) return null;
+        try
+        {
+            var path = new StringBuilder(32768);
+            var length = path.Capacity;
+            return QueryFullProcessImageName(handle, 0, path, ref length) ? path.ToString() : null;
+        }
+        finally { CloseHandle(handle); }
+    }
+
+    private const uint QueryLimitedInformation = 0x1000;
+
+    [DllImport("kernel32.dll")]
+    private static extern nint OpenProcess(uint access, bool inherit, int id);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "QueryFullProcessImageNameW")]
+    private static extern bool QueryFullProcessImageName(nint process, uint flags, StringBuilder path, ref int length);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(nint handle);
 }
