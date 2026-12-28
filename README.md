@@ -132,6 +132,8 @@ npm i -g na-hook          # khuyến nghị: lệnh "na-hook" có sẵn ở mọ
 na-hook --version         # kiểm tra (in số phiên bản)
 ```
 
+> **Muốn dùng app có giao diện thay vì gõ lệnh?** Cài [na-hook Studio](#app-na-hook-studio), không cần cài Node.js.
+
 Không muốn cài global: thay `na-hook` bằng `npx -y na-hook` ở mọi lệnh bên dưới.
 
 Không dùng npm: cài bằng script, tự tải bản mới nhất từ GitHub Release vào `%LOCALAPPDATA%\na-hook` (kèm frida) và tạo lệnh `na-hook` toàn cục. Chạy lại script = cập nhật.
@@ -143,6 +145,21 @@ iex (irm https://raw.githubusercontent.com/ngocanh0202/na-hook/main/install.ps1)
 (macOS/Linux: `curl -fsSL https://raw.githubusercontent.com/ngocanh0202/na-hook/main/install.sh | bash`)
 
 > `frida` là dependency nên tự được cài theo. Nếu thiếu, REPL sẽ **hỏi** trước khi cài (không tự cài khi chạy qua pipe/MCP; tắt hẳn bằng `NA_HOOK_NO_AUTOINSTALL=1`). Muốn bảng import trong `/pe`, thêm: `npm i -g pe-library`. Các phần cần thêm tuỳ engine: Python 3 (Ren'Py), Python + `pip install UnityPy TypeTreeGeneratorAPI` (Unity assets), `repak` (Unreal), Visual Studio C++ (DLL proxy), Ollama + model Hy-MT cho dịch máy offline (`na-hook mt setup` cài giúp).
+
+#### App na-hook Studio
+
+App Windows để quản lý project dịch, trích xuất chữ, đóng gói bản dịch và kết nối na-hook với các AI trên máy (Claude Code, Codex, Cursor…).
+
+1. Mở [bản phát hành mới nhất](https://github.com/ngocanh0202/na-hook/releases/latest), tải `NaHookStudio-Setup-<phiên bản>.exe`.
+2. Chạy file vừa tải. Không cần quyền quản trị.
+3. Mở **na-hook Studio** từ menu Start.
+
+Cần Windows 10 1809 trở lên, 64-bit. Bộ cài có sẵn .NET, Node.js và na-hook. Máy thiếu Microsoft WebView2 thì bộ cài tải thêm từ Microsoft, lúc đó cần mạng. Dịch NIKKE, game Unity hay Ren'Py vẫn cần Python; game Unreal cần `repak`.
+
+- **Windows có thể cảnh báo** "Windows protected your PC" vì bộ cài chưa ký số. Chỉ tải từ trang phát hành ở trên. Muốn chắc file không bị sửa, so kết quả của `Get-FileHash <file>` với file `.sha256` đi kèm. Đúng rồi thì bấm **More info → Run anyway**.
+- **Phần mềm diệt virus có thể báo nhầm** vì bộ cài kèm Frida, công cụ can thiệp vào chương trình đang chạy. Không cần và không nên tắt diệt virus; nếu file bị chặn, hãy [báo lỗi](https://github.com/ngocanh0202/na-hook/issues).
+- **Cập nhật:** đóng app rồi chạy bộ cài mới. Không cần kết nối lại AI; AI đang mở dùng bản mới sau khi khởi động lại.
+- **Gỡ:** Settings → Apps → na-hook Studio. Trình gỡ hỏi có ngắt các AI đang dùng na-hook của app không. Project dịch được giữ lại.
 
 #### Cập nhật na-hook
 
@@ -932,7 +949,7 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 
 ## Cho người phát triển
 
-**App desktop (đang phát triển, chưa phát hành):** thư mục [`app/`](app/README.md) là na-hook Studio, app Windows để quản lý project dịch, đóng gói bản dịch và kết nối na-hook với các AI trên máy. Hiện muốn dùng thì phải tự dựng từ mã nguồn.
+**App desktop:** mã nguồn của [na-hook Studio](#app-na-hook-studio) nằm trong [`app/`](app/README.md), kèm cách tự dựng app và bộ cài.
 
 ### Cấu trúc project
 
