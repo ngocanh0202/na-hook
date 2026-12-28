@@ -9,6 +9,10 @@ Use the MCP tools below (project mode). The CLI does the same: `na-hook nikke ex
 
 Requirements: Node 22.13+ (node:sqlite), Python 3.11+ with PyCryptodome. When a tool says Python is missing, ask the user, then run `na-hook nikke setup` once: it makes a private environment in `~/.na-hook/python`.
 
+## Continue an existing project
+
+"Dịch tiếp NIKKE" means the project already exists: `project_status`, or `project_list` when the session has none, then `project_init {project_dir}`, read `AGENTS.md` in it and continue with `translation_batch`. Do not ask for the game folder, Python or the ban risk to translate: only extracting needs Python, and only `nikke_apply {apply: true}` needs the accepted risk. The subtitle export (`subs_export`) needs neither.
+
 ## Upgrade from an older project
 
 Old project made by an earlier na-hook: create a new project for the same game, then `project_import_from {from: "<old project>"}` (preview) and `{..., apply: true}` BEFORE `nikke_extract`. It copies the translations and `story/nikke-backups`; without those backups a catalog patch installed by na-hook 0.11.19 or older cannot be undone. Then `nikke_extract` (if it refuses because the game is patched, `nikke_restore` from the new project first), `nikke_import`, check, apply. The old folder may be deleted only when `old_project_deletable` is true.

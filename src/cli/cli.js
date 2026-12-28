@@ -49,7 +49,8 @@ const { runProjectExtractor }=require("../core/project-extractor");
 const agentSetup=require("./agent-setup");
 const translationStore=require("../core/translation-store");
 const { updateProject }=require("../core/project-update");
-const { rememberProject }=require("../core/project-registry");
+const projectRegistry=require("../core/project-registry");
+const { rememberProject }=projectRegistry;
 
 // ---- minimal colour (plain when not a TTY) -------------------------
 const USE_COLOR=process.stdout.isTTY;
@@ -224,13 +225,23 @@ class App{
   }
 
   requireProject(){
-    if(!this.project) throw new Error('project required: call project_init {game_dir} (CLI: na-hook project init --game <directory>)');
+    if(!this.project){
+      // An agent asked to continue a game must see the project that already exists, not ask for the game folder.
+      let known=[];
+      try{ known=projectRegistry.listProjects().map(projectRegistry.projectFacts); }catch{ /* the list is only a help */ }
+      const create="call project_init {game_dir} (CLI: na-hook project init --game <directory>)";
+      throw new Error(known.length
+        ? "project required. Existing projects:\n"+known.slice(0,20).map(item=>"- "+(item.game||"?")+": "+item.project_dir+(item.error?" ("+item.error+")":"")).join("\n")+
+          "\nTo continue one, call project_init {project_dir} with its folder (progress: project_list); do not ask the user for the game folder. Only for a game that is not listed: "+create
+        : "project required: "+create);
+    }
     return this.project;
   }
 
   /**
    * Create a project for a game, or reopen an existing one, and bind this session to it.
-   * dir: project folder (default NA_HOOK_WORKDIR, else ~/.na-hook/projects/<game folder name>).
+   * dir: project folder (default NA_HOOK_WORKDIR, else the known project of this game,
+   * else ~/.na-hook/projects/<game folder name>).
    */
   projectInit({game,dir,exe}={}){
     let root=dir?path.resolve(dir):process.env.NA_HOOK_WORKDIR?path.resolve(process.env.NA_HOOK_WORKDIR):null;
@@ -238,6 +249,13 @@ class App{
       if(!game) throw new Error("game_dir is required to create a project");
       const name=path.basename(path.resolve(game)).replace(/[^\w .-]/g,"_")||"game";
       root=path.join(os.homedir(),".na-hook","projects",name);
+      const folder=require("../games/nikke/nikke-folder").findNikke(game)||game;
+      const known=projectRegistry.projectsOfGame(folder);
+      if(known.length && !known.some(item=>path.relative(item,root)==="")){
+        if(known.length>1) throw new Error("this game already has "+known.length+" projects: ask the user which one to continue, then pass its folder as project_dir:\n"+known.map(item=>"- "+item).join("\n"));
+        [root]=known;
+        game=folder;
+      }
     }
     fs.mkdirSync(root,{recursive:true});
     let project=projectFiles.readProject(root), created=false;
@@ -1646,6 +1664,7 @@ function main(argv){
     console.log(JSON.stringify(updateProject(new App().requireProject(),options),null,2));
     return 0;
   }
+  if(argv[0]==="project" && argv[1]==="list" && argv.length===2){ console.log(JSON.stringify({projects:projectRegistry.describeProjects()},null,2)); return 0; }
   if(argv[0]==="project" && argv[1]==="import-from"){
     const opts=commandOptions(argv.slice(2),{switches:["apply","help"],values:["project"]});
     const usage="na-hook project import-from <old project folder> [--project DIR] [--apply]";
@@ -1703,6 +1722,7 @@ function main(argv){
     console.log("  na-hook skills install [dir] [--global] [--target claude,agents] | skills list  # copy the agent skills");
     console.log('  na-hook profile [dir] [--exe <file>] [--json] # one-shot game profile');
     console.log("  na-hook ui                      # project list in the terminal: progress, open folder, edit");
+    console.log('  na-hook project list  # every known project with its progress (JSON)');
     console.log('  na-hook project init --game <dir>  # initialize from a separate project directory');
     console.log('  na-hook project status [--json] | na-hook inventory | na-hook extract');
     console.log('  na-hook nikke --help  # NIKKE PC commands; na-hook nikke package [project] builds the installer EXE');

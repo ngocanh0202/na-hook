@@ -134,4 +134,34 @@ function projectProgress(root) {
   return countRows(multipart ? multipart.rows : readTranslations(filename, entry).strings);
 }
 
-module.exports = { listProjects, addProjects, hideProject, rememberProject, progressStamp, projectProgress };
+/** Manifest facts of one known project; error says why it cannot be opened now. */
+function projectFacts(root) {
+  let data;
+  try { data = JSON.parse(fs.readFileSync(path.join(root, MANIFEST), "utf8").replace(/^\uFEFF/, "")); }
+  catch (error) { return { project_dir: root, game: null, game_root: null, error: "project file unreadable: " + error.message }; }
+  const game = typeof data?.game_root === "string" ? data.game_root : "";
+  const found = Boolean(game) && fs.existsSync(game);
+  // NIKKE's own folder is only called "game".
+  const nikke = /(^|[\\/])nikke[\\/]game[\\/]?$/i.test(game) || (found && fs.existsSync(path.join(game, "nikke.exe")));
+  return { project_dir: root, game: nikke ? "NIKKE" : path.basename(game), game_root: game || null, ...(found ? {} : { error: "game folder not found: ask the user where the game is now" }) };
+}
+
+/** Every known project with its progress, most recently translated first. */
+function describeProjects() {
+  return listProjects().map(root => {
+    const facts = projectFacts(root);
+    if (facts.error) return facts;
+    try {
+      const project = readProject(root), file = resolveWithin(project.root, project.outputs.translations);
+      return { ...facts, ...projectProgress(root), updated: fs.existsSync(file) ? fs.statSync(file).mtime.toISOString() : null };
+    } catch (error) { return { ...facts, error: error.message }; }
+  }).sort((a, b) => (b.updated || "").localeCompare(a.updated || ""));
+}
+
+/** Known projects bound to this game folder. */
+function projectsOfGame(dir) {
+  const game = realDirectory(dir);
+  return listProjects().filter(root => { const bound = projectFacts(root); return !bound.error && same(realDirectory(bound.game_root), game); });
+}
+
+module.exports = { describeProjects, projectFacts, projectsOfGame, listProjects, addProjects, hideProject, rememberProject, progressStamp, projectProgress };

@@ -1,6 +1,6 @@
 ---
 name: game-translation-workflow
-description: "Use when the user asks to translate / localize / Việt hóa / dịch a Windows game with na-hook, usually giving a game folder path (\"dùng na-hook dịch game tại D:\\Games\\X\"). Entry point of the na-hook skills: sets up the project, extracts text OFFLINE from the game files first (Frida only as a last resort with the user's consent), runs the translate loop, human review, and builds the Vietnamese patch/installer. Works with any agent that has the na-hook MCP tools or CLI."
+description: "Use when the user asks to translate / localize / Việt hóa / dịch a Windows game with na-hook, or to continue a translation (\"dịch tiếp NIKKE\"), with or without a game folder path (\"dùng na-hook dịch game tại D:\\Games\\X\"). Entry point of the na-hook skills: sets up the project, extracts text OFFLINE from the game files first (Frida only as a last resort with the user's consent), runs the translate loop, human review, and builds the Vietnamese patch/installer. Works with any agent that has the na-hook MCP tools or CLI."
 ---
 
 # Translate a game with na-hook (entry point)
@@ -38,7 +38,7 @@ When the user asks to see, edit, review or open the translation page (for exampl
 
 ## Steps
 
-0. **Project.** `project_status`. If it says "project required": `project_init {game_dir: "<path the user gave>"}` (optional `project_dir`, `exe`). Tell the user the project path and that `NA_HOOK_WORKDIR=<project>` reopens it later. Never write into the game folder; na-hook refuses anyway.
+0. **Project.** `project_status`. If it says "project required", look for an existing project before asking anything: `project_list`. The game is listed → `project_init {project_dir}`, read its `AGENTS.md` (hand-over notes), tell the user the progress in one line and go on at step 4; do not ask for the game folder or repeat setup and risk warnings. Several match → ask which one. None matches → `project_init {game_dir: "<path the user gave>"}` (optional `project_dir`, `exe`); ask for the path only now. Tell the user the project path and that `NA_HOOK_WORKDIR=<project>` reopens it later. Never write into the game folder; na-hook refuses anyway.
 0b. **Upgrading a project made by an older na-hook** (or moving work into a new project): load skill **project-upgrade**. In short: `project_init` in a NEW folder for the same game, then `project_import_from {from: "<old project folder>"}` to preview and `{from, apply: true}` to copy translations, reviews, glossary, translation guide and NIKKE backups. Report conflicts and rejected rows, then extract again (step 2). Tell the user the old folder can be deleted only when `old_project_deletable` is true; otherwise list `keep_reasons`.
 1. **Discover** (skill **game-discovery**): `game_profile` → engine, `main_exe`, `routes`, `fonts`. Ask the user only when the main exe is ambiguous. `game_inventory {kind/extension/name_contains, limit}` for the file map.
 2. **Extract text offline** (skill **game-text-extraction**): `project_extract` with the source/keys the engine needs. Report `added`, `files`, `errors`, `translations_path`.

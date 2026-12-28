@@ -5,7 +5,7 @@ description: Use when exploring a Windows game folder for localization with na-h
 
 # Discover a game with na-hook
 
-Work from the localization project. Start with `project_status`; when it reports "project required", call `project_init {game_dir}`. If the project already has a verified game skill (`game_skills` in `project_status`), load it before searching.
+Work from the localization project. Start with `project_status`; when it reports "project required", open the game's existing project (`project_list` → `project_init {project_dir}`); only a game without one needs `project_init {game_dir}`. If the project already has a verified game skill (`game_skills` in `project_status`), load it before searching.
 
 1. `game_profile`: read `engines`, `il2cpp`, `runtimes`, `main_exe`, `exe_candidates`, `routes`, `fonts`, `data_files`. Ask the user to pick the executable only when `notes` say it is ambiguous (`game_profile {exe}` records the choice).
 2. `game_inventory` with a filter and a small `limit` (e.g. `{extension: ".json", limit: 50}`, `{kind: "archive"}`, `{name_contains: "local"}`, `{min_size: 1000000, sort: "size"}`). Follow `next_offset` while results remain. Use the cached snapshot; `refresh: true` only when files changed on disk.

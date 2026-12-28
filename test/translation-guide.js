@@ -235,9 +235,9 @@ try {
     assert.ok(JSON.parse(run.stdout).guide.content.includes("## Xưng hô"));
   });
 
-  test("README lists 58 tools including translation_guide, the NIKKE tools, proxy_import, project_import_from and mt_setup", () => {
+  test("README lists 59 tools including translation_guide, the NIKKE tools, proxy_import, project_import_from and mt_setup", () => {
     const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
-    assert.ok(readme.includes("#### Tools (58)"));
+    assert.ok(readme.includes("#### Tools (59)"));
     assert.ok(readme.includes("`mt_setup` {"));
     assert.ok(!/argos/i.test(readme), "README no longer mentions Argos");
     assert.ok(readme.includes("na-hook mt setup") && readme.includes("translate machine --check"));

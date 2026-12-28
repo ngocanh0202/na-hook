@@ -252,10 +252,13 @@
     "type": "object",
     "keys": [
       "addProjects",
+      "describeProjects",
       "hideProject",
       "listProjects",
       "progressStamp",
+      "projectFacts",
       "projectProgress",
+      "projectsOfGame",
       "rememberProject"
     ]
   },
