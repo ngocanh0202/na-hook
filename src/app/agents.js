@@ -38,6 +38,11 @@ function agentMethods() {
     "agents.list": (params, ctx) => listAgents(own(ctx)),
     "agents.connect": ({ id }, ctx) => { clientOf(id); return ctx.run("agents.connect", { id, command: own(ctx) }).promise; },
     "agents.disconnect": ({ id }, ctx) => { clientOf(id); return ctx.run("agents.disconnect", { id }).promise; },
+    async "agents.check"({ id }, ctx) {
+      const now = setup.agentStatus(clientOf(id), own(ctx));
+      if (!now.command.length) throw new AppError("NOT_CONNECTED", "no na-hook command in the config of " + id);
+      return require("./mcp-check").checkMcp(now.command, { env: now.env });
+    },
   };
 }
 
