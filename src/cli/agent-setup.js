@@ -127,21 +127,143 @@ function mergeMcpConfig(existingText, client, cmdParts) {
   return { ok: true, text: JSON.stringify(merged, null, 2) + "\n", existed: !!(existing[key] && existing[key][SERVER]) };
 }
 
+const OWN = `(?:${SERVER}|"${SERVER}"|'${SERVER}')`;
+const OWN_TABLE = new RegExp(`^\\s*\\[\\s*mcp_servers\\s*\\.\\s*${OWN}\\s*\\]\\s*(#.*)?$`);
+const OWN_PART = new RegExp(`^\\s*\\[\\s*mcp_servers\\s*\\.\\s*${OWN}\\s*\\.`);
+// The same entry written without its own [table]: valid TOML that na-hook does not edit.
+const OWN_INLINE = new RegExp(`^\\s*(?:mcp_servers\\s*\\.\\s*)?${OWN}\\s*[.=]|^\\s*mcp_servers\\s*=.*${SERVER}`);
+
+/** Line ranges [start, end) of the na-hook tables. Comments before the next table belong to that table. */
+function ownTables(lines) {
+  const spans = [];
+  for (let i = 0; i < lines.length; i++) {
+    const main = OWN_TABLE.test(lines[i]);
+    if (!main && !OWN_PART.test(lines[i])) continue;
+    let next = i + 1;
+    while (next < lines.length && !/^\s*\[/.test(lines[next])) next++;
+    let end = next;
+    while (end > i + 1 && /^\s*(#.*)?$/.test(lines[end - 1])) end--;
+    spans.push({ start: i, end, main });
+    i = next - 1;
+  }
+  return spans;
+}
+const eolOf = text => /\r\n/.test(text) ? "\r\n" : "\n";
+const tidyToml = (lines, eol) => { const body = lines.join("\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+/, "").replace(/\s*$/, ""); return body ? (body + "\n").replace(/\n/g, eol) : ""; };
+
 /** Replace (or append) the [mcp_servers.na-hook] table of a Codex config.toml. */
 function mergeToml(raw, cmdParts) {
-  const section = tomlSection(cmdParts);
-  const lines = raw.split(/\r?\n/);
-  const header = new RegExp(`^\\s*\\[\\s*mcp_servers\\.(?:${SERVER}|"${SERVER}")\\s*\\]\\s*$`);
-  const start = lines.findIndex(l => header.test(l));
-  if (start < 0) {
-    const body = raw.replace(/\s*$/, "");
-    return { ok: true, text: (body ? body + "\n\n" : "") + section, existed: false };
+  const section = tomlSection(cmdParts), lines = raw.split(/\r?\n/), spans = ownTables(lines), eol = eolOf(raw);
+  if (!spans.length) {
+    if (lines.some(line => OWN_INLINE.test(line))) return { ok: false, error: "na-hook is written inline in this config.toml. Not modified.", snippet: section };
+    return { ok: true, text: tidyToml([raw.replace(/\r\n/g, "\n").replace(/\s*$/, ""), "", section], eol), existed: false };
   }
-  let end = start + 1;
-  // the table ends at the next header that is not one of its own sub-tables (e.g. [mcp_servers.na-hook.env])
-  while (end < lines.length && !(/^\s*\[/.test(lines[end]) && !new RegExp(`^\\s*\\[\\s*mcp_servers\\.(?:${SERVER}|"${SERVER}")\\.`).test(lines[end]))) end++;
-  const out = lines.slice(0, start).concat(section.replace(/\n$/, "").split("\n"), lines[end] !== undefined ? [""] : [], lines.slice(end));
-  return { ok: true, text: out.join("\n").replace(/\n{3,}/g, "\n\n").replace(/\s*$/, "") + "\n", existed: true };
+  const out = [];
+  lines.forEach((line, i) => {
+    if (i === spans[0].start) out.push(...section.replace(/\n$/, "").split("\n"));
+    if (!spans.some(span => i >= span.start && i < span.end)) out.push(line);
+  });
+  return { ok: true, text: tidyToml(out, eol), existed: true };
+}
+
+/** Read `key = value` pairs whose values are strings, string lists or bare words; throws on anything else. */
+function parseTomlValues(text) {
+  let at = 0;
+  const out = {};
+  const fail = () => { throw new Error("cannot read this TOML value"); };
+  const blank = () => { for (;;) { const m = /^(?:\s+|#[^\n]*)/.exec(text.slice(at)); if (!m) return; at += m[0].length; } };
+  const string = () => {
+    const rest = text.slice(at), m = /^'([^'\n]*)'/.exec(rest) || /^"((?:[^"\\\n]|\\.)*)"/.exec(rest);
+    if (!m || /^("""|''')/.test(rest)) fail();
+    at += m[0].length;
+    return rest[0] === "'" ? m[1] : JSON.parse(m[0].replace(/\\U([0-9a-fA-F]{8})/g, (all, hex) => JSON.stringify(String.fromCodePoint(parseInt(hex, 16))).slice(1, -1)));
+  };
+  for (blank(); at < text.length; blank()) {
+    const bare = /^[\w-]+/.exec(text.slice(at));
+    const key = bare ? (at += bare[0].length, bare[0]) : string();
+    const eq = /^[ \t]*=[ \t]*/.exec(text.slice(at));
+    if (!eq) fail();
+    at += eq[0].length;
+    if (text[at] === "[") {
+      const list = [];
+      at++;
+      for (blank(); text[at] !== "]"; blank()) {
+        if (at >= text.length) fail();
+        list.push(string());
+        blank();
+        if (text[at] === ",") at++; else if (text[at] !== "]") fail();
+      }
+      at++;
+      out[key] = list;
+    } else if (/["']/.test(text[at])) out[key] = string();
+    else {
+      const word = /^[^\s#{}[\],"']+/.exec(text.slice(at));
+      if (!word) fail();
+      at += word[0].length;
+      out[key] = word[0] === "true" ? true : word[0] === "false" ? false : word[0];
+    }
+    if (!/^[ \t]*(#[^\n]*)?(\n|$)/.test(text.slice(at))) fail();
+  }
+  return out;
+}
+
+const strings = value => value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).filter(([, item]) => typeof item === "string")) : {};
+
+/** The na-hook entry of a config text: {state:"none"} | {state:"found", command, env, disabled} | {state:"unreadable", error}. */
+function readMcpEntry(text, client) {
+  const raw = String(text || "").replace(/^\uFEFF/, ""), unreadable = error => ({ state: "unreadable", error });
+  if (client.type === "toml") {
+    const lines = raw.split(/\r?\n/), spans = ownTables(lines), main = spans.find(span => span.main);
+    if (!spans.length) return lines.some(line => OWN_INLINE.test(line)) ? unreadable("na-hook is written inline") : { state: "none" };
+    if (!main) return unreadable("the na-hook table has no command");
+    try {
+      const values = parseTomlValues(lines.slice(main.start + 1, main.end).join("\n"));
+      const envTable = spans.find(span => /\.\s*env\s*\]/.test(lines[span.start]));
+      const env = envTable ? parseTomlValues(lines.slice(envTable.start + 1, envTable.end).join("\n")) : {};
+      return { state: "found", command: typeof values.command === "string" ? [values.command, ...(Array.isArray(values.args) ? values.args : [])] : [], env: strings(env), disabled: values.enabled === false };
+    } catch (error) { return unreadable(error.message); }
+  }
+  if (!raw.trim()) return { state: "none" };
+  let data;
+  try { data = JSON.parse(raw); } catch (error) { return unreadable(error.message); }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return unreadable("not a JSON object");
+  const entry = data[Object.keys(entryFor(client.type, [""]))[0]]?.[SERVER];
+  if (entry === undefined) return { state: "none" };
+  if (!entry || typeof entry !== "object") return unreadable("the na-hook entry is not an object");
+  const parts = Array.isArray(entry.command) ? entry.command : typeof entry.command === "string" ? [entry.command, ...(Array.isArray(entry.args) ? entry.args : [])] : [];
+  if (parts.some(part => typeof part !== "string")) return unreadable("the na-hook command is not text");
+  return { state: "found", command: parts, env: strings(entry.environment || entry.env), disabled: entry.enabled === false || entry.disabled === true };
+}
+
+const comparable = part => process.platform === "win32" ? part.replace(/\//g, "\\").toLowerCase() : part;
+const sameCommand = (a, b) => a.length === b.length && a.every((part, i) => comparable(part) === comparable(b[i]));
+const readConfig = client => exists(client.configPath) ? fs.readFileSync(client.configPath, "utf8") : "";
+
+/** How the agent is set up now: { status, command, env }. ownCommand is the command the caller would register. */
+function agentStatus(client, ownCommand) {
+  let entry;
+  try { entry = readMcpEntry(readConfig(client), client); } catch (error) { entry = { state: "unreadable", error: error.message }; }
+  if (entry.state !== "found") return { status: entry.state, command: [], env: {}, ...(entry.error ? { error: entry.error } : {}) };
+  const missing = entry.command.slice(0, 2).some(part => path.isAbsolute(part) && !exists(part));
+  const status = missing || !entry.command.length ? "broken" : entry.disabled ? "disabled" : sameCommand(entry.command, ownCommand) ? "connected" : "other";
+  return { status, command: entry.command, env: entry.env };
+}
+
+/** Take the na-hook entry out of a config text; everything else stays. */
+function removeMcpConfig(text, client) {
+  const raw = String(text || "").replace(/^\uFEFF/, ""), entry = readMcpEntry(raw, client);
+  if (client.type === "toml") {
+    const lines = raw.split(/\r?\n/), spans = ownTables(lines);
+    if (!spans.length) return entry.state === "none" ? { ok: true, text, existed: false } : { ok: false, error: entry.error };
+    return { ok: true, existed: true, text: tidyToml(lines.filter((line, i) => !spans.some(span => i >= span.start && i < span.end)), eolOf(raw)) };
+  }
+  if (entry.state === "none") return { ok: true, text, existed: false };
+  let data;
+  try { data = JSON.parse(raw); } catch (error) { return { ok: false, error: entry.error }; }
+  const key = Object.keys(entryFor(client.type, [""]))[0];
+  if (!data?.[key]) return { ok: false, error: entry.error };
+  delete data[key][SERVER];
+  return { ok: true, existed: true, text: JSON.stringify(data, null, 2) + "\n" };
 }
 
 function quoteForShell(arg) {
@@ -149,23 +271,32 @@ function quoteForShell(arg) {
 }
 
 /** Ask the agent's own CLI to register the server (safe while the agent runs). */
-function viaAgentCli(client, cmdParts, scope) {
+function viaAgentCli(client, cmdParts, scope, { remove = false } = {}) {
   if (!client.cli || scope !== "user") return null;
   const run = args => spawnSync(process.platform === "win32" ? [client.cli, ...args].map(quoteForShell).join(" ") : client.cli,
     process.platform === "win32" ? [] : args, { shell: process.platform === "win32", encoding: "utf8", timeout: 60000, windowsHide: true });
   const probe = run(["--version"]);
   if (probe.error || probe.status !== 0) return null;
   if (client.id === "claude-code") {
-    run(["mcp", "remove", SERVER, "--scope", "user"]);
+    const gone = run(["mcp", "remove", SERVER, "--scope", "user"]);
+    if (remove) return { ok: gone.status === 0, how: "claude mcp remove --scope user" };
     const r = run(["mcp", "add", "--scope", "user", SERVER, "--", ...cmdParts]);
     return { ok: r.status === 0, how: "claude mcp add --scope user", output: (r.stdout || "") + (r.stderr || "") };
   }
   if (client.id === "codex") {
-    run(["mcp", "remove", SERVER]);
+    const gone = run(["mcp", "remove", SERVER]);
+    if (remove) return { ok: gone.status === 0, how: "codex mcp remove" };
     const r = run(["mcp", "add", SERVER, "--", ...cmdParts]);
     return { ok: r.status === 0, how: "codex mcp add", output: (r.stdout || "") + (r.stderr || "") };
   }
   return null;
+}
+
+/** Copy the config next to itself before it changes. Returns the copy's path, or null for an empty config. */
+function backupConfig(client, text) {
+  if (!text) return null;
+  fs.writeFileSync(client.configPath + ".na-hook.bak", text, "utf8");
+  return client.configPath + ".na-hook.bak";
 }
 
 /**
@@ -173,24 +304,54 @@ function viaAgentCli(client, cmdParts, scope) {
  * dryRun only reports what would change.
  */
 function configureClient(client, cmdParts, { scope = "user", dryRun = false, useCli = true } = {}) {
-  if (!dryRun && useCli) {
-    const r = viaAgentCli(client, cmdParts, scope);
-    if (r && r.ok) return { id: client.id, name: client.name, ok: true, path: client.configPath, how: r.how };
-  }
   let text = "";
-  try { text = exists(client.configPath) ? fs.readFileSync(client.configPath, "utf8") : ""; }
+  try { text = readConfig(client); }
   catch (e) { return { id: client.id, name: client.name, ok: false, path: client.configPath, error: "cannot read: " + e.message }; }
+  if (!dryRun && useCli && client.cli) {
+    const backup = backupConfig(client, text);
+    const r = viaAgentCli(client, cmdParts, scope);
+    if (r && r.ok) return { id: client.id, name: client.name, ok: true, path: client.configPath, how: r.how, backup };
+  }
   const r = client.format === "jsonc" && text.trim()
     ? { ok: false, error: client.configPath + " is JSONC (may contain comments). Not modified.", snippet: mergeMcpConfig("", client, cmdParts).text }
     : mergeMcpConfig(text, client, cmdParts);
   if (!r.ok) return { id: client.id, name: client.name, ok: false, path: client.configPath, error: r.error, snippet: r.snippet };
   if (!dryRun) {
     fs.mkdirSync(path.dirname(client.configPath), { recursive: true });
-    if (text) fs.writeFileSync(client.configPath + ".na-hook.bak", text, "utf8");
+    backupConfig(client, text);
     fs.writeFileSync(client.configPath, r.text, "utf8");
   }
   return { id: client.id, name: client.name, ok: true, path: client.configPath, how: dryRun ? "dry-run" : "file", existed: r.existed,
     backup: text && !dryRun ? client.configPath + ".na-hook.bak" : null };
+}
+
+/** configureClient, then read the config again: ok only when the agent really has this command. */
+function connectClient(client, cmdParts, { useCli = true } = {}) {
+  let result = configureClient(client, cmdParts, { useCli });
+  const connected = () => agentStatus(client, cmdParts).status === "connected";
+  // An agent's CLI may say yes and write elsewhere, or nothing: write the file ourselves.
+  if (result.ok && result.how !== "file" && !connected()) result = configureClient(client, cmdParts, { useCli: false });
+  return result.ok && !connected() ? { ...result, ok: false, error: "the entry is not in " + client.configPath } : result;
+}
+
+/** Remove na-hook from one client. Returns {id, name, ok, path, how, backup?, error?}. */
+function disconnectClient(client, { useCli = true } = {}) {
+  const base = { id: client.id, name: client.name, path: client.configPath };
+  let text;
+  try { text = readConfig(client); } catch (e) { return { ...base, ok: false, error: "cannot read: " + e.message }; }
+  const removed = removeMcpConfig(text, client);
+  if (!removed.ok) return { ...base, ok: false, error: removed.error };
+  if (!removed.existed) return { ...base, ok: true, how: "none", backup: null };
+  const backup = backupConfig(client, text);
+  if (useCli && client.cli) {
+    const r = viaAgentCli(client, [], "user", { remove: true });
+    if (r?.ok && readMcpEntry(readConfig(client), client).state === "none") return { ...base, ok: true, how: r.how, backup };
+  }
+  // The CLI may have rewritten the file: start again from what is there now.
+  const now = removeMcpConfig(readConfig(client), client);
+  if (!now.ok) return { ...base, ok: false, error: now.error, backup };
+  if (now.existed) fs.writeFileSync(client.configPath, now.text, "utf8");
+  return { ...base, ok: true, how: "file", backup };
 }
 
 /** Resolve the clients to configure for `--agent` (id, comma list or "all") and an optional project dir. */
@@ -250,5 +411,5 @@ function installSkills({ dir = null, global = false, targets = SKILL_TARGETS, ho
   return { skills, roots };
 }
 
-module.exports = { agentTable, detectMcpClients, callingAgent, defaultMcpCommand, normalizeMcpCommand, mergeMcpConfig, configureClient,
+module.exports = { readMcpEntry, agentStatus, removeMcpConfig, connectClient, disconnectClient, entryFor, agentTable, detectMcpClients, callingAgent, defaultMcpCommand, normalizeMcpCommand, mergeMcpConfig, configureClient,
   selectClients, bundledSkills, installSkills, skillRoots, SKILLS_DIR, SKILL_TARGETS, tomlSection };

@@ -1,4 +1,12 @@
 {
+  "app/agents": {
+    "type": "object",
+    "keys": [
+      "agentMethods",
+      "clientOf",
+      "tasks"
+    ]
+  },
   "app/errors": {
     "type": "object",
     "keys": [
@@ -57,15 +65,21 @@
     "keys": [
       "SKILLS_DIR",
       "SKILL_TARGETS",
+      "agentStatus",
       "agentTable",
       "bundledSkills",
       "callingAgent",
       "configureClient",
+      "connectClient",
       "defaultMcpCommand",
       "detectMcpClients",
+      "disconnectClient",
+      "entryFor",
       "installSkills",
       "mergeMcpConfig",
       "normalizeMcpCommand",
+      "readMcpEntry",
+      "removeMcpConfig",
       "selectClients",
       "skillRoots",
       "tomlSection"
