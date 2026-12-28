@@ -22,7 +22,7 @@ const builtin = {
 
 /** Every method of the real app-server. */
 function appMethods() {
-  return { ...require("./projects").projectMethods() };
+  return { ...require("./projects").projectMethods(), ...require("./jobs").jobMethods() };
 }
 
 function runAppServer({ input = process.stdin, output = process.stdout, methods = appMethods() } = {}) {

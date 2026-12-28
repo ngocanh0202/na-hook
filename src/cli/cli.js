@@ -973,10 +973,7 @@ class App{
 
   // ---- Unity static extraction (UnityPy) ----
   _python(){
-    const { spawnSync }=require("child_process");
-    const cands=process.env.NA_HOOK_PYTHON?[[process.env.NA_HOOK_PYTHON]]:(process.platform==="win32"?[["py","-3"],["python"],["python3"]]:[["python3"],["python"]]);
-    for(const c of cands){ const r=spawnSync(c[0],c.slice(1).concat(["-c","import sys;print(sys.version_info[0])"]),{encoding:"utf8"}); if(r.status===0&&/3/.test(r.stdout)) return c; }
-    return null;
+    return fonts.findPython();
   }
   /** Extract TextAsset / MonoBehaviour text with UnityPy and merge it into translations.json. */
   unityExtract({ source=null, file="translations.json", raw=false }={}){
