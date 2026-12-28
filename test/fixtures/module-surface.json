@@ -31,6 +31,18 @@
       "checkMcp"
     ]
   },
+  "app/packaging": {
+    "type": "object",
+    "keys": [
+      "explain",
+      "packageKind",
+      "packageMethods",
+      "packageOptions",
+      "packageTranslation",
+      "stagingCleaner",
+      "tasks"
+    ]
+  },
   "app/projects": {
     "type": "object",
     "keys": [

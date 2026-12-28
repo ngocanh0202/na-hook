@@ -1,5 +1,5 @@
 "use strict";
-// Long work started from the desktop app: extract text, set up Python. One job per project at a time.
+// Long work started from the desktop app: extract text, set up Python, package (packaging.js). One job per project at a time.
 // tasks run in a worker process; jobMethods() is the app-server side.
 
 const { AppError, describeError } = require("./errors");
@@ -54,13 +54,14 @@ function setupPython({ target }, { step }) {
 
 const tasks = { "job.extract": extractText, "job.setup-python": setupPython };
 
-/** kind -> check the request, return { key, payload, secrets }. key: only one job with it at a time. */
+/** kind -> check the request, return { key, payload, secrets, cleanup }. key: only one job with it at a time. */
 const KINDS = {
   extract: ({ root, aesKey }) => ({ key: root, payload: { root, ...(aesKey ? { aesKey } : {}) }, secrets: aesKey ? [aesKey] : [] }),
   "setup-python"({ target }) {
     if (!["nikke", "unity"].includes(target)) throw new AppError("BAD_REQUEST", "target must be nikke or unity");
     return { key: "setup:" + target, payload: { target } };
   },
+  package: params => require("./packaging").packageKind(params),
 };
 
 function jobMethods({ kinds = KINDS } = {}) {
@@ -70,7 +71,7 @@ function jobMethods({ kinds = KINDS } = {}) {
     "jobs.start"(params, ctx) {
       const kind = Object.prototype.hasOwnProperty.call(kinds, params.kind) && kinds[params.kind];
       if (!kind) throw new AppError("BAD_REQUEST", "unknown job kind: " + params.kind);
-      const { key, payload, secrets = [] } = kind(params);
+      const { key, payload, secrets = [], cleanup = () => {} } = kind(params);
       if (typeof key !== "string" || !key) throw new AppError("BAD_REQUEST", "root is required");
       const same = process.platform === "win32" ? key.toLowerCase() : key;
       if ([...running.values()].some(item => item.key === same)) throw new AppError("JOB_RUNNING", "a job is already running for " + key);
@@ -83,7 +84,10 @@ function jobMethods({ kinds = KINDS } = {}) {
       running.set(job, { key: same, task });
       const done = message => { running.delete(job); ctx.emit("job.done", { job, ...message }); };
       task.promise.then(result => done({ status: "ok", result: clean(result) }),
-        error => done(error.code === "CANCELLED" ? { status: "cancelled" } : { status: "failed", error: clean(describeError(error)) }));
+        error => {
+          try { cleanup(); } catch { /* a leftover staging folder is harmless */ }
+          done(error.code === "CANCELLED" ? { status: "cancelled" } : { status: "failed", error: clean(describeError(error)) });
+        });
       return { job };
     },
     "jobs.cancel": ({ job }) => { running.get(job)?.task.cancel(); return null; },
