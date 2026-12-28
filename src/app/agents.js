@@ -33,11 +33,13 @@ const tasks = {
 };
 
 function agentMethods() {
+  // Stopping halfway would leave an agent without its entry: its CLI removes the old one before adding the new one.
+  const whole = { finish: true };
   const own = ctx => ctx.state.mcpCommand || setup.defaultMcpCommand();
   return {
     "agents.list": (params, ctx) => listAgents(own(ctx)),
-    "agents.connect": ({ id }, ctx) => { clientOf(id); return ctx.run("agents.connect", { id, command: own(ctx) }).promise; },
-    "agents.disconnect": ({ id }, ctx) => { clientOf(id); return ctx.run("agents.disconnect", { id }).promise; },
+    "agents.connect": ({ id }, ctx) => { clientOf(id); return ctx.run("agents.connect", { id, command: own(ctx) }, whole).promise; },
+    "agents.disconnect": ({ id }, ctx) => { clientOf(id); return ctx.run("agents.disconnect", { id }, whole).promise; },
     async "agents.check"({ id }, ctx) {
       const now = setup.agentStatus(clientOf(id), own(ctx));
       if (!now.command.length) throw new AppError("NOT_CONNECTED", "no na-hook command in the config of " + id);

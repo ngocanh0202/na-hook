@@ -3,8 +3,8 @@ using NaHook.Studio.Core;
 
 namespace NaHook.Studio.Services;
 
-/// <summary>Asks before the window closes during a job, and stops the app-server before the app ends.</summary>
-public sealed class CloseGuard(JobsViewModel jobs, NaHookProcess server)
+/// <summary>Asks before the window closes during a job, lets a config change finish, and stops the app-server before the app ends.</summary>
+public sealed class CloseGuard(JobsViewModel jobs, AgentsViewModel agents, NaHookProcess server)
 {
     private Window? _window;
     private bool _closing;
@@ -35,6 +35,8 @@ public sealed class CloseGuard(JobsViewModel jobs, NaHookProcess server)
         if (_closing) return;
         _closing = true;
         (_window?.Handler?.PlatformView as Microsoft.UI.Xaml.Window)?.AppWindow.Hide();
+        // An agent's own CLI may take a while; stopping it halfway would leave the agent without na-hook.
+        await Task.WhenAny(agents.Changes, Task.Delay(TimeSpan.FromMinutes(5)));
         await server.DisposeAsync();
         Application.Current?.Quit();
     }

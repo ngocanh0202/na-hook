@@ -450,11 +450,12 @@ class App{
       result={...mergeSourceEntries(project,sourcePath,rows.map(([locator,row])=>({locator,value:row.text})),filename,
         {complete:!raw.errors.length && !raw.monobehaviours_without_typetree,adapter:"unity"}),...diagnostics};
     }else if(!source && profile.engines.includes("Unreal")){
+      let errors;
       const raw=projectFiles.withProjectLock(project.root,()=>{
-        this.unrealExtract({aesKey:aesKey||process.env.NA_HOOK_AES_KEY||null});
+        ({ errors }=this.unrealExtract({aesKey:aesKey||process.env.NA_HOOK_AES_KEY||null}));
         return this.unrealImport({raw:true,culture:culture||"en"});
       });
-      result=mergeSourceEntries(project,"Content/Paks",raw.map(row=>({locator:row.source_fn,value:row.key})),filename,{adapter:"unreal"});
+      result={...mergeSourceEntries(project,"Content/Paks",raw.map(row=>({locator:row.source_fn,value:row.key})),filename,{complete:!errors.length,adapter:"unreal"}),errors};
     }else throw new Error("unsupported extraction source: choose a JSON file inside the game or a supported Unity or Unreal source");
     return {...result,editor_path:materializeEditor(project)};
   }
@@ -1065,14 +1066,14 @@ class App{
   unrealExtract({ aesKey=null }={}){
     const r=unreal.extract({ gameDir:this.gameDir, workDir:this.workDir, aesKey });
     const version=unreal.pickVersion(r.paks);
-    fs.writeFileSync(path.join(this.workDir,"unreal","extract.json"),JSON.stringify({ paks:r.paks, version, paks_dir:unreal.paksDir(this.gameDir) },null,2));
+    if(r.paks.some(p=>p.ok)) fs.writeFileSync(path.join(this.workDir,"unreal","extract.json"),JSON.stringify({ paks:r.paks, version, paks_dir:unreal.paksDir(this.gameDir) },null,2));
     const okN=r.paks.filter(p=>p.ok).length;
     console.log("paks: "+okN+"/"+r.paks.length+" read (pak version "+(version||"?")+") -> "+r.root);
     for(const p of r.paks.filter(p=>!p.ok)) console.log("  FAILED "+path.basename(p.pak)+": "+p.error);
     const c=unreal.cultures(r.root);
     console.log(".locres files: "+r.locres.length+"  cultures: "+(Object.entries(c).map(([k,v])=>k+"("+v+")").join(", ")||"none"));
     if(!r.locres.length) throw new Error("no .locres found"+(r.paks.some(p=>/aes|encrypt|key/i.test(p.error||""))?" — the paks look encrypted: pass the game's AES key (aes_key)":" — text may be hard-coded or in IoStore-only containers"));
-    return { cultures:c, version };
+    return { cultures:c, version, errors:r.paks.filter(p=>!p.ok).map(p=>path.basename(p.pak)+": "+p.error) };
   }
   unrealImport({ culture="en", file="translations.json", raw=false }={}){
     const root=path.join(this.workDir,"unreal","extract");

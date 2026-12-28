@@ -28,9 +28,15 @@ function requireGame(dir) {
   return fs.realpathSync(dir);
 }
 
+/** NIKKE's text and launcher sit next to NIKKE\game: the whole installation counts as the game. */
+function gameFolder(game) {
+  const install = path.dirname(path.dirname(game));
+  return isFile(path.join(game, "nikke.exe")) && /[\\/]nikke[\\/]game$/i.test(game) && path.dirname(install) !== install ? install : game;
+}
+
 function requireSeparate(root, game) {
-  const project = realPath(root);
-  if (isInside(project, game) || isInside(game, project)) throw new AppError("PROJECT_IN_GAME", "the project and the game must be separate folders");
+  const project = realPath(root), folder = gameFolder(game);
+  if (isInside(project, folder) || isInside(folder, project)) throw new AppError("PROJECT_IN_GAME", "the project and the game must be separate folders");
   return project;
 }
 

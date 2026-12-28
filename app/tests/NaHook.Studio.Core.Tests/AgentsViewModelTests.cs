@@ -48,6 +48,23 @@ public class AgentsViewModelTests
     }
 
     [Fact]
+    public async Task Changes_completes_only_when_no_config_is_being_changed()
+    {
+        var slow = new TaskCompletionSource<object?>();
+        var hook = new FakeHook().On("agents.list", _ => new[] { Agent("cursor"), Agent("codex") })
+            .OnAsync("agents.connect", args => args.GetProperty("id").GetString() == "cursor" ? slow.Task : throw new NaHookException("AGENT_CONFIG", "x"));
+        var view = new AgentsViewModel(hook);
+        await view.LoadAsync();
+        Assert.True(view.Changes.IsCompleted);
+        var first = view.ConnectAsync("cursor");
+        await view.ConnectAsync("codex");
+        Assert.False(view.Changes.IsCompleted);
+        slow.SetResult(new AgentChange("cursor", "p", "file", null));
+        await first;
+        await view.Changes.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
     public async Task A_refused_change_is_shown_on_its_own_row()
     {
         var hook = new FakeHook().On("agents.list", _ => new[] { Agent("cursor"), Agent("codex") }).On("agents.connect", _ => throw new NaHookException("AGENT_CONFIG", "comments"));

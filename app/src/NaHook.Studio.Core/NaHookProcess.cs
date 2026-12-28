@@ -102,11 +102,15 @@ public sealed class NaHookProcess(Func<NaHookLaunch> launch, AppLog? log = null)
                 End(process);
                 return;
             }
-            Version = hello.Version;
-            TaskCompletionSource<NaHookClient> ready;
-            lock (_gate) ready = _ready;
-            SetState(ServerState.Ready);
-            ready.TrySetResult(client);
+            lock (_gate)
+            {
+                // It may have stopped right after answering: OnStopped then has started another one, or will.
+                if (_process != process || client.Completion.IsCompleted) return;
+                Version = hello.Version;
+                State = ServerState.Ready;
+                _ready.TrySetResult(client);
+            }
+            StateChanged?.Invoke(ServerState.Ready);
         }
         catch (NaHookException error) when (process is not null && error.Code == NaHookException.ServerStopped) { /* OnStopped decides */ }
         catch (NaHookException error)

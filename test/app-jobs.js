@@ -79,6 +79,25 @@ const rows = root => batchProjectTranslations(readProject(root), { only: "all" }
       fs.writeFileSync(pak, JSON.stringify({ version: "V11", aes: key, files: {} }));
       await run({ kind: "extract", root: slow, aesKey: key });
       assert.ok(!JSON.stringify(app.events).includes("A".repeat(64)));
+      const files = fs.readdirSync(slow, { recursive: true }).map(name => path.join(slow, name)).filter(name => fs.statSync(name).isFile());
+      assert.ok(files.length && files.every(name => !/A{20}/i.test(fs.readFileSync(name, "latin1"))), "nor in the project folder");
+    });
+
+    await test("a pak that cannot be read is reported, and old text is never passed off as new", async () => {
+      const { buildLocres } = require("../src/engines/locres");
+      const text = value => ({ "Client/Content/Localization/Game/en/Game.locres": buildLocres({ version: 3, entries: [{ namespace: "", key: "K", text: value, sourceHash: 1, nsHash: 0, keyHash: 0 }] }).toString("base64") });
+      const key = "0x" + "B".repeat(64), second = path.join(path.dirname(pak), "Second.pak");
+      fs.writeFileSync(pak, JSON.stringify({ version: "V11", files: text("Old text") }));
+      const first = await run({ kind: "extract", root: slow });
+      assert.deepEqual([first.status, first.result?.complete, first.result?.errors], ["ok", true, []], JSON.stringify(first));
+      fs.writeFileSync(second, JSON.stringify({ version: "V11", aes: key, files: {} }));
+      const partial = (await run({ kind: "extract", root: slow, aesKey: "0x" + "C".repeat(64) })).result;
+      assert.equal(partial.complete, false);
+      assert.match(partial.errors.join(), /^Second\.pak: .*encrypted/);
+      fs.writeFileSync(pak, JSON.stringify({ version: "V11", aes: key, files: {} }));
+      const kept = path.join(slow, "unreal", "extract", "Client", "Content", "Localization", "Game", "en", "Game.locres");
+      assert.equal((await run({ kind: "extract", root: slow, aesKey: "0x" + "C".repeat(64) })).status, "failed");
+      assert.ok(fs.existsSync(kept), "the last good text stays for packaging");
     });
   } finally { await app.end(); }
 
