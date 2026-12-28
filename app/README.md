@@ -1,6 +1,6 @@
 # na-hook Studio
 
-App Windows để quản lý project dịch, đóng gói bản dịch và kết nối na-hook với các AI trên máy. App đang phát triển, chưa phát hành.
+App Windows để quản lý project dịch, đóng gói bản dịch và kết nối na-hook với các AI trên máy. Chỉ muốn dùng thì [tải bộ cài](../README.md#app-na-hook-studio); trang này dành cho người sửa app.
 
 App là lớp giao diện của na-hook. Mọi việc đọc, ghi project và sửa cấu hình AI đều do na-hook làm; app không tự ghi các file đó.
 
@@ -21,6 +21,7 @@ app/dist/app/NaHookStudio.exe
 |---|---|
 | `-RuntimeOnly` | Chỉ dựng phần chạy nền: Node, na-hook và điểm vào MCP |
 | `-AppOnly` | Chỉ dựng cửa sổ app |
+| `-Installer` | Dựng xong thì tạo thêm bộ cài và file SHA-256 trong `app/dist/installer`. Cần Inno Setup 6.6 trở lên: `winget install JRSoftware.InnoSetup` |
 | `-Out <thư mục>` | Dựng vào thư mục khác. Thư mục phải trống hoặc do script này tạo |
 
 Chạy app từ Visual Studio hay `dotnet run` thì chỉ cho app biết phần chạy nền nằm ở đâu:
@@ -38,7 +39,10 @@ Sửa mã trong `src/` của na-hook thì phải chạy lại `-RuntimeOnly`, v�
 ```powershell
 dotnet test app/tests/NaHook.Studio.Core.Tests
 npm test                          # gồm các test app-*.js của phần chạy nền
+pwsh app/installer/test.ps1 -Setup app/dist/installer/NaHookStudio-Setup-<phiên bản>.exe
 ```
+
+Bài thử bộ cài sẽ cài, cập nhật rồi gỡ thật trong thư mục tạm. Nó không chạy trên máy đang cài na-hook Studio, và cần trong PATH một bản Node khác bản đi kèm app.
 
 ## Cấu trúc
 
@@ -47,7 +51,24 @@ npm test                          # gồm các test app-*.js của phần chạy
 | `app/src/NaHook.Studio.Core` | Nói chuyện với na-hook, logic từng màn hình, mọi câu chữ (`Strings.resx`). Không phụ thuộc giao diện |
 | `app/src/NaHook.Studio` | Cửa sổ MAUI và các trang Blazor |
 | `app/runtime/mcp.js` | Điểm vào MCP cố định mà cấu hình AI trỏ tới. Nó đọc `current.json` để chạy đúng phiên bản |
+| `app/runtime/disconnect.js` | Trình gỡ gọi file này để ngắt các AI đang trỏ tới app |
+| `app/installer` | Bộ cài Inno Setup, câu chữ tiếng Việt của nó và bài thử |
 | `src/app` | `na-hook app-server`: phần chạy nền mà app gọi |
+
+## Bộ cài
+
+```
+<nơi cài>\
+  app\                      cửa sổ app và .NET
+  runtime\node\node.exe     cấu hình AI trỏ vào đây
+  runtime\mcp.js
+  runtime\current.json      phiên bản đang dùng
+  runtime\versions\<ver>\   na-hook và thư viện
+```
+
+- AI có thể đang chạy `node.exe` lúc cập nhật. Bộ cài không tắt AI: nó đổi tên file đang bị dùng rồi đặt file mới vào, và ghi `current.json` sau cùng.
+- App dọn phiên bản cũ và các file đã đổi tên ở lần mở sau, khi không còn AI nào dùng.
+- Đẩy tag `v*` thì job `desktop-installer` trong `release.yml` dựng, thử rồi đính bộ cài vào bản phát hành. Job này hỏng không chặn gói npm; sửa xong có thể chạy lại riêng nó.
 
 ## Giao thức
 

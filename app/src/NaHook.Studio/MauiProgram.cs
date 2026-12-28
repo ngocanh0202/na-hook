@@ -5,8 +5,12 @@ namespace NaHook.Studio;
 
 public static class MauiProgram
 {
+    // The installer waits until no window holds this (AppMutex in app/installer/setup.iss).
+    private static readonly Mutex Open = new(false, "na-hook-studio");
+
     public static MauiApp CreateMauiApp()
     {
+        GC.KeepAlive(Open);
         var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "na-hook-studio");
         // WebView2 would otherwise write next to the program, which may be read-only. Must be set before the first window.
         Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(data, "webview"));
@@ -17,6 +21,7 @@ public static class MauiProgram
 
         var runtime = Environment.GetEnvironmentVariable("NA_HOOK_STUDIO_RUNTIME") is { Length: > 0 } dir ? dir : Path.Combine(AppContext.BaseDirectory, "..", "runtime");
         var server = new NaHookProcess(runtime, log);
+        _ = Task.Run(() => RuntimeCleaner.Clean(runtime, log));
 
         var builder = MauiApp.CreateBuilder();
         builder.UseMauiApp<App>();

@@ -97,6 +97,7 @@
       "installSkills",
       "mergeMcpConfig",
       "normalizeMcpCommand",
+      "pointsTo",
       "readMcpEntry",
       "removeMcpConfig",
       "selectClients",
