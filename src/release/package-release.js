@@ -203,8 +203,8 @@ function copyIcon(gameExe, target, stage) {
   execute(path.join(stage, "icon-reader.exe"), [gameExe, target]);
 }
 
-/** proxy: project-relative DLL (optional when release/patch has files). */
-function packageRelease(project, proxy, { icon, requireApproved = false, testTranslations } = {}) {
+/** proxy: project-relative DLL (optional when release/patch has files). iconOptional: a game without an icon gets Windows' default one. */
+function packageRelease(project, proxy, { icon, requireApproved = false, testTranslations, iconOptional = false } = {}) {
   if (process.platform !== "win32") throw new Error("Windows is required to build the installer");
   let verified = null;
   if (proxy) {
@@ -215,7 +215,7 @@ function packageRelease(project, proxy, { icon, requireApproved = false, testTra
       : getVerifiedProxy(project, proxy);
   }
   const prepared = prepareRelease(project, verified, undefined, { requireApproved, testTranslations });
-  return { ...compile(project, prepared, icon), ...(prepared.invalid ? { invalid: prepared.invalid } : {}), rollback: ROLLBACK.patch };
+  return { ...compile(project, prepared, icon, undefined, { iconOptional }), ...(prepared.invalid ? { invalid: prepared.invalid } : {}), rollback: ROLLBACK.patch };
 }
 
 /** <release>/<name>.exe, or <name>-2.exe ...: an installer already given to players is never overwritten, they need it to uninstall. */
@@ -226,7 +226,7 @@ function freeName(release, name) {
   }
 }
 
-function compile(project, { manifest, payloads }, icon, name) {
+function compile(project, { manifest, payloads }, icon, name, { iconOptional = false } = {}) {
   const testTranslations = manifest.test_installer;
   const release = resolveWithin(project.root, project.outputs.release);
   fs.mkdirSync(release, { recursive: true });
@@ -234,13 +234,20 @@ function compile(project, { manifest, payloads }, icon, name) {
   try {
     for (const source of INSTALLER_SOURCES) fs.copyFileSync(path.join(__dirname, "..", "runtime", "native", "installer", source), path.join(stage, source));
     const iconFile = path.join(stage, "game.ico");
+    let hasIcon = true;
     if (icon) fs.copyFileSync(resolveWithin(project.root, icon), iconFile);
-    else copyIcon(resolveWithin(project.game_root, manifest.fingerprint.executable.path), iconFile, stage);
+    else {
+      try { copyIcon(resolveWithin(project.game_root, manifest.fingerprint.executable.path), iconFile, stage); }
+      catch (error) {
+        if (!iconOptional || !/no embedded icon/.test(error.message)) throw error;
+        hasIcon = false;
+      }
+    }
 
     fs.writeFileSync(path.join(stage, "manifest.json"), JSON.stringify(manifest), "utf8");
     for (const [index, payload] of payloads.entries()) fs.writeFileSync(path.join(stage, "payload." + index), payload);
     const args = [
-      "/nologo", "/codepage:65001", "/target:winexe", "/main:NaHook.Installer.InstallerForm", "/out:installer.exe", "/win32icon:game.ico",
+      "/nologo", "/codepage:65001", "/target:winexe", "/main:NaHook.Installer.InstallerForm", "/out:installer.exe", ...(hasIcon ? ["/win32icon:game.ico"] : []),
       "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll", "/r:System.Web.Extensions.dll", "/resource:manifest.json,manifest.json",
       ...manifest.files.map(entry => "/resource:" + entry.resource + "," + entry.resource), ...INSTALLER_SOURCES,
     ];
@@ -250,7 +257,7 @@ function compile(project, { manifest, payloads }, icon, name) {
     const finalPath = name ? freeName(release, name) : resolveWithin(project.root, path.join(release, (testTranslations ? "na-hook-test-" : "na-hook-") + manifest.release_id + ".exe"));
     fs.renameSync(path.join(stage, "installer.exe"), finalPath);
     return {
-      installer_path: finalPath, release_id: manifest.release_id, manifest,
+      installer_path: finalPath, release_id: manifest.release_id, manifest, ...(hasIcon ? {} : { default_icon: true }),
       summary: { added: manifest.files.filter(f => !f.replace_sha256).map(f => f.path), replaced: manifest.files.filter(f => f.replace_sha256).map(f => f.path) },
     };
   } finally {
