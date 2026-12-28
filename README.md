@@ -932,6 +932,8 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 
 ## Cho người phát triển
 
+**App desktop (đang phát triển, chưa phát hành):** thư mục [`app/`](app/README.md) là na-hook Studio, app Windows để quản lý project dịch, đóng gói bản dịch và kết nối na-hook với các AI trên máy. Hiện muốn dùng thì phải tự dựng từ mã nguồn.
+
 ### Cấu trúc project
 
 ```
