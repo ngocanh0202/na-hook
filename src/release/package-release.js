@@ -230,7 +230,7 @@ function compile(project, { manifest, payloads }, icon, name, { iconOptional = f
   const testTranslations = manifest.test_installer;
   const release = resolveWithin(project.root, project.outputs.release);
   fs.mkdirSync(release, { recursive: true });
-  const stage = fs.mkdtempSync(path.join(release, ".na-hook-package-"));
+  const stage = fs.mkdtempSync(path.join(release, ".na-hook-package-" + process.pid + "-"));
   try {
     for (const source of INSTALLER_SOURCES) fs.copyFileSync(path.join(__dirname, "..", "runtime", "native", "installer", source), path.join(stage, source));
     const iconFile = path.join(stage, "game.ico");

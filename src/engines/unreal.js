@@ -24,12 +24,18 @@ function findRepak(workDir) {
   return null;
 }
 
-function runRepak(repak, args) {
+/** repak may print its arguments: the AES key must not reach a log or a project file. */
+function hideKey(text, aesKey) {
+  const digits = String(aesKey || "").trim().replace(/^0x/i, "");
+  return digits ? String(text).split(new RegExp(digits.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")).join("***") : text;
+}
+
+function runRepak(repak, args, aesKey) {
   // NA_HOOK_REPAK may point to a .js shim (tests): run it with node.
   const [cmd, argv] = /\.js$/i.test(repak) ? [process.execPath, [repak].concat(args)] : [repak, args];
   const r = spawnSync(cmd, argv, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (r.error) throw new Error("repak failed to start: " + r.error.message);
-  if (r.status !== 0) throw new Error("repak " + args[args.indexOf("unpack") >= 0 ? args.indexOf("unpack") : 0] + " failed: " + (r.stderr || r.stdout || "").trim().slice(0, 600));
+  if (r.status !== 0) throw new Error("repak " + args[args.indexOf("unpack") >= 0 ? args.indexOf("unpack") : 0] + " failed: " + hideKey(r.stderr || r.stdout || "", aesKey).trim().slice(0, 600));
   return r.stdout || "";
 }
 
@@ -58,7 +64,8 @@ function paksDir(gameDir) {
 }
 
 /**
- * Unpack Localization folders from every pak into <workDir>/unreal/extract.
+ * Unpack Localization folders from every pak into <workDir>/unreal/extract. The folder is made again, so that
+ * it never mixes two versions of the game; when no pak can be read, the earlier one stays.
  * Returns { repak, paks:[{pak, version, ok, error}], locres:[{file, rel, target, culture}] }.
  */
 function extract({ gameDir, workDir, aesKey }) {
@@ -67,19 +74,27 @@ function extract({ gameDir, workDir, aesKey }) {
   const paks = findPaks(gameDir);
   if (!paks.length) throw new Error("no .pak files under " + gameDir + " (is this an Unreal game folder?)");
   const root = path.join(workDir, "unreal", "extract");
-  fs.mkdirSync(root, { recursive: true });
+  const fresh = root + ".new";
+  fs.rmSync(fresh, { recursive: true, force: true });
+  fs.mkdirSync(fresh, { recursive: true });
   const key = aesKey ? ["--aes-key", aesKey] : [];
   const results = [];
   for (const pak of paks) {
     const r = { pak, version: null, ok: false, error: null };
     try {
-      const info = runRepak(repak, key.concat(["info", pak]));
+      const info = runRepak(repak, key.concat(["info", pak]), aesKey);
       const m = /^version:\s*(\S+)/m.exec(info); r.version = m ? m[1] : null;
-      runRepak(repak, key.concat(["unpack", pak, "-o", root, "-f", "-q", "-i", "*/Content/Localization/**"]));
+      runRepak(repak, key.concat(["unpack", pak, "-o", fresh, "-f", "-q", "-i", "*/Content/Localization/**"]), aesKey);
       r.ok = true;
     } catch (e) { r.error = e.message; }
     results.push(r);
   }
+  if (!results.some(item => item.ok)) {
+    fs.rmSync(fresh, { recursive: true, force: true });
+    return { repak, paks: results, locres: [], root };
+  }
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.renameSync(fresh, root);
   return { repak, paks: results, locres: listLocres(root), root };
 }
 

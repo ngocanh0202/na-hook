@@ -73,6 +73,34 @@ public sealed class NaHookProcessTests : IDisposable
     }
 
     [Fact]
+    public async Task A_server_that_stops_right_after_hello_is_never_taken_as_ready_for_good()
+    {
+        for (var i = 0; i < 12; i++)
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(_temp, "early" + i)).FullName;
+            var script = Path.Combine(folder, "early.js");
+            // The first one answers and ends at once; the one after it works.
+            File.WriteAllText(script, """
+                const fs = require("fs"), first = !fs.existsSync(__dirname + "/ran");
+                fs.writeFileSync(__dirname + "/ran", "");
+                require("readline").createInterface({ input: process.stdin }).on("line", line => {
+                  const { id, method } = JSON.parse(line);
+                  process.stdout.write(JSON.stringify({ id, result: method === "hello" ? { protocol: 1, version: "1" } : 7 }) + "\n", () => { if (first) process.exit(0); });
+                }).on("close", () => process.exit(0));
+                """);
+            await using var server = new NaHookProcess(() => new("node", [script], folder, ["node"]));
+            await server.StartAsync();
+            var answer = 0;
+            for (var tries = 0; answer != 7 && tries < 100; tries++)
+            {
+                try { answer = await server.CallAsync<int>("x").WaitAsync(TimeSpan.FromSeconds(10)); }
+                catch (NaHookException) { await Task.Delay(20); }
+            }
+            Assert.Equal((7, ServerState.Ready), (answer, server.State));
+        }
+    }
+
+    [Fact]
     public async Task A_different_protocol_number_gives_Failed_with_PROTOCOL_MISMATCH()
     {
         await using var server = new NaHookProcess(() => Fake(protocol: 2));

@@ -29,7 +29,7 @@
                     </li>
                 }
             </ul>
-            @if (Folder.Checks.Any(check => check.Ok != true)) { <button type="button" disabled="@Disabled" @onclick="Folder.InspectAgainAsync">@T("Common_CheckAgain")</button> }
+            @if (Folder.Checks.Any(check => check.Ok != true)) { <button type="button" @onclick="Folder.InspectAgainAsync">@T("Common_CheckAgain")</button> }
         }
     }
 </div>
@@ -38,6 +38,7 @@
     private readonly string _id = "g" + Guid.NewGuid().ToString("N");
 
     [Parameter, EditorRequired] public GameFolderViewModel Folder { get; set; } = default!;
+    /// <summary>The folder cannot be changed here; it can still be checked again.</summary>
     [Parameter] public bool Disabled { get; set; }
 
     protected override void OnInitialized() => Watch(Folder);

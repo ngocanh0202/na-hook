@@ -116,12 +116,12 @@ const installers = root => fs.existsSync(path.join(root, "release")) ? fs.readdi
     });
 
     await test("a stopped job removes only its own staging folder; cancelling keeps translations and adds no installer", async () => {
-      const kept = path.join(root, "release", ".na-hook-package-old"), made = path.join(root, "release", ".na-hook-package-new");
+      const kept = path.join(root, "release", ".na-hook-package-old"), made = path.join(root, "release", ".na-hook-package-123-new"), other = path.join(root, "release", ".na-hook-package-1234-new");
       put(path.join(kept, "a"));
       const cleanup = stagingCleaner(root);
-      put(path.join(made, "a"));
-      cleanup();
-      assert.deepEqual([fs.existsSync(kept), fs.existsSync(made)], [true, false]);
+      put(path.join(made, "a")); put(path.join(other, "a"));   // other: a second program packaging the same project
+      cleanup(123);
+      assert.deepEqual([kept, made, other].map(dir => fs.existsSync(dir)), [true, false, true]);
       const text = fs.readFileSync(path.join(root, "translations.json")), count = installers(root).length;
       const { job } = await app.call("jobs.start", { kind: "package", root });
       await app.call("jobs.cancel", { job });

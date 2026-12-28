@@ -34,7 +34,7 @@
     <value>Project đang được chương trình khác ghi. Hãy thử lại sau ít giây.</value>
   </data>
   <data name="Error_PROJECT_IN_GAME" xml:space="preserve">
-    <value>Thư mục project và thư mục game phải tách rời nhau. Hãy chọn nơi lưu khác.</value>
+    <value>Thư mục project phải nằm ngoài thư mục cài game và không được chứa game. Hãy chọn nơi lưu khác.</value>
   </data>
   <data name="Error_PROJECT_EXISTS" xml:space="preserve">
     <value>Thư mục này đang chứa một project khác. Hãy chọn nơi lưu khác.</value>

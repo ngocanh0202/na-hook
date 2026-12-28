@@ -40,7 +40,7 @@ function runAppServer({ input = process.stdin, output = process.stdout, methods 
   const ctx = {
     state: {},
     emit: (event, data) => send({ event, data }),
-    /** Run a worker task; it is stopped when the app goes away. */
+    /** Run a worker task; it is stopped when the app goes away, unless options.finish is set. */
     run(name, payload, options) {
       const task = runTask(name, payload, options);
       running.add(task);
@@ -70,7 +70,7 @@ function runAppServer({ input = process.stdin, output = process.stdout, methods 
     lines.on("line", line => { if (line.trim()) handle(line); });
     lines.on("close", async () => {
       const tasks = [...running];
-      for (const task of tasks) task.cancel();
+      for (const task of tasks) if (!task.finish) task.cancel();
       await Promise.all(tasks.map(task => task.promise.catch(() => {})));
       for (const close of closers) { try { await close(); } catch { /* the app is gone */ } }
       Object.assign(console, kept);

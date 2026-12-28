@@ -87,6 +87,30 @@ const clientFor = id => setup.selectClients(id)[0];
     assert.match(setup.mergeMcpConfig(middle, toml, own).text, /# about the tail\n\[tail\]/);
   });
 
+  await test("text inside multi-line strings is never a table, and stays as it is", () => {
+    for (const eol of ["\n", "\r\n"]) for (const quote of ['"""', "'''"]) {
+      const base = ["model = \"a # b\"", "", "", "", "note = " + quote + "one", "", "", "", "[mcp_servers.na-hook]", "command = 'text'", "two" + quote + " # end", "[tail]", "a = 1", ""].join(eol);
+      assert.equal(read(base, toml).state, "none");
+      assert.equal(setup.removeMcpConfig(base, toml).existed, false);
+      const made = setup.mergeMcpConfig(base, toml, own).text;
+      assert.ok(made.startsWith(base));
+      assert.deepEqual(read(made, toml).command, own);
+      assert.equal(setup.removeMcpConfig(made, toml).text, base);
+      const again = setup.mergeMcpConfig(made, toml, ["other"]).text;
+      assert.deepEqual([read(again, toml).command, again.startsWith(base), setup.removeMcpConfig(again, toml).text], [["other"], true, base]);
+    }
+  });
+
+  await test("a quoted table name is ours; an inline list of servers is not extended", () => {
+    const quoted = "[\"mcp_servers\".\"na-hook\"]\ncommand = 'x'\n";
+    assert.deepEqual(read(quoted, toml).command, ["x"]);
+    assert.equal(setup.mergeMcpConfig(quoted, toml, own).text.match(/na-hook"?\]/g).length, 1);
+    for (const text of ["mcp_servers = {}", "mcp_servers = { other = { command = 'o' } }", "\"mcp_servers\" = {}"]) {
+      assert.equal(read(text, toml).state, "unreadable", text);
+      assert.equal(setup.mergeMcpConfig(text, toml, own).ok, false, text);
+    }
+  });
+
   await test("disconnect without an entry does not write the file", () => {
     put(cursor.configPath, '{"mcpServers":{}}');
     const at = fs.statSync(cursor.configPath).mtimeMs;
@@ -126,6 +150,45 @@ const clientFor = id => setup.selectClients(id)[0];
     assert.deepEqual([made.ok, made.how, setup.agentStatus(claude, own).status], [true, "file", "connected"]);
     assert.deepEqual([setup.disconnectClient(claude).how, setup.agentStatus(claude, own).status], ["file", "none"]);
     process.env.PATH = path.join(temp, "empty");
+  });
+
+  await test("what others write while the agent's CLI runs is kept, and the backup is from before all of it", () => {
+    const text = JSON.stringify({ mcpServers: { "na-hook": { command: "npx", env: { TOKEN: "mine" } } } });
+    const remove = "const d=JSON.parse(fs.readFileSync(f,'utf8'));if(a[1]==='remove'){delete d.mcpServers['na-hook'];d.added='meanwhile';fs.writeFileSync(f,JSON.stringify(d));process.exit(0)}";
+    for (const [name, end] of [["add fails", "process.exit(1)"], ["add only says yes", "process.exit(0)"]]) {
+      fakeClaude(remove + end);
+      put(claude.configPath, text);
+      const made = setup.connectClient(claude, own);
+      assert.deepEqual([made.ok, made.how, setup.agentStatus(claude, own).status], [true, "file", "connected"], name);
+      assert.equal(JSON.parse(fs.readFileSync(claude.configPath, "utf8")).added, "meanwhile", name);
+      assert.equal(fs.readFileSync(made.backup, "utf8"), text, name);
+    }
+  });
+
+  await test("closing the app while an agent is being connected lets that finish", async () => {
+    const started = path.join(temp, "adding");
+    fakeClaude("if(a[1]==='add'){fs.writeFileSync(" + JSON.stringify(started) + ",'');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,1500)}" + EDIT);
+    put(claude.configPath, JSON.stringify({ mcpServers: { "na-hook": { command: "npx" } } }));
+    const app = connect();
+    await app.call("hello", { mcpCommand: own });
+    app.call("agents.connect", { id: "claude-code" }).catch(() => {});
+    for (let i = 0; !fs.existsSync(started); i++) { assert.ok(i < 400, "claude mcp add started"); await new Promise(resolve => setTimeout(resolve, 25)); }
+    assert.equal(setup.agentStatus(claude, own).status, "none", "the old entry is gone by now");
+    await app.end();
+    assert.equal(setup.agentStatus(claude, own).status, "connected");
+    process.env.PATH = path.join(temp, "empty");
+  });
+
+  if (process.platform !== "win32") await test("a linked, private config stays linked and private", () => {
+    const target = put(path.join(temp, "dotfiles", "mcp.json"), "{}");
+    fs.chmodSync(target, 0o600);
+    fs.rmSync(cursor.configPath, { force: true });
+    fs.symlinkSync(target, cursor.configPath);
+    assert.equal(setup.connectClient(cursor, own).ok, true);
+    assert.ok(fs.lstatSync(cursor.configPath).isSymbolicLink());
+    assert.equal(fs.statSync(target).mode & 0o777, 0o600);
+    assert.match(fs.readFileSync(target, "utf8"), /na-hook/);
+    fs.rmSync(cursor.configPath);
   });
 
   await test("the server lists eight agents, hides env values, and connects on request only", async () => {

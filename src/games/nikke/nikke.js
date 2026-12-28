@@ -203,7 +203,7 @@ async function buildTables(project, folder, { tables, runPython } = {}) {
 /** Run action with an empty folder under story/, removed afterwards. */
 async function withBuildFolder(project, action) {
   fs.mkdirSync(storyFile(project, ""), { recursive: true });
-  const folder = fs.mkdtempSync(storyFile(project, "nikke-build-"));
+  const folder = fs.mkdtempSync(storyFile(project, "nikke-build-" + process.pid + "-"));
   try { return await action(folder); }
   finally { fs.rmSync(folder, { recursive: true, force: true }); }
 }

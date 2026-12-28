@@ -53,7 +53,17 @@ public sealed class AgentsViewModel(INaHook hook) : ViewModel(hook)
         else row.Problem = new(check.Code!, ErrorText.For(check.Code!), check.Detail ?? "");
     });
 
-    private Task ChangeAsync(string id, string method) => WithAsync(id, checking: false, async row =>
+    /// <summary>Completes when no config is being changed. The app must not end before that.</summary>
+    public Task Changes { get; private set; } = Task.CompletedTask;
+
+    private Task ChangeAsync(string id, string method)
+    {
+        var change = ApplyAsync(id, method);
+        Changes = Task.WhenAll(Changes, change);
+        return change;
+    }
+
+    private Task ApplyAsync(string id, string method) => WithAsync(id, checking: false, async row =>
     {
         var change = await Hook.CallAsync<AgentChange>(method, new { id }).ConfigureAwait(false);
         row.Message = Text.T("Agents_Restart", row.Name) + (change.Backup is null ? "" : " " + Text.T("Agents_Backup", change.Backup));

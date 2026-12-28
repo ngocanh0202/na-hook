@@ -19,8 +19,9 @@ function killTree(child) {
   }
 }
 
-/** -> { promise, cancel() }. onLog gets each output line, onStep the names passed to step(). */
-function runTask(name, payload, { onLog = () => {}, onStep = () => {} } = {}) {
+/** -> { promise, cancel(), pid, finish }. onLog gets each output line, onStep the names passed to step().
+ *  finish: a task that must not be cut off when the app goes away. */
+function runTask(name, payload, { onLog = () => {}, onStep = () => {}, finish = false } = {}) {
   const child = fork(path.join(__dirname, "worker.js"), [], { silent: true, execArgv: [], windowsHide: true, detached: process.platform !== "win32" });
   let cancelled = false, reply, tail = "";
   const promise = new Promise((resolve, reject) => {
@@ -40,7 +41,7 @@ function runTask(name, payload, { onLog = () => {}, onStep = () => {} } = {}) {
     });
     child.send({ name, payload }, error => { if (error) tail += error.message; });
   });
-  return { promise, cancel() { if (!reply && !cancelled) { cancelled = true; killTree(child); } } };
+  return { promise, pid: child.pid, finish, cancel() { if (!reply && !cancelled) { cancelled = true; killTree(child); } } };
 }
 
 module.exports = { runTask, killTree };

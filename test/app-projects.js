@@ -68,6 +68,12 @@ const images = { gameImage: makePeImage(64), decoyImage: makePeImage(32) };
     assert.deepEqual(snapshot(games), before);
   });
 
+  await test("nor anywhere in a NIKKE installation: its text and launcher are outside NIKKE\\game", () => {
+    const install = nikkeGame(path.join(temp, "NIKKE install")), before = snapshot(install.root);
+    for (const dir of [path.join(install.root, "viethoa"), path.join(install.saus, "project"), install.root]) assert.throws(() => createProject({ gameDir: install.game, dir }), { code: "PROJECT_IN_GAME" }, dir);
+    assert.deepEqual(snapshot(install.root), before);
+  });
+
   const first = createProject({ gameDir: rpg, dir: inspect(rpg).default_dir });
   await test("a created project is ready for an AI and appears in the list", () => {
     assert.equal(first.created, true);

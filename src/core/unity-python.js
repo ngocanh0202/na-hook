@@ -17,7 +17,7 @@ const environment = (home = os.homedir()) => path.join(home, ".na-hook", "python
 function unityPython({ env = process.env, home, run = env3.spawn } = {}) {
   if (env.NA_HOOK_PYTHON) return env3.works(run, [env.NA_HOOK_PYTHON], PYTHON3) ? [env.NA_HOOK_PYTHON] : null;
   const own = env3.environmentPython(environment(home));
-  if (fs.existsSync(own)) return [own];
+  if (fs.existsSync(own) && env3.works(run, [own], PYTHON3)) return [own];   // it stops working when its base Python goes away
   return env3.findSystemPython(PYTHON3, run);
 }
 

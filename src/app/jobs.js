@@ -85,7 +85,7 @@ function jobMethods({ kinds = KINDS } = {}) {
       const done = message => { running.delete(job); ctx.emit("job.done", { job, ...message }); };
       task.promise.then(result => done({ status: "ok", result: clean(result) }),
         error => {
-          try { cleanup(); } catch { /* a leftover staging folder is harmless */ }
+          try { cleanup(task.pid); } catch { /* a leftover staging folder is harmless */ }
           done(error.code === "CANCELLED" ? { status: "cancelled" } : { status: "failed", error: clean(describeError(error)) });
         });
       return { job };

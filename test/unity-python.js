@@ -33,6 +33,8 @@ try {
   assert.ok(PACKAGES.every(name => /==\d/.test(name)), "exact versions");
   assert.deepEqual(unityPython({ env: {}, home, run: bare }), [own]);
   assert.equal(setupUnityPython({ env: {}, home, run: bare }).status, "ready");
+  // Its base Python was uninstalled: the system's one is used, not the dead one.
+  assert.deepEqual(unityPython({ env: {}, home, run: runner((command, args) => command === system[0] && !needsPackages(args)) }), system);
   assert.deepEqual(fs.readdirSync(path.join(home, ".na-hook")), ["python-unity"]);
   console.log("Unity Python lookup and setup OK");
 } finally { fs.rmSync(home, { recursive: true, force: true }); }

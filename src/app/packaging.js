@@ -10,7 +10,7 @@ const { openProject, gameEngine, requireNikke, requireTools } = require("./proje
 const { appFor } = require("./jobs");
 
 const PACKABLE = ["rpgmaker", "renpy", "unity", "unreal", "nikke"];
-const STAGING = [["release", /^\.na-hook-package-/], ["story", /^nikke-build-/]];
+const STAGING = [["release", ".na-hook-package-"], ["story", "nikke-build-"]];   // followed by the process id of the builder
 
 /** Known refusals of the builders, as codes the app can explain. */
 function explain(error) {
@@ -83,13 +83,13 @@ async function packageTranslation({ root, requireApproved, exe, riskAccepted }, 
   } catch (error) { throw explain(error); }
 }
 
-/** Remember which staging folders exist, so that a cancelled job can remove its own. */
+/** Remember which staging folders exist, so that a stopped job can remove the ones its own process made. */
 function stagingCleaner(root) {
-  const list = () => STAGING.flatMap(([folder, name]) => {
-    try { return fs.readdirSync(path.join(root, folder)).filter(item => name.test(item)).map(item => path.join(root, folder, item)); } catch { return []; }
+  const list = (pid = "") => STAGING.flatMap(([folder, name]) => {
+    try { return fs.readdirSync(path.join(root, folder)).filter(item => item.startsWith(name + pid)).map(item => path.join(root, folder, item)); } catch { return []; }
   });
   const before = new Set(list());
-  return () => { for (const dir of list()) if (!before.has(dir)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); };
+  return pid => { for (const dir of pid ? list(pid + "-") : []) if (!before.has(dir)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); };
 }
 
 const tasks = { "job.package": packageTranslation, "package.options": packageOptions };
