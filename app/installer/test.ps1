@@ -31,6 +31,7 @@ $runtime = Join-Path $dir 'runtime'
 $node = Join-Path $runtime 'node\node.exe'
 $agent = $app = $null
 try {
+  & (Join-Path $PSScriptRoot 'test-guard.ps1') -Setup $Setup
   Check 'installs' ((Run $Setup ($silent + "/DIR=`"$dir`"" + "/LOG=`"$temp\install.log`"")) -eq 0)
   $version = (Get-Content (Join-Path $runtime 'current.json') -Raw | ConvertFrom-Json).version
   Check "current version is $version, registered for uninstalling" ((Get-ItemProperty $key).DisplayVersion -eq $version)

@@ -22,6 +22,8 @@ MinVersion=10.0.17763
 ; The app holds this mutex while it is open. Agents may keep running: their files are set aside, see SetAside.
 AppMutex=na-hook-studio
 CloseApplications=no
+; The app started from the last page would inherit this guard, and could not use uv's Python: its folder is a junction (os error 448).
+RedirectionGuard=no
 WizardStyle=modern dynamic
 SetupIconFile={#Icon}
 UninstallDisplayIcon={app}\app\NaHookStudio.exe
