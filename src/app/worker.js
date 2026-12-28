@@ -4,8 +4,9 @@
 
 const { describeError, AppError } = require("./errors");
 
-/** name -> async (payload, { log, step }) => result. Modules load only when their task runs. */
-const TASKS = {};
+/** name -> async (payload, { log, step }) => result. Task files load heavy modules only when a task needs them. */
+const TASK_FILES = ["./projects"];
+const TASKS = Object.assign({}, ...TASK_FILES.map(file => require(file).tasks));
 
 async function handle({ name, payload }) {
   const tasks = process.env.NA_HOOK_APP_TEST_TASKS ? { ...TASKS, ...require(process.env.NA_HOOK_APP_TEST_TASKS) } : TASKS;

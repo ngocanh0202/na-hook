@@ -6,6 +6,22 @@
       "describeError"
     ]
   },
+  "app/projects": {
+    "type": "object",
+    "keys": [
+      "createProject",
+      "gameEngine",
+      "inspectGame",
+      "openProject",
+      "projectMethods",
+      "projectState",
+      "realPath",
+      "requireNikke",
+      "setGame",
+      "tasks",
+      "useSharedRepak"
+    ]
+  },
   "app/server": {
     "type": "object",
     "keys": [
@@ -158,6 +174,7 @@
       "initProject",
       "isInside",
       "readProject",
+      "relinkGame",
       "resolveProject",
       "resolveWithin",
       "selectProjectExecutable",
@@ -225,6 +242,17 @@
       "updateProject"
     ]
   },
+  "core/python-env": {
+    "type": "object",
+    "keys": [
+      "createEnvironment",
+      "environmentPython",
+      "findSystemPython",
+      "hasUv",
+      "spawn",
+      "works"
+    ]
+  },
   "core/review": {
     "type": "object",
     "keys": [
@@ -285,6 +313,17 @@
       "readStore",
       "storeInfo",
       "writeStore"
+    ]
+  },
+  "core/unity-python": {
+    "type": "object",
+    "keys": [
+      "PACKAGES",
+      "canSetup",
+      "environment",
+      "setupUnityPython",
+      "unityPython",
+      "unityReady"
     ]
   },
   "editor/live": {
@@ -394,6 +433,13 @@
       "withBuildFolder"
     ]
   },
+  "games/nikke/nikke-folder": {
+    "type": "object",
+    "keys": [
+      "checkNikke",
+      "findNikke"
+    ]
+  },
   "games/nikke/nikke-locale": {
     "type": "object",
     "keys": [
@@ -418,6 +464,7 @@
   "games/nikke/nikke-python": {
     "type": "object",
     "keys": [
+      "canSetup",
       "environment",
       "environmentPython",
       "nikkePython",

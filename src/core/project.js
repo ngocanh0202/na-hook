@@ -115,6 +115,19 @@ function selectProjectExecutable(project, relative) {
   });
 }
 
+/** Point a project at its game's new folder; nothing else in the manifest changes. Works when the old folder is gone. */
+function relinkGame(dir, gameDir) {
+  const root = existingDirectory(dir, "project root");
+  const game = existingDirectory(gameDir, "game root");
+  assertSeparate(root, game);
+  return withProjectLock(root, () => {
+    const file = resolveWithin(root, MANIFEST);
+    const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+    writeJsonAtomic(file, { ...manifest, game_root: game });
+    return readProject(root);
+  });
+}
+
 function writeJsonAtomic(filename, data) {
   return writeFileAtomic(filename, `${JSON.stringify(data, null, 2)}\n`);
 }
@@ -196,4 +209,4 @@ function clearAbandonedLock(filename) {
   }
 }
 
-module.exports = { isInside, resolveWithin, readProject, initProject, resolveProject, selectProjectExecutable, writeJsonAtomic, writeFileAtomic, withProjectLock };
+module.exports = { relinkGame, isInside, resolveWithin, readProject, initProject, resolveProject, selectProjectExecutable, writeJsonAtomic, writeFileAtomic, withProjectLock };
