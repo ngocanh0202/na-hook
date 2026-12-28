@@ -1,5 +1,5 @@
 "use strict";
-// Long work started from the desktop app: extract text, set up Python, package (packaging.js). One job per project at a time.
+// Long work started from the desktop app: extract text, set up Python, package (packaging.js), export subtitles (subs.js). One job per project at a time.
 // tasks run in a worker process; jobMethods() is the app-server side.
 
 const { AppError, describeError } = require("./errors");
@@ -62,6 +62,7 @@ const KINDS = {
     return { key: "setup:" + target, payload: { target } };
   },
   package: params => require("./packaging").packageKind(params),
+  subs: params => require("./subs").subsKind(params),
 };
 
 function jobMethods({ kinds = KINDS } = {}) {

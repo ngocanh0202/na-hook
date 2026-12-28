@@ -45,7 +45,7 @@ async function main() {
   try {
     await call("initialize", { protocolVersion: "2025-06-18" });
     const listing = (await call("tools/list", {})).result.tools.map(item => item.name);
-    for (const name of ["release_prepare", "patch_preflight", "patch_build", "proxy_template", "proxy_build", "proxy_evidence", "proxy_verify", "release_package"]) assert.ok(listing.includes(name), name);
+    for (const name of ["release_prepare", "patch_preflight", "patch_build", "proxy_template", "proxy_build", "proxy_evidence", "proxy_verify", "release_package", "subs_export"]) assert.ok(listing.includes(name), name);
     const init = (await call("initialize", { protocolVersion: "2025-06-18" })).result;
     assert.match(init.instructions, /\d\) Installer for players/);
     assert.match(init.instructions, /project_init/);
@@ -109,6 +109,12 @@ async function main() {
     const entries = items.map(item => ({ id: item.id, value: vi[item.key] })).filter(entry => entry.value);
     assert.equal(entries.length, 3);
     await tool("translation_apply", { entries, revision: batch.revision });
+
+    const subs = await tool("subs_export", { game_version: "1.0" });
+    assert.equal(subs.file, path.join(fs.realpathSync(work), "release", "Hero Quest.screentrans.json"));
+    assert.deepEqual([subs.entries, subs.game], [3, { title: "Hero Quest", exe: "game.exe", version: "1.0" }]);
+    const outside = await call("tools/call", { name: "subs_export", arguments: { out_file: "../x.json" } });
+    assert.equal(outside.result.isError, true);
 
     const prepared = await tool("release_prepare", {});
     assert.equal(prepared.status, "ready");

@@ -66,6 +66,14 @@
       "runAppServer"
     ]
   },
+  "app/subs": {
+    "type": "object",
+    "keys": [
+      "subsKind",
+      "subsMethods",
+      "tasks"
+    ]
+  },
   "app/worker": {
     "type": "object",
     "keys": [
@@ -626,6 +634,21 @@
       "capIds",
       "selectRows",
       "sourceReport"
+    ]
+  },
+  "release/subs-export": {
+    "type": "object",
+    "keys": [
+      "NOTHING",
+      "exportSubs",
+      "gameInfo"
+    ]
+  },
+  "release/subs-text": {
+    "type": "object",
+    "keys": [
+      "cleanText",
+      "paragraphs"
     ]
   },
   "runtime/elevated-ctrl": {

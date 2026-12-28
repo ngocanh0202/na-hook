@@ -60,4 +60,6 @@ Text that is not in the game's files (Unity UI built in code, Lua): `proxy_templ
 
 Both kinds can ship together. Give the user `installer_path` and explain it correctly: it is an **installer for the translation, not a launcher**. Players run it once, choose (or type) the game folder path and press **Cài đặt Việt hóa**; it copies the patch / proxy DLL into the game folder and exits. They then play by launching the game's own exe (or Steam / their usual shortcut) as before. **Gỡ cài đặt** (run the installer again, same folder) restores every original file. The installer refuses a different game version (exe hash). Never describe it as "run this to play"; `play.bat` (native_build) and `na-hook play` are only for testing on the translator's machine.
 
+**Subtitles for ScreenTrans** (screen OCR translator): when the game cannot or should not be patched (online, anti-cheat), or the user wants to preview the translation on screen, `subs_export` writes `release/<game title>.screentrans.json`. It never touches the game. Report `entries`, `held` and `warnings`; if the game version is unknown, ask the user and export again with `game_version`.
+
 After a verified release, `skill export` (CLI `na-hook skill export`) writes a per-game skill into `<project>/skills/` so a later session can resume with the known route.

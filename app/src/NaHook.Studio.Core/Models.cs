@@ -25,6 +25,10 @@ public sealed record ExtractResult(long Added, long Retained, long NeedsReview, 
 public sealed record PackageResult(
     string InstallerPath, long SizeBytes, string Sha256, long Shipped, long Untranslated,
     IReadOnlyDictionary<string, long> Held, IReadOnlyList<string> Warnings, string? Note);
+public sealed record SubsOptions(string Title, string? Version);
+public sealed record SubsResult(
+    string File, long SizeBytes, long Entries, long Untranslated, IReadOnlyDictionary<string, long> Held,
+    long SeveralTranslations, long ParagraphMismatch, string? Version);
 public sealed record PackageOptions(bool Supported, string? Reason, bool ApprovedOnly, string? Risk, string? Exe, IReadOnlyList<string> ExeCandidates);
 
 public sealed record AgentItem(

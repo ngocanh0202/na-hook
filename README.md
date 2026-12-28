@@ -355,6 +355,20 @@ Hai loại có thể đi chung một bộ cài: `package --proxy` cũng đóng g
 - `proxy_evidence` chỉ ghi khi **người** đã thử DLL và xác nhận thấy chữ dịch — agent không được tự điền.
 - Game không có icon nhúng: thêm `--icon <file .ico trong project>`. Xem [cách chạy fixture và kiểm tra bản phát hành](specs/001-game-localization-workflow/quickstart.md).
 
+### Xuất phụ đề cho ScreenTrans
+
+ScreenTrans đọc chữ trên màn hình bằng OCR rồi vẽ bản dịch có sẵn đè lên, nên người chơi xem được bản dịch mà không phải sửa file game. Cách này hợp với game online, hoặc khi muốn xem thử trước khi đóng gói.
+
+```powershell
+na-hook subs export --project "D:\Viet-hoa\GameX"                  # mọi câu đã dịch
+na-hook subs export --project "D:\Viet-hoa\GameX" --approved-only   # chỉ câu đã duyệt
+```
+
+- File nằm ở `release\<tên game>.screentrans.json` trong dự án; đổi chỗ bằng `--out <file>`. Agent dùng tool `subs_export`; trong na-hook Studio là menu **⋯ → Xuất phụ đề ScreenTrans**.
+- Markup và mã điều khiển được bỏ, placeholder (`{0}`, `%d`…) giữ nguyên. Câu bị giữ lại theo cùng quy tắc với bộ cài, trừ việc lệch markup không bị tính là lỗi.
+- Một câu gốc có nhiều bản dịch thì chỉ giữ một: câu đã duyệt, rồi câu gặp nhiều nhất.
+- Phiên bản game được đọc tự động với đa số game Unity (gồm NIKKE). Không đọc được thì na-hook cảnh báo; điền bằng `--game-version 1.2.3`. Tên game đổi bằng `--title`.
+
 ---
 
 ## Dùng CLI không cần agent
@@ -644,7 +658,7 @@ OpenCode / MCP (không admin)
 - **Áp bản dịch**: Frida (`translate_inject`, `na-hook play`) hoặc **runtime native** không cần Frida (`native_build`: launcher + DLL MinHook, nạp DLL từ thư mục làm việc vào tiến trình game)
 - **Bộ cài cho người chơi** (`release_prepare` / `release_package`): một file `.exe` chỉ để **cài bản dịch vào game** (chọn thư mục game → Cài đặt / Gỡ cài đặt), không dùng để mở game; kiểm tra đúng phiên bản game, sao lưu và khôi phục tệp gốc. Unity / Lua đi kèm DLL proxy (`proxy_template` → `proxy_build`) được chép cạnh exe game, tự nạp khi mở game bằng exe gốc
 - **Kiểm tra font** tiếng Việt (đọc `cmap` TTF/OTF/TTC; font đưa vào bản vá phải đủ 134 chữ cái tiếng Việt)
-- **MCP Server** (stdio, 57 tools) + **bộ skill** (có skill riêng cho NIKKE; skill Reverse:1999 đang tạm dừng) + **plugin Claude Code**: Claude Code, Codex, Claude Desktop, VS Code, Cursor, opencode, Gemini CLI, Windsurf… điều khiển toàn bộ quy trình; skill bắt agent **trích xuất chữ từ file game trước**, Frida chỉ là phương án cuối
+- **MCP Server** (stdio, 58 tools) + **bộ skill** (có skill riêng cho NIKKE; skill Reverse:1999 đang tạm dừng) + **plugin Claude Code**: Claude Code, Codex, Claude Desktop, VS Code, Cursor, opencode, Gemini CLI, Windsurf… điều khiển toàn bộ quy trình; skill bắt agent **trích xuất chữ từ file game trước**, Frida chỉ là phương án cuối
 - **Game inventory** (`game_inventory` MCP tool + `/inventory` REPL): quét game một lần → manifest toàn bộ file (ngoài game folder) → JSON giới hạn + lọc/paging trên snapshot đã cache
 
 ### Chạy CLI / REPL trực tiếp
@@ -808,7 +822,7 @@ args = ["<đường-dẫn>/bin/na-hook-mcp.js"]
 
 **Hermes / client MCP khác**: mọi client hỗ trợ transport **stdio** đều dùng cùng cấu hình `command + args` ở trên.
 
-#### Tools (57)
+#### Tools (58)
 
 Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` để agent biết dừng lại.
 
@@ -881,6 +895,7 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 |---|---|
 | `release_prepare` {font?, icon?, require_approved?, package_installer?} | Luồng bản vá bằng file sau khi dịch: dựng lại bản vá, chạy preflight, và (với `package_installer:true`) tạo bộ cài Windows; trả `installer_path` |
 | `patch_build` {font?, require_approved?} | Dựng `release/patch` từ bản dịch (bỏ dòng Cần sửa; `require_approved` chỉ lấy dòng Đã duyệt): JSON RPG Maker (+ font), `zz_na_hook_vi.rpy` Ren'Py (+ font), `~mods/zz_na-hook_P.pak` Unreal. Dòng sai placeholder bị bỏ (giữ chữ gốc) thay vì làm hỏng cả build; `by_source` liệt kê theo từng file id các dòng bị giữ lại và lý do, `rollback` nói cách hoàn tác |
+| `subs_export` {out_file?, approved_only?, title?, game_version?} | Xuất bản dịch thành file phụ đề cho ScreenTrans, không đụng tới file game |
 | `patch_preflight` {proxy?, observed?} | Kiểm tra đường dẫn bản vá và hash tệp gốc; ghi điều người thử thấy trên bản sao game để đánh dấu bản vá này đã kiểm chứng |
 | `proxy_template` {dll?} | Tạo `adapter/`: runtime na-hook dạng DLL proxy (mặc định version.dll) chuyển tiếp mọi export về System32 |
 | `proxy_build` {recipe} | Biên dịch adapter (native: Visual Studio C++; managed: csc) |
@@ -963,7 +978,7 @@ src/cli/
   agent-setup.js          # mcp-config / skills install: nhận diện agent, ghi JSON/TOML, gọi claude/codex CLI, copy skill
   autocomplete.js         # gợi ý + tab-complete lệnh REPL
   tui.js, tui-screen.js   # na-hook ui: chuột/phím, vẽ màn hình + vùng bấm
-src/mcp/mcp-server.js     # MCP server (stdio, 57 tools)
+src/mcp/mcp-server.js     # MCP server (stdio, 58 tools)
 src/core/                 # phần dùng chung cho mọi game/engine
   detect.js, profile.js, routes.js  # nhận diện engine, hồ sơ game, hướng dịch theo engine
   project.js, project-translation.js, project-skill.js, project-update.js, project-extractor.js
@@ -1001,6 +1016,7 @@ src/release/              # đóng gói bản Việt hóa
   patch-build.js          # dựng release/patch (RPG Maker, Ren'Py, Unreal, Unity) + kiểm tra font
   package-release.js      # manifest + biên dịch bộ cài .exe (csc)
   proxy-template.js, release.js, release-route.js  # mẫu DLL proxy (adapter/), bằng chứng thử nghiệm, xác minh DLL + phiên bản game
+  subs-export.js, subs-text.js  # file phụ đề cho ScreenTrans: chọn dòng, bỏ markup, tên + phiên bản game
   game-installer.js       # bộ cài thử nghiệm có thể gỡ cho game
 src/translation/machine-translation.js  # dịch máy offline (Hy-MT)
 src/translation/hy-mt.js       # client server Hy-MT cục bộ

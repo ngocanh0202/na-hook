@@ -660,4 +660,49 @@
   <data name="Update_Auto" xml:space="preserve">
     <value>Mỗi ngày tự hỏi GitHub xem có bản mới không</value>
   </data>
+  <data name="Error_NOTHING_TO_EXPORT" xml:space="preserve">
+    <value>Không có câu dịch nào xuất được. Nếu đang chọn “Chỉ lấy câu đã duyệt” thì hãy duyệt câu trước, hoặc bỏ chọn.</value>
+  </data>
+  <data name="Step_subs" xml:space="preserve">
+    <value>Đang ghi phụ đề</value>
+  </data>
+  <data name="Projects_Subs" xml:space="preserve">
+    <value>Xuất phụ đề ScreenTrans</value>
+  </data>
+  <data name="Job_Subs" xml:space="preserve">
+    <value>Xuất phụ đề ScreenTrans</value>
+  </data>
+  <data name="Subs_Title" xml:space="preserve">
+    <value>Xuất phụ đề: {0}</value>
+  </data>
+  <data name="Subs_Intro" xml:space="preserve">
+    <value>ScreenTrans đọc chữ trên màn hình rồi vẽ bản dịch này đè lên. File game không bị sửa.</value>
+  </data>
+  <data name="Subs_Game" xml:space="preserve">
+    <value>Tên game</value>
+  </data>
+  <data name="Subs_Version" xml:space="preserve">
+    <value>Phiên bản game</value>
+  </data>
+  <data name="Subs_VersionHelp" xml:space="preserve">
+    <value>Người chơi dựa vào đây để chọn đúng file. Để trống nếu không biết.</value>
+  </data>
+  <data name="Subs_Button" xml:space="preserve">
+    <value>Xuất file</value>
+  </data>
+  <data name="Subs_Done" xml:space="preserve">
+    <value>Đã xuất phụ đề</value>
+  </data>
+  <data name="Subs_Count" xml:space="preserve">
+    <value>Có {0} câu, {1} câu chưa dịch không đưa vào.</value>
+  </data>
+  <data name="Subs_Several" xml:space="preserve">
+    <value>{0} câu gốc có nhiều bản dịch khác nhau. File chỉ giữ một: ưu tiên câu đã duyệt, rồi câu gặp nhiều nhất.</value>
+  </data>
+  <data name="Subs_Paragraphs" xml:space="preserve">
+    <value>{0} câu có số đoạn khác bản gốc nên ScreenTrans cuộn theo kém chính xác hơn.</value>
+  </data>
+  <data name="Subs_NoVersion" xml:space="preserve">
+    <value>File chưa ghi phiên bản game. Nên xuất lại và điền phiên bản trước khi chia sẻ.</value>
+  </data>
 </root>

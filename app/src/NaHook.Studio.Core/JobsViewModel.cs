@@ -23,6 +23,7 @@ public sealed class JobRow(string job)
     internal JsonElement? Result { get; set; }
     public ExtractResult? Extracted => Kind == "extract" ? Result?.To<ExtractResult>() : null;
     public PackageResult? Packaged => Kind == "package" ? Result?.To<PackageResult>() : null;
+    public SubsResult? Subtitles => Kind == "subs" ? Result?.To<SubsResult>() : null;
 }
 
 public sealed class JobsViewModel : ViewModel
@@ -73,6 +74,9 @@ public sealed class JobsViewModel : ViewModel
 
     public Task<JobRow?> StartPackageAsync(string root, bool requireApproved, string? exe, bool riskAccepted) =>
         StartAsync("package", root, new { kind = "package", root, requireApproved, exe, riskAccepted });
+
+    public Task<JobRow?> StartSubsAsync(string root, bool approvedOnly, string? title, string? gameVersion) =>
+        StartAsync("subs", root, new { kind = "subs", root, approvedOnly, title, gameVersion });
 
     public Task CancelAsync(string job) => TryAsync(() => Hook.CallAsync<object?>("jobs.cancel", new { job }));
 

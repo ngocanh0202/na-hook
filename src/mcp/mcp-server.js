@@ -348,6 +348,12 @@ const TOOLS = [
     { proxy: { type: "string", description: "Project-relative verified DLL (omit for a patch-only release)" },
       icon: { type: "string", description: "Project-relative .ico when the game exe has no icon" },
       require_approved: { type: "boolean", description: "Proxy table: only rows a human approved (default false)" } }),
+  T("subs_export",
+    "Project mode: export the translations as a subtitle file for ScreenTrans (a screen OCR translator that draws the Vietnamese text over the game). For games that cannot be patched, or to preview a translation; the game folder is not touched. Markup and control codes are removed, placeholders kept. Writes release/<game title>.screentrans.json by default. Returns the file, entry count, held rows by reason, several_translations (one English text with different translations: one was chosen), paragraph_mismatch and warnings. When the game version is unknown, ask the user for it and export again with game_version.",
+    { out_file: { type: "string", description: "Project-relative .json file (default: release/<game title>.screentrans.json)" },
+      approved_only: { type: "boolean", description: "Only rows a human approved (default false)" },
+      title: { type: "string", description: "Game name shown in ScreenTrans (default: read from the game)" },
+      game_version: { type: "string", description: "Game version the translation matches (default: read from the game when certain)" } }),
   T("nikke_extract",
     "NIKKE PC (project mode): read the downloaded English locale tables from the installed cache into <project>/story/locale.sqlite3 (needs Python 3.11+ with PyCryptodome). Refuses while the game still has a Vietnamese patch from na-hook. Returns coverage, the catalog hash and vietnamese_tables (tables whose English column looks Vietnamese; import refuses them). Next: nikke_import.",
     {}),
@@ -458,6 +464,13 @@ async function handleTool(app, name, args){
       const result = packageRelease(app.requireProject(), args.proxy || null, { icon: args.icon || undefined, requireApproved: args.require_approved === true });
       return { ok: true, data: { installer_path: result.installer_path, release_id: result.release_id, summary: result.summary, files: result.manifest.files.length,
         ...(result.invalid ? { invalid: result.invalid } : {}), rollback: result.rollback } };
+    }
+    case "subs_export": {
+      const project = app.requireProject();
+      return { ok: true, data: require("../release/subs-export").exportSubs(project, {
+        out: args.out_file ? require("../core/project").resolveWithin(project.root, args.out_file) : undefined,
+        approvedOnly: args.approved_only === true, title: args.title, gameVersion: args.game_version,
+      }) };
     }
     case "nikke_extract": return { ok: true, data: await require("../games/nikke/nikke").extractLocale(app.requireProject()) };
     case "nikke_import":  return { ok: true, data: require("../games/nikke/nikke").importTables(app.requireProject(), { tables: args.tables }) };

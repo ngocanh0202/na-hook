@@ -99,4 +99,25 @@ public class JobsViewModelTests
         package.Exe = "A.exe";
         Assert.True(package.CanStart);
     }
+
+    [Fact]
+    public async Task Subtitles_offer_what_the_game_says_and_send_what_was_typed()
+    {
+        var hook = new FakeHook().On("subs.options", _ => new SubsOptions("NIKKE", null)).On("jobs.start", _ => new JobStarted("1"));
+        var jobs = new JobsViewModel(hook);
+        var subs = new SubsViewModel(hook, jobs);
+        Assert.False(await subs.StartAsync());
+        await subs.LoadAsync("root");
+        Assert.Equal(("NIKKE", ""), (subs.Title, subs.Version));
+        (subs.Title, subs.Version, subs.ApprovedOnly) = (" ", " 154.8.6 ", true);
+        Assert.True(await subs.StartAsync());
+        var sent = hook.Last("jobs.start");
+        Assert.Equal(("subs", "154.8.6", true), (sent.GetProperty("kind").GetString(), sent.GetProperty("gameVersion").GetString(), sent.GetProperty("approvedOnly").GetBoolean()));
+        Assert.Null(sent.GetProperty("title").GetString());
+
+        hook.Raise("job.done", new { job = "1", status = "ok", result = new SubsResult("a.json", 10, 3, 2, new Dictionary<string, long> { ["invalid"] = 1 }, 4, 0, "154.8.6") });
+        var row = jobs.For("root")!;
+        Assert.Equal((3L, 4L, 1L), (row.Subtitles!.Entries, row.Subtitles.SeveralTranslations, row.Subtitles.Held["invalid"]));
+        Assert.Null(row.Packaged);
+    }
 }

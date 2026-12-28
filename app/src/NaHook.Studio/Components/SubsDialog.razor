@@ -1,0 +1,39 @@
+@inherits LiveComponent
+@inject SubsViewModel Subs
+
+<Modal Title="@T("Subs_Title", Project.Name)" OnClose="OnClose">
+    <ChildContent>
+        <p>@T("Subs_Intro")</p>
+        @if (!Subs.Loaded && Subs.Problem is null) { <p><span class="spinner" aria-hidden="true"></span> @T("Common_Loading")</p> }
+        <ErrorNote Problem="Subs.Problem" />
+        @if (Subs.Loaded)
+        {
+            <label for="subs-title">@T("Subs_Game")</label>
+            <input id="subs-title" type="text" @bind="Subs.Title" />
+            <label for="subs-version">@T("Subs_Version")</label>
+            <input id="subs-version" type="text" aria-describedby="subs-version-help" @bind="Subs.Version" />
+            <p id="subs-version-help" class="muted">@T("Subs_VersionHelp")</p>
+            <label class="check"><input type="checkbox" @bind="Subs.ApprovedOnly" /> @T("Package_Approved")</label>
+        }
+    </ChildContent>
+    <Actions>
+        <button type="button" @onclick="OnClose">@T("Common_Cancel")</button>
+        <button type="button" class="primary" disabled="@(!Subs.Loaded)" @onclick="StartAsync">@T("Subs_Button")</button>
+    </Actions>
+</Modal>
+
+@code {
+    [Parameter, EditorRequired] public ProjectRow Project { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Watch(Subs);
+        await Subs.LoadAsync(Project.Root);
+    }
+
+    private async Task StartAsync()
+    {
+        if (await Subs.StartAsync()) await OnClose.InvokeAsync();
+    }
+}

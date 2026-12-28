@@ -50,6 +50,22 @@
                 <p class="muted">@T("Package_Unsigned")</p>
                 <p><strong>@T("Package_TryFirst")</strong></p>
             }
+            @if (job.Subtitles is { } subs)
+            {
+                <p><strong>@T("Subs_Done")</strong> @T("Subs_Count", Number(subs.Entries), Number(subs.Untranslated))</p>
+                @if (subs.Held.Any(item => item.Value > 0))
+                {
+                    <p>@T("Package_Held") @string.Join(", ", subs.Held.Where(item => item.Value > 0).Select(item => $"{Named("Held", item.Key)}: {Number(item.Value)}"))</p>
+                }
+                @if (subs.SeveralTranslations > 0) { <p>@T("Subs_Several", Number(subs.SeveralTranslations))</p> }
+                @if (subs.ParagraphMismatch > 0) { <div class="note warn"><p>@T("Subs_Paragraphs", Number(subs.ParagraphMismatch))</p></div> }
+                @if (subs.Version is null) { <div class="note warn"><p>@T("Subs_NoVersion")</p></div> }
+                <dl>
+                    <dt>@T("Package_File")</dt><dd class="path">@subs.File</dd>
+                    <dt>@T("Package_Size")</dt><dd>@Size(subs.SizeBytes)</dd>
+                </dl>
+                <div class="actions"><button type="button" @onclick="() => Desktop.Show(subs.File)">@T("Common_OpenFolder")</button></div>
+            }
         }
     </section>
 }
@@ -59,7 +75,7 @@
 
     [Parameter] public JobRow? Job { get; set; }
 
-    private string Name => T(Job!.Kind switch { "extract" => "Job_Extract", "package" => "Job_Package", _ => "Job_Setup" });
+    private string Name => T(Job!.Kind switch { "extract" => "Job_Extract", "package" => "Job_Package", "subs" => "Job_Subs", _ => "Job_Setup" });
 
     private static string Elapsed(TimeSpan time) => time.TotalHours >= 1 ? time.ToString(@"h\:mm\:ss") : time.ToString(@"m\:ss");
     private static string Size(long bytes) => bytes < 1024 * 1024 ? Number(Math.Max(1, bytes / 1024)) + " KB" : Number(bytes / (1024 * 1024)) + " MB";

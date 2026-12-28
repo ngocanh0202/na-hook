@@ -1444,6 +1444,19 @@ function confirmIncompleteInstaller(count){
   });
 }
 
+function subsCommand(argv){
+  const usage="na-hook subs export [--project <dir>] [--out <file.json>] [--approved-only] [--title <game name>] [--game-version <version>]";
+  const opts=commandOptions(argv,{switches:["approved-only","help"],values:["project","out","title","game-version"]});
+  if(opts.help){ console.log(usage); return 0; }
+  if(opts.positional.length!==1 || opts.positional[0]!=="export") throw new Error("usage: "+usage);
+  const project=opts.project?rememberProject(projectFiles.readProject(path.resolve(opts.project))):new App().requireProject();
+  if(!project) throw new Error("no na-hook project at "+opts.project);
+  console.log(JSON.stringify(require("../release/subs-export").exportSubs(project,{
+    out:opts.out&&path.resolve(opts.out),approvedOnly:!!opts["approved-only"],title:opts.title,gameVersion:opts["game-version"],
+  }),null,2));
+  return 0;
+}
+
 async function releaseCommand(argv){
   const project=new App().requireProject();
   const action=argv[0];
@@ -1647,6 +1660,7 @@ function main(argv){
   if(argv[0]==="extract") return extractCommand(argv.slice(1));
   if(["proxy","skill","package"].includes(argv[0])) return releaseCommand(argv);
   if(argv[0]==="patch") return patchCommand(argv.slice(1));
+  if(argv[0]==="subs") return subsCommand(argv.slice(1));
   if(argv[0]==="translate" && argv[1]==="edit"){
     const usage="Dùng: na-hook translate edit --project <thư mục project>";
     let project=null;
@@ -1698,6 +1712,7 @@ function main(argv){
     console.log('  na-hook mt setup [--status] [--yes]  # install Ollama + Hy-MT for offline machine translation');
     console.log('  na-hook translate edit [--project <dir>] | translate review [--only unreviewed] | translate import <file>');
     console.log('  na-hook patch build [--require-approved] | na-hook skill export | na-hook package [--proxy <dll> | --game offline|reverse1999|nikke] [--require-approved]');
+    console.log('  na-hook subs export [--project <dir>] [--approved-only]  # subtitle file for ScreenTrans (game files untouched)');
     if(bad) console.log(yellow("note: '"+bad+"' is not a directory; use: na-hook run <dir>"));
     return 0;
   }
