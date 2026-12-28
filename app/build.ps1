@@ -2,8 +2,9 @@
 Assemble na-hook Studio: <Out>\app (the window) and <Out>\runtime (Node, na-hook, the MCP entry point).
   pwsh app/build.ps1                 everything into app/dist
   pwsh app/build.ps1 -RuntimeOnly    only the runtime
+  pwsh app/build.ps1 -Installer      everything, then <Out>\installer\NaHookStudio-Setup-<version>.exe (needs Inno Setup 6.6 or later)
 #>
-param([string]$Out = (Join-Path $PSScriptRoot 'dist'), [switch]$RuntimeOnly, [switch]$AppOnly)
+param([string]$Out = (Join-Path $PSScriptRoot 'dist'), [switch]$RuntimeOnly, [switch]$AppOnly, [switch]$Installer)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -46,7 +47,7 @@ if (-not $AppOnly) {
   $runtime = Clear-Part 'runtime'
   New-Item -ItemType Directory (Join-Path $runtime 'node') | Out-Null
   Copy-Item (Join-Path $node 'node.exe'), (Join-Path $node 'LICENSE') (Join-Path $runtime 'node')
-  Copy-Item (Join-Path $PSScriptRoot 'runtime\mcp.js') $runtime
+  Copy-Item (Join-Path $PSScriptRoot 'runtime\*.js') $runtime
   $target = Join-Path $runtime "versions\$version"
   New-Item -ItemType Directory $target | Out-Null
   foreach ($item in 'bin', 'src', 'package.json', 'package-lock.json', 'LICENSE', 'THIRD-PARTY.md') { Copy-Item (Join-Path $repo $item) $target -Recurse }
@@ -67,4 +68,25 @@ if (-not $RuntimeOnly) {
     dotnet publish (Join-Path $PSScriptRoot 'src\NaHook.Studio\NaHook.Studio.csproj') -c Release -f net10.0-windows10.0.19041.0 -r win-x64 --self-contained "-p:ApplicationDisplayVersion=$version" -o $app --nologo -v quiet
   }
   Write-Host "app: $(Join-Path $app 'NaHookStudio.exe')"
+}
+
+if ($Installer) {
+  $iscc = @((Get-Command iscc -ErrorAction SilentlyContinue).Source, "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") |
+    Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+  if (-not $iscc) { throw 'Inno Setup was not found: winget install JRSoftware.InnoSetup' }
+  # Microsoft's small downloader for WebView2. It is updated in place, so its signature is checked, not a hash.
+  $webview = Join-Path $PSScriptRoot '.cache\MicrosoftEdgeWebview2Setup.exe'
+  New-Item -ItemType Directory -Force (Split-Path $webview) | Out-Null
+  if (-not (Test-Path $webview)) { Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $webview }
+  $signature = Get-AuthenticodeSignature $webview
+  if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { Remove-Item $webview; throw 'the WebView2 installer is not signed by Microsoft; run again' }
+  $icon = Get-ChildItem (Join-Path $PSScriptRoot 'src\NaHook.Studio\obj\Release') -Recurse -Filter appicon.ico | Select-Object -First 1
+  $setup = Clear-Part 'installer'
+  Invoke-Checked 'Inno Setup' {
+    & $iscc /Qp "/DAppVersion=$version" "/DNumericVersion=$($version -replace '-.*')" "/DDist=$Out" "/DIcon=$($icon.FullName)" "/DWebView2=$webview" (Join-Path $PSScriptRoot 'installer\setup.iss')
+  }
+  $file = Join-Path $setup "NaHookStudio-Setup-$version.exe"
+  $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+  Set-Content "$file.sha256" "$hash  $(Split-Path $file -Leaf)"
+  Write-Host "installer: $file ($([math]::Round((Get-Item $file).Length / 1MB)) MB, SHA-256 $hash)"
 }

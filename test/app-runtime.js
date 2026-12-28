@@ -22,5 +22,23 @@ try {
     const result = run();
     assert.deepEqual([result.status, result.stdout, result.stderr.trim().split("\n").length], [1, "", 1], String(text));
   }
+
+  // The uninstaller's helper: only agents that point at this very app lose na-hook.
+  put(path.join(root, "disconnect.js"), fs.readFileSync(path.join(__dirname, "..", "app", "runtime", "disconnect.js")));
+  put(path.join(root, "versions", "1.0.0", "src", "cli", "agent-setup.js"), "module.exports = require(" + JSON.stringify(path.join(__dirname, "..", "src", "cli", "agent-setup.js")) + ");");
+  use('{"version":"1.0.0"}');
+  const home = path.join(temp, "home"), entry = (command, ...args) => JSON.stringify({ keep: 1, mcpServers: { other: { command: "o" }, "na-hook": { command, args } } });
+  const cursor = path.join(home, ".cursor", "mcp.json"), gemini = path.join(home, ".gemini", "settings.json");
+  put(cursor, entry(process.execPath, path.join(root, "mcp.js")));
+  put(gemini, entry("npx", "-y", "na-hook", "mcp"));
+  const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local") };
+  for (const name of Object.keys(env)) if (/^path$/i.test(name)) env[name] = path.join(temp, "empty");
+  const helper = (...args) => spawnSync(process.execPath, [path.join(root, "disconnect.js"), ...args], { encoding: "utf8", env });
+  assert.equal(helper("--count").status, 11, "one agent");
+  const before = fs.readFileSync(gemini, "utf8");
+  assert.equal(helper().status, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(cursor, "utf8")), { keep: 1, mcpServers: { other: { command: "o" } } });
+  assert.equal(fs.readFileSync(gemini, "utf8"), before);
+  assert.equal(helper("--count").status, 10);
   console.log("App runtime entry point OK");
 } finally { fs.rmSync(temp, { recursive: true, force: true }); }

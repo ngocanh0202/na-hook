@@ -282,6 +282,9 @@ function agentStatus(client, ownCommand) {
   return { status, command: entry.command, env: entry.env };
 }
 
+/** Whether the agent's entry runs exactly this command, also when it is switched off or its program is gone. */
+const pointsTo = (client, command) => { const now = agentStatus(client, command); return now.command.length > 0 && sameCommand(now.command, command); };
+
 /** Take the na-hook entry out of a config text; everything else stays. */
 function removeMcpConfig(text, client) {
   const raw = String(text || "").replace(/^\uFEFF/, ""), entry = readMcpEntry(raw, client);
@@ -461,5 +464,5 @@ function installSkills({ dir = null, global = false, targets = SKILL_TARGETS, ho
   return { skills, roots };
 }
 
-module.exports = { readMcpEntry, agentStatus, removeMcpConfig, connectClient, disconnectClient, entryFor, agentTable, detectMcpClients, callingAgent, defaultMcpCommand, normalizeMcpCommand, mergeMcpConfig, configureClient,
+module.exports = { readMcpEntry, agentStatus, pointsTo, removeMcpConfig, connectClient, disconnectClient, entryFor, agentTable, detectMcpClients, callingAgent, defaultMcpCommand, normalizeMcpCommand, mergeMcpConfig, configureClient,
   selectClients, bundledSkills, installSkills, skillRoots, SKILLS_DIR, SKILL_TARGETS, tomlSection };
