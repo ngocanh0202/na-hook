@@ -62,3 +62,26 @@ jobs:
         run: npm test
       - name: Elevated helper tests (protocol / broker / App)
         run: node test/elevated.js
+
+  desktop-app:
+    name: Desktop app (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install na-hook's dependencies (the C# tests start its app-server)
+        run: npm ci
+        env:
+          NA_HOOK_NO_AUTOINSTALL: "1"
+      - name: Test the C# library
+        run: dotnet test app/tests/NaHook.Studio.Core.Tests
+      - name: Install the MAUI workload
+        run: dotnet workload install maui-windows
+      - name: Build the app
+        run: dotnet build app/src/NaHook.Studio
