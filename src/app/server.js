@@ -20,7 +20,12 @@ const builtin = {
   },
 };
 
-function runAppServer({ input = process.stdin, output = process.stdout, methods = {} } = {}) {
+/** Every method of the real app-server. */
+function appMethods() {
+  return { ...require("./projects").projectMethods() };
+}
+
+function runAppServer({ input = process.stdin, output = process.stdout, methods = appMethods() } = {}) {
   // stdout belongs to the protocol: na-hook code that prints goes to stderr.
   const kept = {};
   for (const name of ["log", "info", "warn", "debug"]) { kept[name] = console[name]; console[name] = (...args) => console.error(...args); }
