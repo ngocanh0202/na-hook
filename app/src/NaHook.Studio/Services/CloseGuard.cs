@@ -47,7 +47,7 @@ public sealed class CloseGuard(JobsViewModel jobs, AgentsViewModel agents, NaHoo
         if (installer is not null)
         {
             // /UPDATE: see IsUpdate in app/installer/setup.iss.
-            try { Process.Start(new ProcessStartInfo(installer, ["/SILENT", "/SP-", "/NORESTART", "/UPDATE=1"]) { UseShellExecute = true })?.Dispose(); }
+            try { Process.Start(new ProcessStartInfo(installer, "/SILENT /SP- /NORESTART /UPDATE=1") { UseShellExecute = true })?.Dispose(); }
             catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException)
             {
                 _closing = false;
