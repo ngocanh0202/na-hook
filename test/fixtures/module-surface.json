@@ -1,4 +1,31 @@
 {
+  "app/errors": {
+    "type": "object",
+    "keys": [
+      "AppError",
+      "describeError"
+    ]
+  },
+  "app/server": {
+    "type": "object",
+    "keys": [
+      "PROTOCOL",
+      "runAppServer"
+    ]
+  },
+  "app/worker": {
+    "type": "object",
+    "keys": [
+      "TASKS"
+    ]
+  },
+  "app/worker-client": {
+    "type": "object",
+    "keys": [
+      "killTree",
+      "runTask"
+    ]
+  },
   "cli/agent-setup": {
     "type": "object",
     "keys": [

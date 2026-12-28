@@ -1569,6 +1569,8 @@ async function uiCommand(argv){
 
 function main(argv){
   if(argv[0]==="ui") return uiCommand(argv.slice(1));
+  // Backend of the desktop app (app/): JSON lines on stdin/stdout, not meant for people.
+  if(argv[0]==="app-server") return require("../app/server").runAppServer().then(()=>process.exit(0));
   if(argv[0]==="mt") return mtSetupCommand(argv.slice(1));
   if(argv[0]==="translate" && ["ai","machine"].includes(argv[1])){
     const mode=argv[1];
