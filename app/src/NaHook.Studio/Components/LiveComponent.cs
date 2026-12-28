@@ -6,9 +6,9 @@ namespace NaHook.Studio.Components;
 /// <summary>Draws itself again when a view model it watches changes.</summary>
 public abstract class LiveComponent : ComponentBase, IDisposable
 {
-    private readonly List<ViewModel> _watched = [];
+    private readonly List<LiveModel> _watched = [];
 
-    protected void Watch(params ViewModel[] models)
+    protected void Watch(params LiveModel[] models)
     {
         foreach (var model in models)
         {

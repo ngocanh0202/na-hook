@@ -1,3 +1,4 @@
+using System.Reflection;
 using NaHook.Studio.Core;
 using NaHook.Studio.Services;
 
@@ -23,10 +24,14 @@ public static class MauiProgram
         var server = new NaHookProcess(runtime, log);
         _ = Task.Run(() => RuntimeCleaner.Clean(runtime, log));
 
+        // "0.16.0+commit", set by app/build.ps1.
+        var version = typeof(MauiProgram).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
+        var updates = new UpdatesViewModel(new HttpClient(), Path.Combine(data, "updates"), version, log);
+
         var builder = MauiApp.CreateBuilder();
         builder.UseMauiApp<App>();
         builder.Services.AddMauiBlazorWebView();
-        builder.Services.AddSingleton(log).AddSingleton(server).AddSingleton<INaHook>(server);
+        builder.Services.AddSingleton(log).AddSingleton(server).AddSingleton<INaHook>(server).AddSingleton(updates);
         builder.Services.AddSingleton<ProjectsViewModel>().AddSingleton<JobsViewModel>().AddSingleton<AgentsViewModel>();
         builder.Services.AddTransient<CreateProjectViewModel>().AddTransient<GameFolderViewModel>().AddTransient<PackageViewModel>();
         builder.Services.AddSingleton<CloseGuard>().AddSingleton<Desktop>();

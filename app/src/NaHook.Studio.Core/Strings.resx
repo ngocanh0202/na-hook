@@ -606,4 +606,58 @@
   <data name="Close_Button" xml:space="preserve">
     <value>Hủy tác vụ và đóng</value>
   </data>
+  <data name="Error_UPDATE_CHECK" xml:space="preserve">
+    <value>Không hỏi được GitHub về bản mới. Kiểm tra mạng rồi thử lại.</value>
+  </data>
+  <data name="Error_UPDATE_DOWNLOAD" xml:space="preserve">
+    <value>Không tải được bản mới. Kiểm tra mạng và dung lượng trống rồi thử lại.</value>
+  </data>
+  <data name="Error_UPDATE_HASH" xml:space="preserve">
+    <value>File tải về không khớp với bản phát hành nên đã bị xóa. Hãy tải lại.</value>
+  </data>
+  <data name="Error_UPDATE_START" xml:space="preserve">
+    <value>Không mở được bộ cài vừa tải. Hãy tải lại; nếu vẫn lỗi, phần mềm diệt virus có thể đã chặn file.</value>
+  </data>
+  <data name="Update_None" xml:space="preserve">
+    <value>Bạn đang dùng bản mới nhất.</value>
+  </data>
+  <data name="Update_Found" xml:space="preserve">
+    <value>Có bản {0}</value>
+  </data>
+  <data name="Update_Text" xml:space="preserve">
+    <value>Cập nhật giữ nguyên project, bản dịch và kết nối AI.</value>
+  </data>
+  <data name="Update_Changes" xml:space="preserve">
+    <value>Xem thay đổi</value>
+  </data>
+  <data name="Update_Download" xml:space="preserve">
+    <value>Tải bản mới</value>
+  </data>
+  <data name="Update_Downloading" xml:space="preserve">
+    <value>Đang tải bản {0}: {1}%</value>
+  </data>
+  <data name="Update_Ready" xml:space="preserve">
+    <value>Đã tải xong bản {0}</value>
+  </data>
+  <data name="Update_ReadyText" xml:space="preserve">
+    <value>App sẽ đóng, cài bản mới rồi tự mở lại.</value>
+  </data>
+  <data name="Update_Busy" xml:space="preserve">
+    <value>Chờ tác vụ đang chạy xong rồi hãy cài.</value>
+  </data>
+  <data name="Update_Install" xml:space="preserve">
+    <value>Cài và mở lại</value>
+  </data>
+  <data name="Update_Later" xml:space="preserve">
+    <value>Để sau</value>
+  </data>
+  <data name="Update_Check" xml:space="preserve">
+    <value>Kiểm tra bản mới</value>
+  </data>
+  <data name="Update_Checking" xml:space="preserve">
+    <value>Đang kiểm tra…</value>
+  </data>
+  <data name="Update_Auto" xml:space="preserve">
+    <value>Mỗi ngày tự hỏi GitHub xem có bản mới không</value>
+  </data>
 </root>

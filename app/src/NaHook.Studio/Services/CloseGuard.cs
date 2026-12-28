@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.UI.Windowing;
 using NaHook.Studio.Core;
 
@@ -30,14 +31,32 @@ public sealed class CloseGuard(JobsViewModel jobs, AgentsViewModel agents, NaHoo
     }
 
     /// <summary>Close now; a running job is cancelled.</summary>
-    public async Task CloseAsync()
+    public async Task CloseAsync() => await CloseAsync(null);
+
+    /// <summary>Start the installer of a newer version and close; it waits for this app to end, and opens the new one. Returns why it could not, or null.</summary>
+    public Task<string?> InstallAsync(string installer) => CloseAsync(installer);
+
+    private async Task<string?> CloseAsync(string? installer)
     {
-        if (_closing) return;
+        if (_closing) return null;
         _closing = true;
-        (_window?.Handler?.PlatformView as Microsoft.UI.Xaml.Window)?.AppWindow.Hide();
+        var window = (_window?.Handler?.PlatformView as Microsoft.UI.Xaml.Window)?.AppWindow;
+        window?.Hide();
         // An agent's own CLI may take a while; stopping it halfway would leave the agent without na-hook.
         await Task.WhenAny(agents.Changes, Task.Delay(TimeSpan.FromMinutes(5)));
+        if (installer is not null)
+        {
+            // /UPDATE: see IsUpdate in app/installer/setup.iss.
+            try { Process.Start(new ProcessStartInfo(installer, ["/SILENT", "/SP-", "/NORESTART", "/UPDATE=1"]) { UseShellExecute = true })?.Dispose(); }
+            catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException)
+            {
+                _closing = false;
+                window?.Show();
+                return error.Message;
+            }
+        }
         await server.DisposeAsync();
         Application.Current?.Quit();
+        return null;
     }
 }

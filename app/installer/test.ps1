@@ -46,9 +46,22 @@ try {
   Check 'and starts its own na-hook' ($server.ExecutablePath -eq $node)
   Check 'its data is in the temporary home' (Test-Path $data)
   Check 'the installer stops while the app is open' ((Run $Setup $silent) -ne 0)
+
+  # As the app does it: the installer starts first, then the app closes.
+  $update = Start-Process $Setup ($silent + '/UPDATE=1' + "/LOG=`"$temp\in-app.log`"") -PassThru
+  $null = $update.Handle   # keeps the exit code readable
+  Start-Sleep 5
+  Check 'an update started by the app waits for it' (-not $update.HasExited -and -not $app.HasExited)
   $app.CloseMainWindow() | Out-Null
   Check 'the app closes' ($app.WaitForExit(20000))
   Check 'and leaves no process' (-not (Get-Process -Id $server.ProcessId -ErrorAction SilentlyContinue))
+  Check 'the update is installed' ($update.WaitForExit(300000) -and $update.ExitCode -eq 0)
+  $program = Join-Path $dir 'app\NaHookStudio.exe'
+  $app = $null
+  for ($i = 0; $i -lt 120 -and -not ($app -and $app.MainWindowHandle -ne 0); $i++) { Start-Sleep -Milliseconds 500; $app = Get-Process NaHookStudio -ErrorAction SilentlyContinue | Where-Object Path -eq $program | Select-Object -First 1 }
+  Check 'and the app is open again' ($app -and $app.MainWindowHandle -ne 0)
+  $app.CloseMainWindow() | Out-Null
+  Check 'it closes again' ($app.WaitForExit(20000))
 
   # An agent keeps na-hook open during an update that also brings another Node.
   $bundled = (Get-Item $node).VersionInfo.FileVersion

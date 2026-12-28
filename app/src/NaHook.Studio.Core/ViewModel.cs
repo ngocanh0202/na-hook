@@ -1,10 +1,8 @@
 namespace NaHook.Studio.Core;
 
-/// <summary>State of one screen. Changed may come from a background thread.</summary>
-public abstract class ViewModel(INaHook hook)
+/// <summary>State that screens show. Changed may come from a background thread.</summary>
+public abstract class LiveModel
 {
-    protected INaHook Hook { get; } = hook;
-
     public event Action? Changed;
 
     /// <summary>The last failed action, or null.</summary>
@@ -27,4 +25,10 @@ public abstract class ViewModel(INaHook hook)
         Notify();
         return Problem is null;
     }
+}
+
+/// <summary>State of one screen that works through na-hook.</summary>
+public abstract class ViewModel(INaHook hook) : LiveModel
+{
+    protected INaHook Hook { get; } = hook;
 }

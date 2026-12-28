@@ -24,6 +24,7 @@
                 <button type="button" class="primary" @onclick="Server.RetryAsync">@T("Common_Retry")</button>
             </div>
         }
+        @if (App.Installed) { <UpdateNotice /> }
         @Body
     </main>
 </div>

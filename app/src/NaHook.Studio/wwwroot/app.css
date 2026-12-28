@@ -73,6 +73,8 @@ progress::-webkit-progress-value { background: var(--accent); }
 .note { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
 .note.warn { background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 .note.bad { background: var(--bad-bg); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+.note.update { border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 9%, var(--card)); }
+.note.update progress { width: 100%; }
 .note ul { padding-left: 20px; max-height: 160px; overflow: auto; }
 .notice { color: var(--good); }
 .banner { padding: 10px 0; display: grid; gap: 8px; justify-items: start; }

@@ -1,0 +1,67 @@
+@inherits LiveComponent
+@inject UpdatesViewModel Updates
+@inject JobsViewModel Jobs
+@inject CloseGuard Guard
+@inject Desktop Desktop
+
+@if (Updates.Available is { } release && !_later)
+{
+    <section class="note update" aria-label="@T("Update_Found", release.Version)">
+        @if (Updates.State == UpdateState.Downloading)
+        {
+            <div class="line">
+                <span class="grow">@T("Update_Downloading", release.Version, Updates.Percent)</span>
+                <button type="button" @onclick="Updates.Cancel">@T("Common_Cancel")</button>
+            </div>
+            <progress max="100" value="@Updates.Percent" aria-label="@T("Update_Downloading", release.Version, Updates.Percent)"></progress>
+        }
+        else if (Updates is { State: UpdateState.Ready, Installer: { } installer })
+        {
+            <p role="status"><strong>@T("Update_Ready", release.Version)</strong></p>
+            <p>@T(Jobs.AnyRunning ? "Update_Busy" : "Update_ReadyText")</p>
+            <div class="actions">
+                <button type="button" class="primary" disabled="@Jobs.AnyRunning" @onclick="() => InstallAsync(installer)">@T("Update_Install")</button>
+                <button type="button" class="quiet" @onclick="() => _later = true">@T("Update_Later")</button>
+            </div>
+        }
+        else
+        {
+            <p role="status"><strong>@T("Update_Found", release.Version)</strong></p>
+            <p>@T("Update_Text")</p>
+            <ErrorNote Problem="Updates.Problem" />
+            <div class="actions">
+                <button type="button" class="primary" disabled="@(Updates.State != UpdateState.Idle)" @onclick="Updates.DownloadAsync">@T("Update_Download")</button>
+                <button type="button" @onclick="() => Desktop.OpenWeb(new Uri(UpdatesViewModel.Releases + release.Version))">@T("Update_Changes")</button>
+                <button type="button" class="quiet" @onclick="() => _later = true">@T("Update_Later")</button>
+            </div>
+        }
+    </section>
+}
+
+@code {
+    private bool _later;
+
+    protected override void OnInitialized()
+    {
+        Watch(Updates, Jobs);
+        Updates.Changed += OnUpdates;
+    }
+
+    /// <summary>Asked for by hand in the settings: show it again.</summary>
+    private void OnUpdates()
+    {
+        if (Updates.State == UpdateState.Checking) _later = false;
+    }
+
+    private async Task InstallAsync(string installer)
+    {
+        if (Jobs.AnyRunning) return;
+        if (await Guard.InstallAsync(installer) is { } reason) Updates.InstallFailed(reason);
+    }
+
+    public override void Dispose()
+    {
+        Updates.Changed -= OnUpdates;
+        base.Dispose();
+    }
+}

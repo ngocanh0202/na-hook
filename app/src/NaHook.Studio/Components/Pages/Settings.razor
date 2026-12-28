@@ -1,7 +1,9 @@
 @page "/settings"
+@inherits LiveComponent
 @inject NaHookProcess Server
 @inject AppLog Log
 @inject Desktop Desktop
+@inject UpdatesViewModel Updates
 
 <header class="page"><h1>@T("Nav_Settings")</h1></header>
 <section class="card">
@@ -12,3 +14,18 @@
     <p class="muted">@T("Settings_LogsText")</p>
     <div class="actions"><button type="button" @onclick="() => Desktop.Show(Log.Folder)">@T("Settings_OpenLogs")</button></div>
 </section>
+@if (App.Installed)
+{
+    <section class="card">
+        <label class="check"><input type="checkbox" checked="@Updates.Auto" @onchange="e => Updates.SetAuto(e.Value is true)" /> @T("Update_Auto")</label>
+        <div class="actions">
+            <button type="button" disabled="@(Updates.State != UpdateState.Idle)" @onclick="Updates.CheckAsync">@T(Updates.State == UpdateState.Checking ? "Update_Checking" : "Update_Check")</button>
+            <span class="notice" role="status">@Updates.Message</span>
+        </div>
+        @if (Updates.Available is null) { <ErrorNote Problem="Updates.Problem" /> }
+    </section>
+}
+
+@code {
+    protected override void OnInitialized() => Watch(Updates);
+}

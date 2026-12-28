@@ -58,6 +58,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\app\NaHookStudio.exe"; Tasks:
 
 [Run]
 Filename: "{app}\app\NaHookStudio.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\app\NaHookStudio.exe"; Flags: nowait; Check: IsUpdate
 
 [UninstallDelete]
 ; Everything the app made for itself. Projects and ~\.na-hook are not here and stay.
@@ -70,8 +71,20 @@ Type: filesandordirs; Name: "{localappdata}\na-hook-studio"
 var
   Aside, Originals: TStringList;
 
-function InitializeSetup: Boolean;
+{ Started by the app itself, with /UPDATE=1: it is just closing, and the new one is opened afterwards. }
+function IsUpdate: Boolean;
 begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;
+
+function InitializeSetup: Boolean;
+var
+  I: Integer;
+begin
+  { AppMutex is checked after this. The app may take a moment to stop what it runs. }
+  if IsUpdate then
+    for I := 1 to 300 do
+      if CheckForMutexes('na-hook-studio') then Sleep(100) else Break;
   Aside := TStringList.Create;
   Originals := TStringList.Create;
   Result := True;
