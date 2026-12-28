@@ -1,0 +1,33 @@
+using NaHook.Studio.Core;
+using NaHook.Studio.Services;
+
+namespace NaHook.Studio;
+
+public static class MauiProgram
+{
+    public static MauiApp CreateMauiApp()
+    {
+        var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "na-hook-studio");
+        // WebView2 would otherwise write next to the program, which may be read-only. Must be set before the first window.
+        Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(data, "webview"));
+
+        var log = new AppLog(AppLog.DefaultFolder);
+        // Types and stack only: a message may hold text from a project.
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => log.Write("crash: " + e.ExceptionObject.GetType() + Environment.NewLine + (e.ExceptionObject as Exception)?.StackTrace);
+
+        var runtime = Environment.GetEnvironmentVariable("NA_HOOK_STUDIO_RUNTIME") is { Length: > 0 } dir ? dir : Path.Combine(AppContext.BaseDirectory, "..", "runtime");
+        var server = new NaHookProcess(runtime, log);
+
+        var builder = MauiApp.CreateBuilder();
+        builder.UseMauiApp<App>();
+        builder.Services.AddMauiBlazorWebView();
+        builder.Services.AddSingleton(log).AddSingleton(server).AddSingleton<INaHook>(server);
+        builder.Services.AddSingleton<ProjectsViewModel>().AddSingleton<JobsViewModel>().AddSingleton<AgentsViewModel>();
+        builder.Services.AddTransient<CreateProjectViewModel>().AddTransient<GameFolderViewModel>().AddTransient<PackageViewModel>();
+        builder.Services.AddSingleton<CloseGuard>().AddSingleton<Desktop>();
+#if DEBUG
+        builder.Services.AddBlazorWebViewDeveloperTools();
+#endif
+        return builder.Build();
+    }
+}

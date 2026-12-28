@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/NaHook.Studio.Core/NaHook.Studio.Core.csproj" />
+    <Project Path="src/NaHook.Studio/NaHook.Studio.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/NaHook.Studio.Core.Tests/NaHook.Studio.Core.Tests.csproj" />

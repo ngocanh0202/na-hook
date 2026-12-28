@@ -1,0 +1,49 @@
+@* The game folder box: typed or picked, then what was found there. *@
+@inherits LiveComponent
+@inject Desktop Desktop
+
+<label for="@_id">@T("Folder_Game")</label>
+<div class="line">
+    <input id="@_id" class="grow" spellcheck="false" value="@Folder.Chosen" disabled="@Disabled" aria-describedby="@(_id)h"
+           @onchange="e => Folder.InspectAsync((string?)e.Value ?? string.Empty)" />
+    <button type="button" disabled="@Disabled" @onclick="PickAsync">@T("Common_Choose")</button>
+</div>
+<p id="@(_id)h" class="muted">@T("Folder_GameHint")</p>
+
+<div aria-live="polite">
+    @if (Folder.Inspecting) { <p><span class="spinner" aria-hidden="true"></span> @T("Folder_Checking")</p> }
+    <ErrorNote Problem="Folder.Problem" />
+    @if (Folder.Inspection is { } seen)
+    {
+        <p>@T("Folder_Found", seen.Name, seen.GameDir)</p>
+        <p class="muted">@T("Folder_Engine", Named("Engine", seen.Engine))</p>
+        @if (seen.Support == "agent") { <div class="note"><p>@T("Folder_Agent")</p></div> }
+        @if (Folder.Checks.Count > 0)
+        {
+            <ul class="checks">
+                @foreach (var check in Folder.Checks)
+                {
+                    <li class="@(check.Ok switch { true => "ok", false => "bad", _ => "unknown" })">
+                        @Named("Check", check.Id)
+                        @if (check is { Ok: false, Code: { } code }) { <span class="reason">@ErrorText.For(code)</span> }
+                    </li>
+                }
+            </ul>
+            @if (Folder.Checks.Any(check => check.Ok != true)) { <button type="button" disabled="@Disabled" @onclick="Folder.InspectAgainAsync">@T("Common_CheckAgain")</button> }
+        }
+    }
+</div>
+
+@code {
+    private readonly string _id = "g" + Guid.NewGuid().ToString("N");
+
+    [Parameter, EditorRequired] public GameFolderViewModel Folder { get; set; } = default!;
+    [Parameter] public bool Disabled { get; set; }
+
+    protected override void OnInitialized() => Watch(Folder);
+
+    private async Task PickAsync()
+    {
+        if (await Desktop.PickFolderAsync() is { } dir) await Folder.InspectAsync(dir);
+    }
+}

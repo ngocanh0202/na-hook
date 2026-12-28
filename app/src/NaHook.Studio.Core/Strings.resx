@@ -285,9 +285,6 @@
   <data name="Common_Choose" xml:space="preserve">
     <value>Chọn…</value>
   </data>
-  <data name="Common_Continue" xml:space="preserve">
-    <value>Tiếp tục</value>
-  </data>
   <data name="Common_CheckAgain" xml:space="preserve">
     <value>Kiểm tra lại</value>
   </data>
@@ -427,7 +424,7 @@
     <value>Về danh sách</value>
   </data>
   <data name="Tools_Title" xml:space="preserve">
-    <value>Máy còn thiếu</value>
+    <value>Máy còn thiếu:</value>
   </data>
   <data name="Tools_Python" xml:space="preserve">
     <value>Tải Python tại python.org, khi cài nhớ đánh dấu &quot;Add python.exe to PATH&quot;. Cài xong bấm Kiểm tra lại.</value>
@@ -597,8 +594,8 @@
   <data name="Settings_OpenLogs" xml:space="preserve">
     <value>Mở thư mục nhật ký</value>
   </data>
-  <data name="Settings_Tools" xml:space="preserve">
-    <value>Thư mục công cụ dùng chung</value>
+  <data name="Close_Stay" xml:space="preserve">
+    <value>Ở lại</value>
   </data>
   <data name="Close_Title" xml:space="preserve">
     <value>Đang có tác vụ chạy</value>

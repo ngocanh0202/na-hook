@@ -31,7 +31,7 @@ public class JobsViewModelTests
         var row = jobs.For("root")!;
         Assert.Equal(("ok", "read", 3L), (row.Status, row.Step, row.Extracted!.Added));
         Assert.False(jobs.AnyRunning);
-        jobs.Dismiss("1");
+        jobs.Dismiss(row);
         Assert.Null(jobs.For("root"));
     }
 
@@ -45,6 +45,11 @@ public class JobsViewModelTests
         hook.Raise(ServerState.Restarting);
         Assert.False(jobs.AnyRunning);
         Assert.Equal(("failed", "SERVER_STOPPED"), (jobs.Setup!.Status, jobs.Setup.Problem!.Code));
+
+        // The new server counts its jobs from the start again.
+        await jobs.StartExtractAsync("root");
+        Assert.True(jobs.For("root")!.Running);
+        Assert.Equal("failed", jobs.Setup.Status);
     }
 
     [Fact]

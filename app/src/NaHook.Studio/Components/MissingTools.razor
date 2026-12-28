@@ -1,0 +1,85 @@
+@* What the game needs and this computer does not have, with a way to get it. *@
+@inherits LiveComponent
+@inject JobsViewModel Jobs
+@inject Desktop Desktop
+
+@if (Folder.Inspection is { } seen && Folder.Missing.Count > 0)
+{
+    <div class="note warn">
+        <p><strong>@T("Tools_Title")</strong> @string.Join(", ", Folder.Missing.Select(name => Named("Missing", name)))</p>
+        @foreach (var name in Folder.Missing)
+        {
+            @if (name is "python" or "python-311")
+            {
+                <p>@T("Tools_Python")</p>
+                <div class="actions"><button type="button" @onclick="@(() => Desktop.OpenWeb(new("https://www.python.org/downloads/windows/")))">@T("Tools_OpenPython")</button></div>
+            }
+            else if (name == "repak")
+            {
+                <p>@T("Tools_Repak")</p>
+                <p class="path">@seen.ToolsDir</p>
+                <div class="actions">
+                    <button type="button" @onclick="@(() => Desktop.OpenWeb(new("https://github.com/trumank/repak/releases")))">@T("Tools_OpenRepak")</button>
+                    <button type="button" @onclick="OpenTools">@T("Tools_OpenToolsFolder")</button>
+                </div>
+            }
+            else if (Jobs.Setup is not { Running: true })
+            {
+                <div class="actions"><button type="button" @onclick="() => _asking = true">@T("Tools_Install")</button></div>
+            }
+        }
+        <JobPanel Job="Jobs.Setup" />
+        <ErrorNote Problem="_problem" />
+        <button type="button" @onclick="Folder.InspectAgainAsync">@T("Common_CheckAgain")</button>
+    </div>
+}
+
+@if (_asking)
+{
+    <ConfirmDialog Title="@T("Tools_InstallTitle")" Confirm="@T("Tools_Install")" OnCancel="() => _asking = false" OnConfirm="InstallAsync">
+        <p>@T("Tools_InstallText", Packages, Environment)</p>
+    </ConfirmDialog>
+}
+
+@code {
+    private bool _asking;
+    private Problem? _problem;
+    private JobRow? _mine;
+
+    [Parameter, EditorRequired] public GameFolderViewModel Folder { get; set; } = default!;
+
+    private bool Nikke => Folder.Missing.Contains("nikke-packages");
+    private string Packages => Nikke ? "PyCryptodome" : "UnityPy, TypeTreeGeneratorAPI";
+
+    /// <summary>~/.na-hook/python or python-unity: next to the tools folder.</summary>
+    private string Environment => Path.Combine(Path.GetDirectoryName(Folder.Inspection!.ToolsDir)!, Nikke ? "python" : "python-unity");
+
+    protected override void OnInitialized()
+    {
+        Watch(Folder, Jobs);
+        Jobs.Changed += OnJobs;
+    }
+
+    private async Task InstallAsync()
+    {
+        _asking = false;
+        _mine = await Jobs.SetupPythonAsync(Nikke ? "nikke" : "unity");
+        _problem = _mine is null ? Jobs.Problem : null;
+        OnJobs();   // it may have ended before the reply
+    }
+
+    private void OnJobs()
+    {
+        if (_mine is not { Running: false } done) return;
+        _mine = null;
+        if (done.Status == "ok") _ = Folder.InspectAgainAsync();
+    }
+
+    private void OpenTools()
+    {
+        Directory.CreateDirectory(Folder.Inspection!.ToolsDir);
+        Desktop.Show(Folder.Inspection.ToolsDir);
+    }
+
+    public override void Dispose() { Jobs.Changed -= OnJobs; base.Dispose(); }
+}

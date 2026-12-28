@@ -1,0 +1,139 @@
+@page "/"
+@inherits LiveComponent
+@inject ProjectsViewModel Model
+@inject JobsViewModel Jobs
+@inject Desktop Desktop
+@inject NavigationManager Navigation
+
+<header class="page">
+    <h1>@T("Nav_Projects")</h1>
+    <div class="actions">
+        <button type="button" @onclick="AddAsync">@T("Projects_Add")</button>
+        <button type="button" class="primary" @onclick="@(() => Navigation.NavigateTo("create"))">@T("Projects_Create")</button>
+    </div>
+</header>
+
+<ErrorNote Problem="@(_dialog == Dialog.None ? Model.Problem : null)" />
+<p class="notice" role="status">@_notice</p>
+
+@if (!Model.Loaded)
+{
+    if (Model.Problem is null) { <p class="muted">@T("Common_Loading")</p> }
+}
+else if (Model.Items.Count == 0)
+{
+    <p class="empty">@T("Projects_Empty")</p>
+}
+else
+{
+    <input type="search" class="search" aria-label="@T("Projects_Search")" placeholder="@T("Projects_Search")" @bind="Model.Query" @bind:event="oninput" />
+    @if (Model.Visible.Count == 0) { <p class="empty">@T("Projects_NoMatch")</p> }
+    <ul class="cards">
+        @foreach (var row in Model.Visible)
+        {
+            var menu = MenuId(row);
+            <li class="card" @key="row.Root">
+                <div class="line">
+                    <h2 class="grow">@row.Name</h2>
+                    @if (row.Progress is { } count) { <span class="count">@T("Projects_Count", Number(count.Translated), Number(count.Total))</span> }
+                    else if (row.Error is null) { <span class="muted">@T("Projects_Counting")</span> }
+                </div>
+                <p class="path muted">@row.Root</p>
+                @if (row.Progress is { } progress)
+                {
+                    <div class="line">
+                        <progress class="grow" max="100" value="@row.Percent" aria-label="@row.Name"></progress>
+                        <strong>@row.Percent%</strong>
+                    </div>
+                    <p class="muted">@T("Projects_NeedsReview", Number(progress.NeedsReview)) · @T("Projects_Approved", Number(progress.Approved))</p>
+                }
+                @if (row.Error is { } error)
+                {
+                    <div class="note warn"><p>@ErrorText.For(error)</p>@if (row.GameRoot is not null) { <p class="path">@row.GameRoot</p> }</div>
+                }
+                <JobPanel Job="Jobs.For(row.Root)" />
+                <div class="actions">
+                    @if (row.Error == "GAME_MISSING") { <button type="button" class="primary" @onclick="() => Open(Dialog.SetGame, row)">@T("Projects_SetGame")</button> }
+                    <button type="button" disabled="@(row.Error is not null)" @onclick="() => OpenEditorAsync(row)">@T("Projects_OpenTranslation")</button>
+                    <button type="button" disabled="@(row.Error == "PROJECT_MISSING")" @onclick="() => GiveAsync(row)">@T("Projects_GiveToAi")</button>
+                    <button type="button" class="more" popovertarget="@menu" aria-label="@T("Projects_More", row.Name)">⋯</button>
+                    <div popover id="@menu" class="menu">
+                        @MenuItem(menu, "Common_OpenFolder", row.Error == "PROJECT_MISSING", () => { Desktop.Show(row.Root); return Task.CompletedTask; })
+                        @MenuItem(menu, "Projects_ExtractAgain", Blocked(row), () => Open(Dialog.Extract, row))
+                        @MenuItem(menu, "Projects_Package", Blocked(row), () => Open(Dialog.Package, row))
+                        @MenuItem(menu, "Projects_SetGame", row.Error == "PROJECT_MISSING" || Busy(row), () => Open(Dialog.SetGame, row))
+                        @MenuItem(menu, "Projects_OpenEditor", row.Error is not null, () => OpenEditorAsync(row))
+                        @MenuItem(menu, "Projects_Hide", Busy(row), () => Open(Dialog.Hide, row))
+                    </div>
+                </div>
+            </li>
+        }
+    </ul>
+}
+
+@switch (_dialog)
+{
+    case Dialog.Extract: <ExtractDialog Project="_row!" OnClose="Close" /> break;
+    case Dialog.Package: <PackageDialog Project="_row!" OnClose="Close" /> break;
+    case Dialog.SetGame: <SetGameDialog Project="_row!" OnClose="Close" /> break;
+    case Dialog.Hide:
+        <ConfirmDialog Title="@T("Projects_HideTitle")" Confirm="@T("Projects_Hide")" OnCancel="Close" OnConfirm="HideAsync">
+            <p class="path">@_row!.Root</p><p>@T("Projects_HideText")</p>
+        </ConfirmDialog>
+        break;
+}
+
+@code {
+    private enum Dialog { None, Extract, Package, SetGame, Hide }
+
+    private Dialog _dialog;
+    private ProjectRow? _row;
+    private string _notice = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        Watch(Model, Jobs);
+        await Model.LoadAsync();
+    }
+
+    private bool Busy(ProjectRow row) => Jobs.For(row.Root) is { Running: true };
+    private bool Blocked(ProjectRow row) => row.Error is not null || Busy(row);
+    private static string MenuId(ProjectRow row) => "m" + Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(row.Root));
+
+    private Task Open(Dialog dialog, ProjectRow row)
+    {
+        (_dialog, _row, _notice) = (dialog, row, "");
+        return Task.CompletedTask;
+    }
+
+    private void Close() => (_dialog, _row) = (Dialog.None, null);
+
+    private async Task HideAsync()
+    {
+        var root = _row!.Root;
+        Close();
+        await Model.HideAsync(root);
+    }
+
+    private async Task AddAsync()
+    {
+        _notice = "";
+        if (await Desktop.PickFolderAsync() is not { } dir) return;
+        if (await Model.AddAsync(dir) == 0 && Model.Problem is null) _notice = T("Projects_NothingAdded");
+    }
+
+    private async Task GiveAsync(ProjectRow row)
+    {
+        await Desktop.CopyAsync(AgentPrompt.For(row.Root));
+        _notice = T("Projects_GiveToAiDone");
+    }
+
+    private async Task OpenEditorAsync(ProjectRow row)
+    {
+        _notice = "";
+        if (await Model.OpenEditorAsync(row.Root) is { } address) Desktop.OpenWeb(address);
+    }
+
+    private RenderFragment MenuItem(string menu, string text, bool disabled, Func<Task> action) =>
+        @<button type="button" popovertarget="@menu" popovertargetaction="hide" disabled="@disabled" @onclick="action">@T(text)</button>;
+}

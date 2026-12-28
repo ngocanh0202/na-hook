@@ -1,0 +1,35 @@
+@* Everything needed before text is read from a game: missing tools, an AES key, then the button. *@
+@inherits LiveComponent
+@inject JobsViewModel Jobs
+
+<MissingTools Folder="Folder" />
+@if (Folder.Inspection is { Note: "unreal-may-need-aes" })
+{
+    <label for="aes">@T("Aes_Label")</label>
+    <input id="aes" type="password" autocomplete="off" spellcheck="false" aria-describedby="aes-hint" @bind="Jobs.AesKey" />
+    <p id="aes-hint" class="muted">@T("Aes_Hint")</p>
+}
+<ErrorNote Problem="_problem" />
+@if (Folder.Inspection?.Support == "auto")
+{
+    <div class="actions"><button type="button" class="primary" disabled="@(!Folder.CanExtract || Jobs.For(Root) is { Running: true })" @onclick="StartAsync">@T("Projects_Extract")</button></div>
+}
+
+@code {
+    private Problem? _problem;
+
+    [Parameter, EditorRequired] public string Root { get; set; } = "";
+    [Parameter, EditorRequired] public GameFolderViewModel Folder { get; set; } = default!;
+    [Parameter] public EventCallback OnStarted { get; set; }
+
+    protected override void OnInitialized() => Watch(Folder, Jobs);
+
+    private async Task StartAsync()
+    {
+        var row = await Jobs.StartExtractAsync(Root);
+        _problem = row is null ? Jobs.Problem : null;
+        if (row is not null) await OnStarted.InvokeAsync();
+    }
+
+    public override void Dispose() { Jobs.AesKey = ""; base.Dispose(); }
+}

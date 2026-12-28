@@ -1,0 +1,14 @@
+@page "/settings"
+@inject NaHookProcess Server
+@inject AppLog Log
+@inject Desktop Desktop
+
+<header class="page"><h1>@T("Nav_Settings")</h1></header>
+<section class="card">
+    <dl>
+        <dt>@T("Settings_Version")</dt><dd>@(Server.Version ?? "–")</dd>
+        <dt>@T("Settings_Logs")</dt><dd class="path">@Log.Folder</dd>
+    </dl>
+    <p class="muted">@T("Settings_LogsText")</p>
+    <div class="actions"><button type="button" @onclick="() => Desktop.Show(Log.Folder)">@T("Settings_OpenLogs")</button></div>
+</section>

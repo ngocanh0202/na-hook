@@ -1,0 +1,49 @@
+@inherits LiveComponent
+@inject GameFolderViewModel Folder
+@inject ProjectsViewModel Projects
+
+<Modal Title="@T("SetGame_Title")" OnClose="OnClose">
+    <ChildContent>
+        <p>@T("SetGame_Text")</p>
+        <GameFolder Folder="Folder" Disabled="_busy" />
+        <ErrorNote Problem="_problem" />
+        @if (_problem?.Code == "CONFIRM_GAME") { <label class="check"><input type="checkbox" @bind="_confirmed" /> @T("SetGame_Confirm")</label> }
+    </ChildContent>
+    <Actions>
+        <button type="button" @onclick="OnClose">@T("Common_Cancel")</button>
+        <button type="button" class="primary" disabled="@(_busy || !Folder.Usable || (_problem?.Code == "CONFIRM_GAME" && !_confirmed))" @onclick="SaveAsync">@T("SetGame_Button")</button>
+    </Actions>
+</Modal>
+
+@code {
+    private bool _busy, _confirmed;
+    private Problem? _problem;
+    private string? _checkedDir;
+
+    [Parameter, EditorRequired] public ProjectRow Project { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    protected override void OnInitialized()
+    {
+        Watch(Folder);
+        Folder.Changed += OnFolder;
+    }
+
+    // The question and its answer belong to one folder.
+    private void OnFolder()
+    {
+        if (Folder.Chosen != _checkedDir) (_problem, _confirmed, _checkedDir) = (null, false, Folder.Chosen);
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        var ok = await Projects.SetGameAsync(Project.Root, Folder.Inspection!.GameDir, _confirmed);
+        _busy = false;
+        if (ok) { await OnClose.InvokeAsync(); return; }
+        _problem = Projects.Problem;
+        Projects.ClearProblem();
+    }
+
+    public override void Dispose() { Folder.Changed -= OnFolder; base.Dispose(); }
+}

@@ -1,0 +1,15 @@
+@if (Problem is not null)
+{
+    <div class="note bad" role="alert">
+        <p>@Problem.Text</p>
+        @if (!string.IsNullOrWhiteSpace(Problem.Detail))
+        {
+            <details><summary>@T("Common_Details")</summary><pre>@Problem.Code
+@Problem.Detail</pre></details>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public Problem? Problem { get; set; }
+}

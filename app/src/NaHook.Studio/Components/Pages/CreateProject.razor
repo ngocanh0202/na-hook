@@ -1,0 +1,79 @@
+@page "/create"
+@inherits LiveComponent
+@inject CreateProjectViewModel Model
+@inject JobsViewModel Jobs
+@inject Desktop Desktop
+@inject NavigationManager Navigation
+
+<header class="page"><h1>@T("Create_Title")</h1></header>
+
+@if (Model.Step != CreateStep.Created)
+{
+    var busy = Model.Step == CreateStep.Creating;
+    <section class="card form">
+        <GameFolder Folder="Model.Folder" Disabled="busy" />
+        @if (Model.Folder.Usable)
+        {
+            <MissingTools Folder="Model.Folder" />
+            @if (Model.ExeCandidates.Count > 1)
+            {
+                <label for="exe">@T("Create_Exe")</label>
+                <select id="exe" disabled="@busy" value="@Model.Exe" @onchange="@(e => Model.Exe = e.Value is string { Length: > 0 } exe ? exe : null)">
+                    <option value="">@T("Create_ExePick")</option>
+                    @foreach (var exe in Model.ExeCandidates) { <option value="@exe">@exe</option> }
+                </select>
+            }
+            <label for="dir">@T("Create_Location")</label>
+            <div class="line">
+                <input id="dir" class="grow" spellcheck="false" disabled="@busy" @bind="Model.Dir" @bind:event="oninput" />
+                <button type="button" disabled="@busy" @onclick="PickDirAsync">@T("Common_Choose")</button>
+            </div>
+        }
+        <ErrorNote Problem="Model.Problem" />
+    </section>
+    <div class="actions end">
+        <button type="button" disabled="@busy" @onclick="ToList">@T("Common_Cancel")</button>
+        <button type="button" class="primary" disabled="@(!Model.CanCreate)" @onclick="Model.CreateAsync">@T(busy ? "Create_Creating" : "Create_Button")</button>
+    </div>
+}
+else
+{
+    <section class="card form">
+        <h2>@T(Model.IsNew ? "Create_Done" : "Create_Reopened")</h2>
+        <p class="path">@Model.Root</p>
+        @if (Jobs.For(Model.Root) is { } job)
+        {
+            <JobPanel Job="job" />
+        }
+        else
+        {
+            <p>@T(Model.Folder.Inspection?.Support == "agent" ? "Create_DoneAgent" : "Create_DoneText")</p>
+            @if (Model.Folder.Checks.Any(check => check.Ok != true)) { <GameFolder Folder="Model.Folder" Disabled="true" /> }
+            <ExtractPanel Root="@(Model.Root!)" Folder="Model.Folder" />
+        }
+        <p class="notice" role="status">@_notice</p>
+    </section>
+    <div class="actions end">
+        <button type="button" @onclick="GiveAsync">@T("Projects_GiveToAi")</button>
+        <button type="button" @onclick="ToList">@T("Create_ToList")</button>
+    </div>
+}
+
+@code {
+    private string _notice = "";
+
+    protected override void OnInitialized() => Watch(Model, Jobs);
+
+    private void ToList() => Navigation.NavigateTo("");
+
+    private async Task PickDirAsync()
+    {
+        if (await Desktop.PickFolderAsync() is { } dir) Model.Dir = dir;
+    }
+
+    private async Task GiveAsync()
+    {
+        await Desktop.CopyAsync(AgentPrompt.For(Model.Root!));
+        _notice = T("Projects_GiveToAiDone");
+    }
+}
