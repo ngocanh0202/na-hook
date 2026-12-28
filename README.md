@@ -158,7 +158,7 @@ Cần Windows 10 1809 trở lên, 64-bit. Bộ cài có sẵn .NET, Node.js và 
 
 - **Windows có thể cảnh báo** "Windows protected your PC" vì bộ cài chưa ký số. Chỉ tải từ trang phát hành ở trên. Muốn chắc file không bị sửa, so kết quả của `Get-FileHash <file>` với file `.sha256` đi kèm. Đúng rồi thì bấm **More info → Run anyway**.
 - **Phần mềm diệt virus có thể báo nhầm** vì bộ cài kèm Frida, công cụ can thiệp vào chương trình đang chạy. Không cần và không nên tắt diệt virus; nếu file bị chặn, hãy [báo lỗi](https://github.com/ngocanh0202/na-hook/issues).
-- **Cập nhật:** đóng app rồi chạy bộ cài mới. Không cần kết nối lại AI; AI đang mở dùng bản mới sau khi khởi động lại.
+- **Cập nhật:** từ bản 0.16.0, app hỏi GitHub mỗi ngày tối đa một lần và báo khi có bản mới. Bấm **Tải bản mới**, rồi **Cài và mở lại**. App so SHA-256 của file trước khi cài, không gửi thông tin về bạn hay project. Tắt được trong **Cài đặt**. Bản cũ hơn: đóng app rồi chạy bộ cài mới. Không cần kết nối lại AI; AI đang mở dùng bản mới sau khi khởi động lại.
 - **Gỡ:** Settings → Apps → na-hook Studio. Trình gỡ hỏi có ngắt các AI đang dùng na-hook của app không. Project dịch được giữ lại.
 
 #### Cập nhật na-hook

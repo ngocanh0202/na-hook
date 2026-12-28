@@ -68,6 +68,9 @@ Bài thử bộ cài sẽ cài, cập nhật rồi gỡ thật trong thư mục 
 
 - AI có thể đang chạy `node.exe` lúc cập nhật. Bộ cài không tắt AI: nó đổi tên file đang bị dùng rồi đặt file mới vào, và ghi `current.json` sau cùng.
 - App dọn phiên bản cũ và các file đã đổi tên ở lần mở sau, khi không còn AI nào dùng.
+- App hỏi GitHub về bản mới mỗi ngày tối đa một lần (`UpdatesViewModel`). Trạng thái và bộ cài tải về nằm ở `%LOCALAPPDATA%\na-hook-studio\updates`. Chỉ bản được cài bằng bộ cài mới có phần này; bản tự dựng thì không.
+- App chạy bộ cài với `/SILENT /UPDATE=1` rồi tự đóng. Bộ cài chờ app đóng hẳn (tối đa 30 giây), cài, rồi mở lại app.
+- Đổi tên file bộ cài hay file `.sha256` thì các app đang dùng sẽ không thấy bản mới.
 - Đẩy tag `v*` thì job `desktop-installer` trong `release.yml` dựng, thử rồi đính bộ cài vào bản phát hành. Job này hỏng không chặn gói npm; sửa xong có thể chạy lại riêng nó.
 
 ## Giao thức
@@ -76,7 +79,7 @@ App chạy `na-hook app-server` và trao đổi mỗi dòng một JSON (UTF-8) q
 
 ```
 → {"id":1,"method":"hello","params":{"mcpCommand":["…\\node.exe","…\\mcp.js"]}}
-← {"id":1,"result":{"protocol":1,"version":"0.15.1"}}
+← {"id":1,"result":{"protocol":1,"version":"0.16.0"}}
 → {"id":2,"method":"jobs.start","params":{"kind":"extract","root":"D:\\Du-an"}}
 ← {"id":2,"result":{"job":"job-1"}}
 ← {"event":"job.progress","data":{"job":"job-1","step":"read","line":null}}
