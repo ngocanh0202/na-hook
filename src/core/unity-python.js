@@ -8,16 +8,17 @@ const path = require("node:path");
 const env3 = require("./python-env");
 
 const PACKAGES = ["UnityPy==1.25.4", "TypeTreeGeneratorAPI==0.0.10"];
+const PYTHON3 = "import sys; assert sys.version_info[0] == 3";
 const VERSION = "import sys; assert sys.version_info >= (3, 8)";
 const READY = VERSION + "; import UnityPy, TypeTreeGeneratorAPI";
 
 const environment = (home = os.homedir()) => path.join(home, ".na-hook", "python-unity");
 
 function unityPython({ env = process.env, home, run = env3.spawn } = {}) {
-  if (env.NA_HOOK_PYTHON) return [env.NA_HOOK_PYTHON];
+  if (env.NA_HOOK_PYTHON) return env3.works(run, [env.NA_HOOK_PYTHON], PYTHON3) ? [env.NA_HOOK_PYTHON] : null;
   const own = env3.environmentPython(environment(home));
   if (fs.existsSync(own)) return [own];
-  return env3.findSystemPython("import sys; assert sys.version_info[0] == 3", run);
+  return env3.findSystemPython(PYTHON3, run);
 }
 
 const unityReady = ({ env = process.env, home, run = env3.spawn } = {}) => {

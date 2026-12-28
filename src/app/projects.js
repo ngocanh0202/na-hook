@@ -87,6 +87,12 @@ function missingTools(engine, tools) {
   return [];
 }
 
+/** Throws TOOLS_MISSING, with the list, when the engine's tools are not there yet. */
+function requireTools(engine, tools = realTools) {
+  const missing = missingTools(engine, tools);
+  if (missing.length) throw new AppError("TOOLS_MISSING", "missing tools: " + missing.join(", "), missing);
+}
+
 /** A folder under ~/.na-hook/projects that is free, or already holds this game's project. */
 function suggestFolder(name, game) {
   const clean = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/, "") || "game";
@@ -246,4 +252,4 @@ function projectMethods({ pollMs = 2000 } = {}) {
   };
 }
 
-module.exports = { tasks, projectMethods, inspectGame, createProject, setGame, openProject, projectState, gameEngine, requireNikke, useSharedRepak, realPath };
+module.exports = { tasks, projectMethods, inspectGame, createProject, setGame, openProject, projectState, gameEngine, requireNikke, requireTools, realPath };

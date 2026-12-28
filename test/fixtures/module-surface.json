@@ -6,6 +6,16 @@
       "describeError"
     ]
   },
+  "app/jobs": {
+    "type": "object",
+    "keys": [
+      "KINDS",
+      "appFor",
+      "extractText",
+      "jobMethods",
+      "tasks"
+    ]
+  },
   "app/projects": {
     "type": "object",
     "keys": [
@@ -17,9 +27,9 @@
       "projectState",
       "realPath",
       "requireNikke",
+      "requireTools",
       "setGame",
-      "tasks",
-      "useSharedRepak"
+      "tasks"
     ]
   },
   "app/server": {
