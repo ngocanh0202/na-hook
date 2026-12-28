@@ -1,0 +1,81 @@
+@inherits LiveComponent
+@inject JobsViewModel Jobs
+@inject Desktop Desktop
+
+@if (Job is { } job)
+{
+    <section class="job" aria-label="@Name">
+        @if (job.Running)
+        {
+            <div class="line">
+                <span class="spinner" aria-hidden="true"></span>
+                <span class="grow" role="status">@(job.Step is null ? Name : Named("Step", job.Step))</span>
+                <span class="muted">@T("Job_Elapsed", Elapsed(DateTime.UtcNow - job.Started))</span>
+                <button type="button" @onclick="() => Jobs.CancelAsync(job.Job)">@T("Common_Cancel")</button>
+            </div>
+            @if (!string.IsNullOrWhiteSpace(job.Line)) { <p class="muted last-line">@job.Line</p> }
+        }
+        else
+        {
+            <div class="line">
+                <strong class="grow">@Name</strong>
+                <button type="button" class="quiet" @onclick="() => Jobs.Dismiss(job)">@T("Job_Dismiss")</button>
+            </div>
+            @if (job.Status == "cancelled") { <p>@T("Job_Cancelled")</p> }
+            <ErrorNote Problem="job.Problem" />
+            @if (job is { Status: "ok", Kind: "setup-python" }) { <p>@T("Job_SetupDone")</p> }
+            @if (job.Extracted is { } text)
+            {
+                <p>@T("Job_ExtractDone", Number(text.Added), Number(text.Retained), Number(text.NeedsReview))</p>
+                @if (text.Errors.Count > 0)
+                {
+                    <div class="note warn"><p>@T("Job_ExtractPartial")</p><ul>@foreach (var line in text.Errors) { <li>@line</li> }</ul></div>
+                }
+            }
+            @if (job.Packaged is { } made)
+            {
+                <p><strong>@T("Package_Done")</strong> @T("Package_Shipped", Number(made.Shipped), Number(made.Untranslated))</p>
+                @if (made.Held.Any(item => item.Value > 0))
+                {
+                    <p>@T("Package_Held") @string.Join(", ", made.Held.Where(item => item.Value > 0).Select(item => $"{Named("Held", item.Key)}: {Number(item.Value)}"))</p>
+                }
+                @foreach (var warning in made.Warnings) { <div class="note warn"><p>@Named("Warning", warning)</p></div> }
+                @if (made.Note is { } note) { <p>@Named("Note", note)</p> }
+                <dl>
+                    <dt>@T("Package_File")</dt><dd class="path">@made.InstallerPath</dd>
+                    <dt>@T("Package_Size")</dt><dd>@Size(made.SizeBytes)</dd>
+                    <dt>SHA-256</dt><dd class="path">@made.Sha256</dd>
+                </dl>
+                <div class="actions"><button type="button" @onclick="() => Desktop.Show(made.InstallerPath)">@T("Common_OpenFolder")</button></div>
+                <p class="muted">@T("Package_Unsigned")</p>
+                <p><strong>@T("Package_TryFirst")</strong></p>
+            }
+        }
+    </section>
+}
+
+@code {
+    private readonly CancellationTokenSource _stop = new();
+
+    [Parameter] public JobRow? Job { get; set; }
+
+    private string Name => T(Job!.Kind switch { "extract" => "Job_Extract", "package" => "Job_Package", _ => "Job_Setup" });
+
+    private static string Elapsed(TimeSpan time) => time.TotalHours >= 1 ? time.ToString(@"h\:mm\:ss") : time.ToString(@"m\:ss");
+    private static string Size(long bytes) => bytes < 1024 * 1024 ? Number(Math.Max(1, bytes / 1024)) + " KB" : Number(bytes / (1024 * 1024)) + " MB";
+
+    protected override void OnInitialized()
+    {
+        Watch(Jobs);
+        _ = TickAsync();
+    }
+
+    private async Task TickAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try { while (await timer.WaitForNextTickAsync(_stop.Token)) if (Job is { Running: true }) StateHasChanged(); }
+        catch (OperationCanceledException) { }
+    }
+
+    public override void Dispose() { _stop.Cancel(); base.Dispose(); }
+}

@@ -1,0 +1,18 @@
+<Modal Title="@Title" OnClose="OnCancel">
+    <ChildContent>@ChildContent</ChildContent>
+    <Actions>
+        <button type="button" @onclick="OnCancel">@(Stay ?? T("Common_Cancel"))</button>
+        <button type="button" class="@(Danger ? "danger" : "primary")" @onclick="OnConfirm">@Confirm</button>
+    </Actions>
+</Modal>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public string Confirm { get; set; } = "";
+    /// <summary>The other button, when "Hủy" would be unclear.</summary>
+    [Parameter] public string? Stay { get; set; }
+    [Parameter] public bool Danger { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public EventCallback OnConfirm { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+}

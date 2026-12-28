@@ -1,0 +1,111 @@
+@page "/agents"
+@inherits LiveComponent
+@inject AgentsViewModel Model
+@inject Desktop Desktop
+
+<header class="page"><h1>@T("Nav_Agents")</h1></header>
+<p>@T("Agents_Intro")</p>
+<ErrorNote Problem="Model.Problem" />
+
+@if (!Model.Loaded)
+{
+    if (Model.Problem is null) { <p class="muted">@T("Common_Loading")</p> }
+}
+else
+{
+    <ul class="cards">
+        @foreach (var row in Model.Found)
+        {
+            <li class="card" @key="row.Id">
+                <div class="line">
+                    <h2>@row.Name</h2>
+                    <span class="grow status @row.Item.Status">@Named("Status", row.Item.Status)</span>
+                    <div class="actions">
+                        @foreach (var action in row.Actions)
+                        {
+                            <button type="button" class="@(action == row.Actions[0] && action != AgentAction.Check ? "primary" : null)" disabled="@row.Busy"
+                                    aria-label="@($"{T("Action_" + action)}: {row.Name}")" @onclick="() => ActAsync(row, action)">@T("Action_" + action)</button>
+                        }
+                    </div>
+                </div>
+                <p class="path muted">@row.Item.Path</p>
+                <div aria-live="polite">
+                    @if (row.Busy) { <p><span class="spinner" aria-hidden="true"></span> @T(row.Checking ? "Agents_Checking" : "Agents_Working")</p> }
+                    @if (row.Message is { } message) { <p>@message</p> }
+                </div>
+                <ErrorNote Problem="row.Problem" />
+                @if (row.Problem?.Code == "AGENT_CONFIG" && row.Item.Status != "unreadable")
+                {
+                    <div class="actions"><button type="button" @onclick="() => Ask(row, AgentAction.Manual)">@T("Action_Manual")</button></div>
+                }
+            </li>
+        }
+    </ul>
+    @if (Model.NotFound.Any()) { <p class="muted">@T("Agents_NotFound", string.Join(", ", Model.NotFound.Select(row => row.Name)))</p> }
+    <p class="muted">@T("Agents_Plugin")</p>
+}
+
+@if (_row is { } asked)
+{
+    if (_action == AgentAction.Manual)
+    {
+        <Modal Title="@T("Agents_ManualTitle", asked.Name)" OnClose="Close">
+            <ChildContent>
+                <p>@T("Agents_ManualText")</p>
+                <p class="path">@asked.Item.Path</p>
+                <pre>@asked.Item.Snippet</pre>
+                <p class="muted">@T("Agents_ManualRemove")</p>
+                <p class="notice" role="status">@_notice</p>
+            </ChildContent>
+            <Actions>
+                <button type="button" @onclick="() => Desktop.Show(asked.Item.Path)">@T("Common_OpenFolder")</button>
+                <button type="button" @onclick="CopyAsync">@T("Common_Copy")</button>
+                <button type="button" class="primary" @onclick="Close">@T("Common_Close")</button>
+            </Actions>
+        </Modal>
+    }
+    else
+    {
+        var remove = _action == AgentAction.Disconnect;
+        <ConfirmDialog Title="@T(remove ? "Agents_DisconnectTitle" : "Agents_ConnectTitle", asked.Name)" Confirm="@T("Action_" + _action)" Danger="remove" OnCancel="Close" OnConfirm="ConfirmAsync">
+            <p>@T(remove ? "Agents_DisconnectText" : _action == AgentAction.Connect ? "Agents_ConnectText" : "Agents_ReplaceText")</p>
+            <p class="path">@asked.Item.Path</p>
+            @if (asked.Item.EnvNames.Count > 0) { <div class="note warn"><p>@T("Agents_EnvLost", string.Join(", ", asked.Item.EnvNames))</p></div> }
+        </ConfirmDialog>
+    }
+}
+
+@code {
+    private AgentRow? _row;
+    private AgentAction _action;
+    private string _notice = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        Watch(Model);
+        await Model.LoadAsync();
+    }
+
+    private void Ask(AgentRow row, AgentAction action) => (_row, _action, _notice) = (row, action, "");
+    private void Close() => _row = null;
+
+    private async Task ActAsync(AgentRow row, AgentAction action)
+    {
+        if (action == AgentAction.Check) await Model.CheckAsync(row.Id);
+        else Ask(row, action);
+    }
+
+    private async Task ConfirmAsync()
+    {
+        var (id, action) = (_row!.Id, _action);
+        Close();
+        if (action == AgentAction.Disconnect) await Model.DisconnectAsync(id);
+        else await Model.ConnectAsync(id);
+    }
+
+    private async Task CopyAsync()
+    {
+        await Desktop.CopyAsync(_row!.Item.Snippet);
+        _notice = T("Common_Copied");
+    }
+}

@@ -1,0 +1,49 @@
+@inherits LiveComponent
+@inject PackageViewModel Package
+@inject GameFolderViewModel Folder
+
+<Modal Title="@T("Package_Title", Project.Name)" OnClose="OnClose">
+    <ChildContent>
+        @if (Project.Progress is { } count) { <p>@T("Package_Count", Number(count.Translated), Number(count.Total))</p> }
+        @if (Package.Options is null && Package.Problem is null) { <p><span class="spinner" aria-hidden="true"></span> @T("Common_Loading")</p> }
+        <ErrorNote Problem="Package.Problem" />
+        @if (Package.Reason is { } reason) { <div class="note warn"><p>@reason</p></div> }
+        @if (Package.Options is { Supported: true } options)
+        {
+            @if (options.ExeCandidates.Count > 1 || options.Exe is null)
+            {
+                <label for="package-exe">@T("Create_Exe")</label>
+                <select id="package-exe" @bind="Package.Exe">
+                    <option value="">@T("Create_ExePick")</option>
+                    @foreach (var exe in options.ExeCandidates) { <option value="@exe">@exe</option> }
+                </select>
+            }
+            @if (options.ApprovedOnly) { <label class="check"><input type="checkbox" @bind="Package.RequireApproved" /> @T("Package_Approved")</label> }
+            @if (options.Risk is not null)
+            {
+                <div class="note warn"><p>@T("Package_Risk")</p><label class="check"><input type="checkbox" @bind="Package.RiskAccepted" /> @T("Package_RiskAccept")</label></div>
+            }
+            <MissingTools Folder="Folder" />
+        }
+    </ChildContent>
+    <Actions>
+        <button type="button" @onclick="OnClose">@T("Common_Cancel")</button>
+        <button type="button" class="primary" disabled="@(!Package.CanStart || Folder.Inspecting || Folder.Missing.Count > 0)" @onclick="StartAsync">@T("Package_Button")</button>
+    </Actions>
+</Modal>
+
+@code {
+    [Parameter, EditorRequired] public ProjectRow Project { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Watch(Package, Folder);
+        await Task.WhenAll(Package.LoadAsync(Project.Root), Folder.InspectAsync(Project.GameRoot ?? ""));
+    }
+
+    private async Task StartAsync()
+    {
+        if (await Package.StartAsync()) await OnClose.InvokeAsync();
+    }
+}

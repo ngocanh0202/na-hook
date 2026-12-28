@@ -18,6 +18,8 @@ public sealed class JobRow(string job)
     public bool Running => Status == "running";
     public Problem? Problem { get; internal set; }
 
+    /// <summary>From a server that stopped: a new server counts its job ids from the start again.</summary>
+    internal bool Old { get; set; }
     internal JsonElement? Result { get; set; }
     public ExtractResult? Extracted => Kind == "extract" ? Result?.To<ExtractResult>() : null;
     public PackageResult? Packaged => Kind == "package" ? Result?.To<PackageResult>() : null;
@@ -26,7 +28,7 @@ public sealed class JobRow(string job)
 public sealed class JobsViewModel : ViewModel
 {
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, JobRow> _jobs = [];
+    private readonly List<JobRow> _jobs = [];
 
     public JobsViewModel(INaHook hook) : base(hook)
     {
@@ -37,8 +39,10 @@ public sealed class JobsViewModel : ViewModel
             if (state is not (ServerState.Restarting or ServerState.Failed)) return;
             lock (_gate)
             {
-                foreach (var row in _jobs.Values.Where(row => row.Running))
+                foreach (var row in _jobs)
                 {
+                    row.Old = true;
+                    if (!row.Running) continue;
                     row.Status = "failed";
                     row.Problem = Problem.From(new NaHookException(NaHookException.ServerStopped, "na-hook stopped"));
                 }
@@ -50,12 +54,12 @@ public sealed class JobsViewModel : ViewModel
     /// <summary>For the next extraction only; cleared as soon as it is sent.</summary>
     public string AesKey { get; set; } = "";
 
-    public bool AnyRunning { get { lock (_gate) return _jobs.Values.Any(row => row.Running); } }
+    public bool AnyRunning { get { lock (_gate) return _jobs.Any(row => row.Running); } }
 
     /// <summary>The latest job of a project, or null.</summary>
-    public JobRow? For(string? root) { lock (_gate) return root is null ? null : _jobs.Values.LastOrDefault(row => row.Root == root); }
+    public JobRow? For(string? root) { lock (_gate) return root is null ? null : _jobs.LastOrDefault(row => row.Root == root); }
 
-    public JobRow? Setup { get { lock (_gate) return _jobs.Values.LastOrDefault(row => row.Kind == "setup-python"); } }
+    public JobRow? Setup { get { lock (_gate) return _jobs.LastOrDefault(row => row.Kind == "setup-python"); } }
 
     public async Task<JobRow?> StartExtractAsync(string root)
     {
@@ -73,9 +77,9 @@ public sealed class JobsViewModel : ViewModel
     public Task CancelAsync(string job) => TryAsync(() => Hook.CallAsync<object?>("jobs.cancel", new { job }));
 
     /// <summary>Forget a finished job's message.</summary>
-    public void Dismiss(string job)
+    public void Dismiss(JobRow row)
     {
-        lock (_gate) if (_jobs.TryGetValue(job, out var row) && !row.Running) _jobs.Remove(job);
+        lock (_gate) if (!row.Running) _jobs.Remove(row);
         Notify();
     }
 
@@ -89,7 +93,7 @@ public sealed class JobsViewModel : ViewModel
             {
                 row = Row(id);   // its first events may already be here
                 (row.Kind, row.Root) = (kind, root);
-                foreach (var old in _jobs.Values.Where(item => item != row && !item.Running && item.Kind == kind && item.Root == root).ToList()) _jobs.Remove(old.Job);
+                foreach (var old in _jobs.Where(item => item != row && !item.Running && item.Kind == kind && item.Root == root).ToList()) _jobs.Remove(old);
             }
         }).ConfigureAwait(false);
         return row;
@@ -97,7 +101,8 @@ public sealed class JobsViewModel : ViewModel
 
     private JobRow Row(string job)
     {
-        if (!_jobs.TryGetValue(job, out var row)) _jobs[job] = row = new(job);
+        var row = _jobs.FirstOrDefault(item => item.Job == job && !item.Old);
+        if (row is null) _jobs.Add(row = new(job));
         return row;
     }
 

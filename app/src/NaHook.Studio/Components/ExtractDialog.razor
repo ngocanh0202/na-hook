@@ -1,0 +1,21 @@
+@inherits LiveComponent
+@inject GameFolderViewModel Folder
+
+<Modal Title="@T("Projects_Extract")" OnClose="OnClose">
+    <ChildContent>
+        <GameFolder Folder="Folder" Disabled="true" />
+        <ExtractPanel Root="@Project.Root" Folder="Folder" OnStarted="OnClose" />
+    </ChildContent>
+    <Actions><button type="button" @onclick="OnClose">@T("Common_Close")</button></Actions>
+</Modal>
+
+@code {
+    [Parameter, EditorRequired] public ProjectRow Project { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Watch(Folder);
+        await Folder.InspectAsync(Project.GameRoot ?? "");
+    }
+}

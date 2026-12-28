@@ -1,0 +1,67 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject NaHookProcess Server
+@inject CloseGuard Guard
+@inject ProjectsViewModel Projects
+@inject AgentsViewModel Agents
+
+<div class="shell">
+    <nav aria-label="na-hook Studio">
+        <span class="brand">na-hook Studio</span>
+        <NavLink href="" Match="NavLinkMatch.All">@T("Nav_Projects")</NavLink>
+        <NavLink href="agents">@T("Nav_Agents")</NavLink>
+        <NavLink href="settings">@T("Nav_Settings")</NavLink>
+    </nav>
+    <main>
+        <div role="status">
+            @if (Server.State == ServerState.Starting) { <p class="banner">@T("Server_Starting")</p> }
+            else if (Server.State == ServerState.Restarting) { <p class="banner">@T("Server_Restarting")</p> }
+        </div>
+        @if (Server is { State: ServerState.Failed, Failure: { } failure })
+        {
+            <div class="banner">
+                <ErrorNote Problem="Problem.From(failure)" />
+                <button type="button" class="primary" @onclick="Server.RetryAsync">@T("Common_Retry")</button>
+            </div>
+        }
+        @Body
+    </main>
+</div>
+
+@if (_closing)
+{
+    <ConfirmDialog Title="@T("Close_Title")" Confirm="@T("Close_Button")" Stay="@T("Close_Stay")" Danger="true" OnCancel="() => _closing = false" OnConfirm="Guard.CloseAsync">
+        <p>@T("Close_Text")</p>
+    </ConfirmDialog>
+}
+
+@code {
+    private bool _closing, _down;
+
+    protected override void OnInitialized()
+    {
+        Server.StateChanged += OnServer;
+        Guard.Asked += OnAsked;
+    }
+
+    private void OnServer(ServerState state)
+    {
+        // A new server knows nothing of the old one: read again what the pages show.
+        if (state is ServerState.Restarting or ServerState.Failed) _down = true;
+        else if (state == ServerState.Ready && _down)
+        {
+            _down = false;
+            _ = Projects.LoadAsync();
+            if (Agents.Loaded) _ = Agents.LoadAsync();
+        }
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void OnAsked() => _ = InvokeAsync(() => { _closing = true; StateHasChanged(); });
+
+    public void Dispose()
+    {
+        Server.StateChanged -= OnServer;
+        Guard.Asked -= OnAsked;
+    }
+}

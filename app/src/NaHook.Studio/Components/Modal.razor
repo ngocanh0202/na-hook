@@ -1,0 +1,22 @@
+@inject IJSRuntime JS
+
+<dialog @ref="_dialog" @oncancel="OnClose" @oncancel:preventDefault aria-labelledby="@_id">
+    <h2 id="@_id">@Title</h2>
+    <div class="dialog-body">@ChildContent</div>
+    <div class="actions end">@Actions</div>
+</dialog>
+
+@code {
+    private readonly string _id = "d" + Guid.NewGuid().ToString("N");
+    private ElementReference _dialog;
+
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public RenderFragment? Actions { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await JS.InvokeVoidAsync("studio.showDialog", _dialog);
+    }
+}
