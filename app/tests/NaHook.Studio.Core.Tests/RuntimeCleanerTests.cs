@@ -58,8 +58,19 @@ public sealed class RuntimeCleanerTests : IDisposable
             Assert.Equal(4, Files().Length);
             agent.Kill();
             await agent.WaitForExitAsync();
-            RuntimeCleaner.Clean(_root);
-            Assert.Equal(["current.json", "versions/1.1.0/a.js"], Files());
+            // Windows may hold a program for a moment after it ended. The app tries again at its next start, so the test does too.
+            var logs = Directory.CreateTempSubdirectory("na-hook-runtime-log-").FullName;
+            try
+            {
+                var log = new AppLog(logs);
+                for (var i = 0; i < 100 && Files().Length != 2; i++)
+                {
+                    if (i > 0) await Task.Delay(100);
+                    RuntimeCleaner.Clean(_root, log);
+                }
+                Assert.True(Files() is ["current.json", "versions/1.1.0/a.js"], string.Join(", ", Files()) + "\n" + string.Concat(Directory.GetFiles(logs).Select(File.ReadAllText)));
+            }
+            finally { Directory.Delete(logs, recursive: true); }
         }
         finally { if (!agent.HasExited) { agent.Kill(); agent.WaitForExit(); } }
     }
