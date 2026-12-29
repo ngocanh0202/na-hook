@@ -56,7 +56,7 @@ Old project made by an earlier na-hook: create a new project for the same game, 
 
 ## Installer EXE for other players (experimental)
 
-One command: `release_package {}` or `na-hook nikke package <project>` writes `release/NIKKE-Viet-hoa-<date>.exe`. It packs the project's translated rows with the proxy and the game's original library; report `translated` and the `held` rows per table, and that untranslated rows stay English. It installs only on the same game data version, asks the player to accept the ban risk, and uninstalls with the same EXE (players remove an old version with the old EXE first). Select the parent folder containing NIKKE and Unity. Use either the EXE or `nikke_apply` on one install, not both. The EXE contains game data; keep it out of toolkit releases.
+One command: `release_package {}` or `na-hook nikke package <project>` writes `release/NIKKE-Viet-hoa-<date>.exe`. It packs the project's translated rows with the proxy and the game's original library; report `translated` and the `held` rows per table, and that untranslated rows stay English. It installs only on the same game data version, asks the player to accept the ban risk, and uninstalls with the same EXE. A newer EXE replaces an older translation by itself (only versions packaged before this feature must be removed with their own EXE first). Select the parent folder containing NIKKE and Unity. Use either the EXE or `nikke_apply` on one install, not both. The EXE contains game data; keep it out of toolkit releases.
 
 ## Edit translations
 

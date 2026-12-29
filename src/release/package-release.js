@@ -218,7 +218,7 @@ function packageRelease(project, proxy, { icon, requireApproved = false, testTra
   return { ...compile(project, prepared, icon, undefined, { iconOptional }), ...(prepared.invalid ? { invalid: prepared.invalid } : {}), rollback: ROLLBACK.patch };
 }
 
-/** <release>/<name>.exe, or <name>-2.exe ...: an installer already given to players is never overwritten, they need it to uninstall. */
+/** <release>/<name>.exe, or <name>-2.exe ...: an installer already given to players is never overwritten: versions without an installed-file record can only be removed with it. */
 function freeName(release, name) {
   for (let n = 1; ; n++) {
     const file = path.join(release, name + (n > 1 ? "-" + n : "") + ".exe");

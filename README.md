@@ -80,7 +80,7 @@ na-hook nikke package
 Ra file `release\NIKKE-Viet-hoa-<ngày>.exe`. Qua agent (MCP): nói "đóng gói bản Việt hóa", agent gọi `release_package`. Người chơi chỉ cần chạy file này, không cần Node.js hay Python. Lệnh lấy mọi câu đã dịch trong dự án, câu chưa dịch giữ tiếng Anh, và không đổi gì trong game của bạn.
 
 - Bộ cài chỉ chạy với đúng phiên bản dữ liệu game lúc đóng gói. Game cập nhật thì `extract`, `import`, dịch phần mới rồi đóng gói lại.
-- Người chơi gỡ bản cũ bằng chính EXE cũ trước khi cài bản mới, nên file cũ không bị ghi đè.
+- Người chơi cài bản mới đè lên bản cũ được: EXE mới tự gỡ bản cũ, trả lại file gốc rồi cài. Bản cũ do EXE đóng gói trước khi có tính năng này thì phải gỡ bằng chính EXE cũ một lần.
 - File chứa DLL và bảng chữ của game; cân nhắc bản quyền trước khi đăng công khai. Rủi ro khóa tài khoản áp dụng cho mọi người cài, bộ cài có hỏi trước.
 
 **Khi cần xem lại**
@@ -482,7 +482,7 @@ Trong thư mục dự án na-hook của game, chạy một trong các lệnh sau
 
 Các lệnh xuất EXE trong `release` và in JSON có `installer_path`. Thêm `--require-approved` để chỉ dùng dòng đã duyệt, trừ gói NIKKE. Hãy thử trên bản sao trước khi phát hành. Các gói thay tệp có thể chứa tài nguyên của game.
 
-Thoát game và launcher. Đặt EXE cạnh thư mục dữ liệu của game hoặc chọn thư mục gốc thủ công. Với NIKKE chọn thư mục chứa cả `NIKKE` và `Unity`. Mở cùng EXE để **Cài đặt** hoặc **Gỡ cài đặt**. Gỡ bằng phiên bản cũ trước khi cập nhật bản dịch. Nhật ký và bản sao lưu nằm trong `%LOCALAPPDATA%/na-hook/installs`. Nếu game cập nhật làm thay đổi tệp, bộ cài có thể từ chối thao tác để tránh ghi đè. Gói NIKKE chỉ cài được lên đúng phiên bản dữ liệu game đã dùng để đóng gói.
+Thoát game và launcher. Đặt EXE cạnh thư mục dữ liệu của game hoặc chọn thư mục gốc thủ công. Với NIKKE chọn thư mục chứa cả `NIKKE` và `Unity`. Mở cùng EXE để **Cài đặt** hoặc **Gỡ cài đặt**. Để cập nhật bản dịch, chạy EXE mới và bấm **Cài đặt**: nó kiểm tra trước, tự gỡ bản cũ rồi cài bản mới; nếu bị từ chối thì bản cũ vẫn nguyên. EXE mới cũng gỡ được bản cũ. Riêng bản cũ do EXE đóng gói trước khi có tính năng này phải gỡ bằng chính EXE đó. Nhật ký và bản sao lưu nằm trong `%LOCALAPPDATA%/na-hook/installs`. Nếu game cập nhật làm thay đổi tệp, bộ cài có thể từ chối thao tác để tránh ghi đè. Gói NIKKE chỉ cài được lên đúng phiên bản dữ liệu game đã dùng để đóng gói.
 
 Để kiểm tra tự động, lưu JSON của lệnh đóng gói dưới dạng UTF-8 rồi chạy `node test/check-game-install.js <project> <result.json>` từ kho mã nguồn với EXE do bạn tự dựng. Bài thử dùng thư mục tạm và gọi mã cài/gỡ trong EXE. Cần kiểm tra riêng hội thoại, phông chữ và giao diện khi chơi.
 

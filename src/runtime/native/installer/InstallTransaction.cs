@@ -116,6 +116,15 @@ namespace NaHook.Installer
         public bool moving { get; set; }
     }
 
+    // What the installed release put in the game, kept beside the journal so that the installer
+    // of another release can remove it.
+    internal sealed class InstalledRelease
+    {
+        public string release { get; set; }
+        public List<PayloadFile> files { get; set; }
+        public List<string> generated { get; set; }
+    }
+
     internal static class JsonStorage
     {
         private static JavaScriptSerializer Serializer()
@@ -253,6 +262,9 @@ namespace NaHook.Installer
         private readonly string root;
         private readonly string stateDir;
         private readonly string journalPath;
+        private readonly string recordPath;
+        // The release the journal belongs to; this installer's own unless ReadJournal found another.
+        private InstalledRelease installed;
 
         public InstallTransaction(string folder, ReleaseManifest release, Func<string, Stream> openResource, string journalBase)
         {
@@ -271,6 +283,8 @@ namespace NaHook.Installer
             Directory.CreateDirectory(stateDir);
             SafePath.RejectLink(stateDir);
             journalPath = Path.Combine(stateDir, "journal.json");
+            recordPath = Path.Combine(stateDir, "installed.json");
+            installed = OwnRelease();
         }
 
         public string Status()
@@ -283,7 +297,8 @@ namespace NaHook.Installer
                     VerifyGame();
                     return "not_installed";
                 }
-                return journal.phase == "installed" ? "already_installed" : "interrupted";
+                if (journal.phase != "installed") return "interrupted";
+                return journal.release == manifest.release_id ? "already_installed" : "other_installed";
             }
         }
 
@@ -314,37 +329,32 @@ namespace NaHook.Installer
                 if (journal != null)
                 {
                     if (journal.phase != "installed") throw new IOException("Lần cài trước bị gián đoạn. Bấm Gỡ cài đặt để hoàn tác.");
-                    foreach (var file in manifest.files)
-                        VerifyHash(SafePath.Within(root, file.path), file.sha256, Text.InstalledModified);
-                    return "already_installed";
+                    if (journal.release == manifest.release_id)
+                    {
+                        foreach (var file in manifest.files)
+                            VerifyHash(SafePath.Within(root, file.path), file.sha256, Text.InstalledModified);
+                        return "already_installed";
+                    }
                 }
 
+                // Everything is checked before the old translation is touched: a refused update leaves it installed.
                 CheckOriginals();
-                var reused = new HashSet<string>();
-                foreach (var file in manifest.files)
+                var updating = journal != null;
+                var gameUpdated = new List<string>();
+                var reused = CheckInstall(journal, gameUpdated);
+                if (updating)
                 {
-                    var target = SafePath.Within(root, file.path);
-                    if (file.replace_sha256 != null)
-                    {
-                        if (!File.Exists(target)) throw new IOException(Text.GameFileMissing + file.path);
-                        VerifyHash(target, file.replace_sha256, Text.GameFileDiffers);
-                        SafePath.CheckDeletePermission(target);
-                        SafePath.CheckDestinationPermission(target);
-                    }
-                    else if (manifest.game_mode == "nikke" && File.Exists(target))
-                    {
-                        VerifyHash(target, file.sha256, Text.GameFileDiffers);
-                        reused.Add(file.path);
-                    }
-                    else if (SafePath.Attributes(target).HasValue) throw new IOException(Text.DestinationExists + file.path);
-                    else SafePath.CheckDestinationPermission(target);
-                    using (var stream = Open(file))
-                        if (!SafePath.Equal(Hash(stream), file.sha256)) throw new InvalidDataException(Text.PayloadMismatch + file.path);
+                    // These files are the originals of the current game version: the old backups are obsolete.
+                    journal.owned.RemoveAll(entry => Contains(gameUpdated, entry));
+                    journal.backups.RemoveAll(entry => Contains(gameUpdated, entry));
+                    CheckRemoval(journal);
+                    Remove(journal);
+                    foreach (var relative in gameUpdated)
+                        if (File.Exists(BackupPath(relative))) File.Delete(BackupPath(relative));
                 }
 
-                foreach (var relative in manifest.generated)
-                    if (SafePath.Attributes(SafePath.Within(root, relative)).HasValue) throw new IOException(Text.DestinationExists + relative);
-
+                installed = OwnRelease();
+                Write(recordPath, installed);
                 journal = new InstallJournal {
                     root = root, release = manifest.release_id, phase = "installing",
                     owned = new List<string>(), directories = new List<string>(), backups = new List<string>()
@@ -358,8 +368,63 @@ namespace NaHook.Installer
                 }
                 journal.phase = "installed";
                 Save(journal);
-                return "installed";
+                return updating ? "updated" : "installed";
             }
+        }
+
+        // Check that every file can be installed, as if the release in the journal (null: none) were already removed.
+        // Returns the files that are in place already; gameUpdated receives those the game itself has replaced since.
+        private HashSet<string> CheckInstall(InstallJournal journal, List<string> gameUpdated)
+        {
+            var reused = new HashSet<string>();
+            foreach (var file in manifest.files)
+            {
+                var target = SafePath.Within(root, file.path);
+                var old = journal != null && Contains(journal.owned, file.path) ? FindPayload(file.path) : null;
+                if (old != null || (journal != null && Contains(installed.generated, file.path)))
+                {
+                    if (file.replace_sha256 != null && File.Exists(target))
+                    {
+                        var actual = HashOf(target);
+                        if (old != null && SafePath.Equal(actual, file.replace_sha256) && !SafePath.Equal(actual, old.sha256))
+                            gameUpdated.Add(file.path);
+                    }
+                    if (!Contains(gameUpdated, file.path))
+                    {
+                        // Removing the old release brings this original back, or leaves no file at all.
+                        var original = old == null ? null : old.replace_sha256;
+                        if (file.replace_sha256 == null && original != null) throw new IOException(Text.DestinationExists + file.path);
+                        if (file.replace_sha256 != null && original == null) throw new IOException(Text.GameFileMissing + file.path);
+                        if (!SafePath.Equal(file.replace_sha256, original)) throw new IOException(Text.GameFileDiffers + target);
+                    }
+                    SafePath.CheckDeletePermission(target);
+                    SafePath.CheckDestinationPermission(target);
+                }
+                else if (file.replace_sha256 != null)
+                {
+                    if (!File.Exists(target)) throw new IOException(Text.GameFileMissing + file.path);
+                    VerifyHash(target, file.replace_sha256, Text.GameFileDiffers);
+                    SafePath.CheckDeletePermission(target);
+                    SafePath.CheckDestinationPermission(target);
+                }
+                else if (manifest.game_mode == "nikke" && File.Exists(target))
+                {
+                    VerifyHash(target, file.sha256, Text.GameFileDiffers);
+                    reused.Add(file.path);
+                }
+                else if (SafePath.Attributes(target).HasValue) throw new IOException(Text.DestinationExists + file.path);
+                else SafePath.CheckDestinationPermission(target);
+                using (var stream = Open(file))
+                    if (!SafePath.Equal(Hash(stream), file.sha256)) throw new InvalidDataException(Text.PayloadMismatch + file.path);
+            }
+
+            foreach (var relative in manifest.generated)
+            {
+                var old = journal != null && Contains(journal.owned, relative) ? FindPayload(relative) : null;
+                var removed = (old != null && old.replace_sha256 == null) || (journal != null && Contains(installed.generated, relative));
+                if (!removed && SafePath.Attributes(SafePath.Within(root, relative)).HasValue) throw new IOException(Text.DestinationExists + relative);
+            }
+            return reused;
         }
 
         public string Uninstall()
@@ -370,83 +435,92 @@ namespace NaHook.Installer
                 RequireClosed();
                 if (journal == null) return "not_installed";
                 RecoverPending(journal);
-
-                // Preflight: nothing changes unless every step can complete.
-                foreach (var relative in journal.owned)
-                {
-                    var target = SafePath.Within(root, relative);
-                    if (!SafePath.Attributes(target).HasValue) continue;
-                    var payload = FindPayload(relative);
-                    var actual = HashOf(target);
-                    if (!SafePath.Equal(actual, payload.sha256) && !(payload.replace_sha256 != null && SafePath.Equal(actual, payload.replace_sha256)))
-                        throw new IOException(Text.InstalledModified + target);
-                    SafePath.CheckDeletePermission(target);
-                }
-                foreach (var relative in journal.backups)
-                {
-                    var payload = FindPayload(relative);
-                    var target = SafePath.Within(root, relative);
-                    var restored = !journal.owned.Contains(relative) && SafePath.Attributes(target).HasValue;
-                    if (restored && !SafePath.Equal(HashOf(target), payload.replace_sha256))
-                        throw new IOException(Text.InstalledModified + target);
-                    // A crash after the entry was restored may already have removed the backup.
-                    if (!(restored && !File.Exists(BackupPath(relative))))
-                        VerifyHash(BackupPath(relative), payload.replace_sha256, Text.BackupDamaged);
-                }
-
-                foreach (var relative in manifest.generated)
-                    SafePath.CheckDeletePermission(SafePath.Within(root, relative));
-
-                journal.phase = "removing";
-                Save(journal);
-                foreach (var relative in manifest.generated)
-                {
-                    var target = SafePath.Within(root, relative);
-                    if (File.Exists(target)) File.Delete(target);
-                }
-                for (int i = journal.owned.Count - 1; i >= 0; i--)
-                {
-                    var relative = journal.owned[i];
-                    var payload = FindPayload(relative);
-                    var target = SafePath.Within(root, relative);
-                    if (SafePath.Attributes(target).HasValue)
-                    {
-                        var actual = HashOf(target);
-                        var original = payload.replace_sha256 != null && SafePath.Equal(actual, payload.replace_sha256);
-                        if (!original)
-                        {
-                            if (!SafePath.Equal(actual, payload.sha256)) throw new IOException(Text.InstalledModified + target);
-                            if (payload.replace_sha256 != null) Restore(journal, payload);
-                            else File.Delete(target);
-                        }
-                    }
-                    journal.owned.RemoveAt(i);
-                    Save(journal);
-                }
-                for (int i = journal.backups.Count - 1; i >= 0; i--)
-                {
-                    var payload = FindPayload(journal.backups[i]);
-                    var target = SafePath.Within(root, payload.path);
-                    if (!SafePath.Attributes(target).HasValue) Restore(journal, payload);
-                    VerifyHash(target, payload.replace_sha256, Text.InstalledModified);
-                    // Forget the entry first: a crash then leaves only a harmless .bak behind.
-                    journal.backups.RemoveAt(i);
-                    Save(journal);
-                    var backup = BackupPath(payload.path);
-                    if (File.Exists(backup)) File.Delete(backup);
-                }
-                for (int i = journal.directories.Count - 1; i >= 0; i--)
-                {
-                    var directory = SafePath.Within(root, journal.directories[i]);
-                    if (Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any())
-                        Directory.Delete(directory);
-                    journal.directories.RemoveAt(i);
-                    Save(journal);
-                }
-                SafePath.RejectLink(journalPath);
-                File.Delete(journalPath);
+                CheckRemoval(journal);
+                Remove(journal);
                 return "removed";
             }
+        }
+
+        // Preflight: nothing changes unless every step can complete.
+        private void CheckRemoval(InstallJournal journal)
+        {
+            foreach (var relative in journal.owned)
+            {
+                var target = SafePath.Within(root, relative);
+                if (!SafePath.Attributes(target).HasValue) continue;
+                var payload = FindPayload(relative);
+                var actual = HashOf(target);
+                if (!SafePath.Equal(actual, payload.sha256) && !(payload.replace_sha256 != null && SafePath.Equal(actual, payload.replace_sha256)))
+                    throw new IOException(Text.InstalledModified + target);
+                SafePath.CheckDeletePermission(target);
+            }
+            foreach (var relative in journal.backups)
+            {
+                var payload = FindPayload(relative);
+                var target = SafePath.Within(root, relative);
+                var restored = !journal.owned.Contains(relative) && SafePath.Attributes(target).HasValue;
+                if (restored && !SafePath.Equal(HashOf(target), payload.replace_sha256))
+                    throw new IOException(Text.InstalledModified + target);
+                // A crash after the entry was restored may already have removed the backup.
+                if (!(restored && !File.Exists(BackupPath(relative))))
+                    VerifyHash(BackupPath(relative), payload.replace_sha256, Text.BackupDamaged);
+            }
+
+            foreach (var relative in installed.generated)
+                SafePath.CheckDeletePermission(SafePath.Within(root, relative));
+        }
+
+        private void Remove(InstallJournal journal)
+        {
+            journal.phase = "removing";
+            Save(journal);
+            foreach (var relative in installed.generated)
+            {
+                var target = SafePath.Within(root, relative);
+                if (File.Exists(target)) File.Delete(target);
+            }
+            for (int i = journal.owned.Count - 1; i >= 0; i--)
+            {
+                var relative = journal.owned[i];
+                var payload = FindPayload(relative);
+                var target = SafePath.Within(root, relative);
+                if (SafePath.Attributes(target).HasValue)
+                {
+                    var actual = HashOf(target);
+                    var original = payload.replace_sha256 != null && SafePath.Equal(actual, payload.replace_sha256);
+                    if (!original)
+                    {
+                        if (!SafePath.Equal(actual, payload.sha256)) throw new IOException(Text.InstalledModified + target);
+                        if (payload.replace_sha256 != null) Restore(journal, payload);
+                        else File.Delete(target);
+                    }
+                }
+                journal.owned.RemoveAt(i);
+                Save(journal);
+            }
+            for (int i = journal.backups.Count - 1; i >= 0; i--)
+            {
+                var payload = FindPayload(journal.backups[i]);
+                var target = SafePath.Within(root, payload.path);
+                if (!SafePath.Attributes(target).HasValue) Restore(journal, payload);
+                VerifyHash(target, payload.replace_sha256, Text.InstalledModified);
+                // Forget the entry first: a crash then leaves only a harmless .bak behind.
+                journal.backups.RemoveAt(i);
+                Save(journal);
+                var backup = BackupPath(payload.path);
+                if (File.Exists(backup)) File.Delete(backup);
+            }
+            for (int i = journal.directories.Count - 1; i >= 0; i--)
+            {
+                var directory = SafePath.Within(root, journal.directories[i]);
+                if (Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any())
+                    Directory.Delete(directory);
+                journal.directories.RemoveAt(i);
+                Save(journal);
+            }
+            SafePath.RejectLink(journalPath);
+            File.Delete(journalPath);
+            if (File.Exists(recordPath)) File.Delete(recordPath);
         }
 
         private string BackupPath(string relative)
@@ -597,9 +671,36 @@ namespace NaHook.Installer
 
         private PayloadFile FindPayload(string relative)
         {
-            var file = manifest.files.Find(candidate => SafePath.Equal(candidate.path, relative));
+            var file = installed.files.Find(candidate => SafePath.Equal(candidate.path, relative));
             if (file == null) throw new InvalidDataException("Nhật ký cài đặt chứa tệp lạ: " + relative);
             return file;
+        }
+
+        private InstalledRelease OwnRelease()
+        {
+            return new InstalledRelease { release = manifest.release_id, files = manifest.files, generated = manifest.generated };
+        }
+
+        // The record of another release, or null when it was installed before records existed.
+        private InstalledRelease ReadRecord(string release)
+        {
+            SafePath.RejectLink(recordPath);
+            if (!File.Exists(recordPath)) return null;
+            var record = JsonStorage.Read<InstalledRelease>(File.ReadAllText(recordPath));
+            if (record == null || record.release != release || record.files == null || record.generated == null) return null;
+            foreach (var file in record.files)
+            {
+                if (file == null || !SafePath.ValidHash(file.sha256) || (file.replace_sha256 != null && !SafePath.ValidHash(file.replace_sha256)))
+                    throw new InvalidDataException(Text.JournalInvalid);
+                file.path = SafePath.NormalizeRelative(file.path);
+            }
+            for (var i = 0; i < record.generated.Count; i++) record.generated[i] = SafePath.NormalizeRelative(record.generated[i]);
+            return record;
+        }
+
+        private static bool Contains(List<string> paths, string relative)
+        {
+            return paths.Exists(entry => SafePath.Equal(entry, relative));
         }
 
         private FileStream AcquireLock()
@@ -615,17 +716,19 @@ namespace NaHook.Installer
             SafePath.RejectLink(journalPath);
             if (!File.Exists(journalPath)) return null;
             var journal = JsonStorage.Read<InstallJournal>(File.ReadAllText(journalPath));
-            if (journal == null || !SafePath.Equal(journal.root, root) || journal.release != manifest.release_id ||
+            if (journal == null || !SafePath.Equal(journal.root, root) ||
                 journal.owned == null || journal.directories == null ||
                 (journal.phase != "installing" && journal.phase != "installed" && journal.phase != "removing"))
                 throw new InvalidDataException(Text.JournalInvalid);
+            installed = journal.release == manifest.release_id ? OwnRelease() : ReadRecord(journal.release);
+            if (installed == null) throw new InvalidDataException(Text.JournalInvalid);
             if (journal.backups == null) journal.backups = new List<string>();
             foreach (var entry in journal.owned) FindPayload(SafePath.NormalizeRelative(entry));
             foreach (var entry in journal.backups)
                 if (FindPayload(SafePath.NormalizeRelative(entry)).replace_sha256 == null)
                     throw new InvalidDataException(Text.JournalInvalid);
             foreach (var relative in journal.directories)
-                if (!manifest.files.Any(file => file.path.StartsWith(SafePath.NormalizeRelative(relative) + "\\", StringComparison.OrdinalIgnoreCase)))
+                if (!installed.files.Any(file => file.path.StartsWith(SafePath.NormalizeRelative(relative) + "\\", StringComparison.OrdinalIgnoreCase)))
                     throw new InvalidDataException("Nhật ký cài đặt chứa thư mục lạ: " + relative);
             if (journal.pending != null)
             {
@@ -640,18 +743,23 @@ namespace NaHook.Installer
 
         private void Save(InstallJournal journal)
         {
-            var temp = journalPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            SafePath.RejectLink(journalPath);
+            Write(journalPath, journal);
+        }
+
+        private static void Write(string target, object value)
+        {
+            var temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            SafePath.RejectLink(target);
             try
             {
-                var data = new UTF8Encoding(false).GetBytes(JsonStorage.Write(journal));
+                var data = new UTF8Encoding(false).GetBytes(JsonStorage.Write(value));
                 using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
                     file.Write(data, 0, data.Length);
                     file.Flush(true);
                 }
-                if (File.Exists(journalPath)) File.Replace(temp, journalPath, null);
-                else File.Move(temp, journalPath);
+                if (File.Exists(target)) File.Replace(temp, target, null);
+                else File.Move(temp, target);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
         }

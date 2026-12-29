@@ -42,7 +42,7 @@ try {
   const fixturePath = path.join(scratch, "Harness.cs");
   fs.writeFileSync(fixturePath, [
     "using System; using System.IO; using System.Reflection; using System.Text; using NaHook.Installer;",
-    "class Harness { static int Main(string[] a) { try {",
+    "class Harness { static int Main(string[] a) { Console.OutputEncoding = new UTF8Encoding(false); try {",
     "if (a[3] == \"package\") { var package = Assembly.LoadFile(a[1]);",
     "using (var reader = new StreamReader(package.GetManifestResourceStream(\"manifest.json\"))) {",
     "var embedded = new InstallTransaction(a[0], ReleaseManifest.Parse(reader.ReadToEnd()), package.GetManifestResourceStream, a[2]);",

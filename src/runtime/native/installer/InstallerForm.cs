@@ -173,6 +173,8 @@ namespace NaHook.Installer
                 switch (result)
                 {
                     case "installed": status.Text = "Đã cài đặt bản Việt hóa."; break;
+                    case "updated": status.Text = "Đã gỡ bản Việt hóa cũ và cài bản này."; break;
+                    case "other_installed": status.Text = "Đang cài một bản Việt hóa khác. Bấm Cài đặt để thay bằng bản này."; break;
                     case "already_installed": status.Text = "Bản Việt hóa đã được cài."; break;
                     case "removed": status.Text = "Đã gỡ bản Việt hóa."; break;
                     case "interrupted": status.Text = "Lần cài trước bị gián đoạn. Bấm Gỡ cài đặt để hoàn tác."; break;
