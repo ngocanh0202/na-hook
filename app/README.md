@@ -79,7 +79,7 @@ App chạy `na-hook app-server` và trao đổi mỗi dòng một JSON (UTF-8) q
 
 ```
 → {"id":1,"method":"hello","params":{"mcpCommand":["…\\node.exe","…\\mcp.js"]}}
-← {"id":1,"result":{"protocol":1,"version":"0.18.0"}}
+← {"id":1,"result":{"protocol":1,"version":"0.19.0"}}
 → {"id":2,"method":"jobs.start","params":{"kind":"extract","root":"D:\\Du-an"}}
 ← {"id":2,"result":{"job":"job-1"}}
 ← {"event":"job.progress","data":{"job":"job-1","step":"read","line":null}}
