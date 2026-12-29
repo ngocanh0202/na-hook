@@ -31,6 +31,14 @@ public sealed class Desktop
         if (address.Scheme is "http" or "https") Process.Start(new ProcessStartInfo(address.AbsoluteUri) { UseShellExecute = true })?.Dispose();
     }
 
+    /// <summary>Open a page of a project in the browser. False when it is not there.</summary>
+    public bool OpenPage(string file)
+    {
+        if (!File.Exists(file) || !file.EndsWith(".html", StringComparison.OrdinalIgnoreCase)) return false;
+        Process.Start(new ProcessStartInfo(file) { UseShellExecute = true })?.Dispose();
+        return true;
+    }
+
     public Task CopyAsync(string text) => MainThread.InvokeOnMainThreadAsync(() => Clipboard.Default.SetTextAsync(text));
 
     private static void Explorer(string arguments) => Process.Start(new ProcessStartInfo("explorer.exe", arguments))?.Dispose();

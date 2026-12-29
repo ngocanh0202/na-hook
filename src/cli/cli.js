@@ -1209,7 +1209,7 @@ function commandOptions(argv,{switches=[],values=[]}={}){
     else if(arg.startsWith("--")&&values.includes(key)){
       if(index+1>=argv.length || argv[index+1].startsWith("--")) throw new Error("missing value for "+arg);
       const value=argv[++index];
-      options[key]=key==="source"?[...(options[key]||[]),value]:value;
+      options[key]=["source","image"].includes(key)?[...(options[key]||[]),value]:value;
     } else options.positional.push(arg);
   }
   return options;
@@ -1475,6 +1475,37 @@ function subsCommand(argv){
   return 0;
 }
 
+async function siteCommand(argv){
+  const usage="na-hook site build [--adopt] [--image <place>=<project file>]... | site images | site publish [--repo <name>] [--version <x.y.z>] [--installer <file> | --no-installer] [--use-existing] [--confirm <code>] | site unpublish [--confirm <code>]   (all: [--project <dir>])";
+  const allowed={build:{switches:["adopt"],values:["image"]},images:{},publish:{switches:["no-installer","use-existing"],values:["repo","version","installer","confirm"]},unpublish:{values:["confirm"]}};
+  const action=argv[0];
+  if(argv.includes("--help")){ console.log(usage); return 0; }
+  if(!Object.prototype.hasOwnProperty.call(allowed,action)) throw new Error("usage: "+usage);
+  const {switches=[],values=[]}=allowed[action];
+  const opts=commandOptions(argv.slice(1),{switches,values:[...values,"project"]});
+  if(opts.positional.length) throw new Error("usage: "+usage);
+  const project=opts.project?rememberProject(projectFiles.readProject(path.resolve(opts.project))):new App().requireProject();
+  if(!project) throw new Error("no na-hook project at "+opts.project);
+  const print=value=>console.log(JSON.stringify(value,null,2));
+  if(action==="images"){ print(require("../site/images").findImages(project)); return 0; }
+  if(action==="build"){
+    const images=Object.fromEntries((opts.image||[]).map(item=>{ const at=item.indexOf("="); if(at<1) throw new Error("--image needs <place>=<project file>"); return [item.slice(0,at),item.slice(at+1)]; }));
+    print(require("../site/build").buildSite(project,{adopt:!!opts.adopt,images}));
+    return 0;
+  }
+  const site=require("../site/publish");
+  const options={repo:opts.repo,version:opts.version,installer:opts.installer,noInstaller:!!opts["no-installer"],useExisting:!!opts["use-existing"]};
+  if(opts.confirm){
+    print(action==="publish"?await site.publish(project,{...options,confirm:opts.confirm,onStep:name=>console.error("… "+name)}):await site.unpublish(project,{confirm:opts.confirm}));
+    return 0;
+  }
+  const plan=action==="publish"?await site.planPublish(project,options):await site.planUnpublish(project);
+  console.log(plan.preview);
+  if(action==="publish") console.log("Xem trang trên máy: "+plan.index);
+  if(!plan.nothing_to_do) console.log("Đồng ý thì chạy lại đúng lệnh này và thêm: --confirm "+plan.code);
+  return 0;
+}
+
 async function releaseCommand(argv){
   const project=new App().requireProject();
   const action=argv[0];
@@ -1680,6 +1711,7 @@ function main(argv){
   if(["proxy","skill","package"].includes(argv[0])) return releaseCommand(argv);
   if(argv[0]==="patch") return patchCommand(argv.slice(1));
   if(argv[0]==="subs") return subsCommand(argv.slice(1));
+  if(argv[0]==="site") return siteCommand(argv.slice(1));
   if(argv[0]==="translate" && argv[1]==="edit"){
     const usage="Dùng: na-hook translate edit --project <thư mục project>";
     let project=null;
@@ -1733,6 +1765,7 @@ function main(argv){
     console.log('  na-hook translate edit [--project <dir>] | translate review [--only unreviewed] | translate import <file>');
     console.log('  na-hook patch build [--require-approved] | na-hook skill export | na-hook package [--proxy <dll> | --game offline|reverse1999|nikke] [--require-approved]');
     console.log('  na-hook subs export [--project <dir>] [--approved-only]  # subtitle file for ScreenTrans (game files untouched)');
+    console.log('  na-hook site build | site images | site publish | site unpublish  # website with progress and download, on GitHub Pages');
     if(bad) console.log(yellow("note: '"+bad+"' is not a directory; use: na-hook run <dir>"));
     return 0;
   }

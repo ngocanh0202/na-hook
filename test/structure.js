@@ -55,8 +55,8 @@ function walk(dir, out = []) {
   return out;
 }
 // Node modules under src/: hooks are Frida scripts, vendor is C, skills are docs,
-// editor/editor.js runs in the browser.
-const NOT_MODULE = /(^|\/)(hooks|vendor|skills)\/|(^|\/)editor\/editor\.js$/;
+// editor/editor.js and the website template run in the browser.
+const NOT_MODULE = /(^|\/)(hooks|vendor|skills)\/|(^|\/)(editor\/editor|site\/template\/app)\.js$/;
 function srcModules() {
   return walk(SRC).filter(f => f.endsWith(".js") && !NOT_MODULE.test(rel(f).slice(4)))
     .map(f => rel(f).slice(4, -3)).sort();

@@ -33,7 +33,7 @@ public static class MauiProgram
         builder.Services.AddMauiBlazorWebView();
         builder.Services.AddSingleton(log).AddSingleton(server).AddSingleton<INaHook>(server).AddSingleton(updates);
         builder.Services.AddSingleton<ProjectsViewModel>().AddSingleton<JobsViewModel>().AddSingleton<AgentsViewModel>();
-        builder.Services.AddTransient<CreateProjectViewModel>().AddTransient<GameFolderViewModel>().AddTransient<PackageViewModel>().AddTransient<SubsViewModel>();
+        builder.Services.AddTransient<CreateProjectViewModel>().AddTransient<GameFolderViewModel>().AddTransient<PackageViewModel>().AddTransient<SubsViewModel>().AddTransient<SiteViewModel>();
         builder.Services.AddSingleton<CloseGuard>().AddSingleton<Desktop>();
 #if DEBUG
         builder.Services.AddBlazorWebViewDeveloperTools();

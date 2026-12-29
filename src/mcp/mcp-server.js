@@ -357,6 +357,24 @@ const TOOLS = [
       approved_only: { type: "boolean", description: "Only rows a human approved (default false)" },
       title: { type: "string", description: "Game name shown in ScreenTrans (default: read from the game)" },
       game_version: { type: "string", description: "Game version the translation matches (default: read from the game when certain)" } }),
+  T("site_build",
+    "Project mode: create or update <project>/website, a static Vietnamese page for players: progress per part of the game, download, how to install, questions. Nothing is sent anywhere. The first build fills in the text and uses a cover and icon found in the game. Afterwards edit website/config.js for this game (JSON: name, intro, colour, warnings, install steps, questions; it is never overwritten) and call again. website.groups.json in the project regroups the progress. Template files the user changed are kept and listed in kept. Returns index (open it to look), slots (places for pictures), images, notes.",
+    { adopt: { type: "boolean", description: "Take over a website folder na-hook did not make: backed up to website-backup-<date>/ first. Ask the user" },
+      images: { type: "object", additionalProperties: { type: "string" }, description: "Place -> project-relative picture, for example {\"bia\":\"website-images/title.png\"}. Places: bia (cover), canh-bao (warning), bieu-tuong (icon) or a progress section id" } }),
+  T("site_images",
+    "Project mode: look for a cover and an icon in the game's files and copy the candidates to <project>/website-images. The game is only read and pictures it encrypts are left alone. Look at them, then choose with site_build images.",
+    {}),
+  T("site_publish",
+    "Project mode: put the website on GitHub Pages and the newest installer from release/ on GitHub Releases, with the git and gh already signed in on this computer. Without confirm nothing is sent: it rebuilds the page and returns a preview and a code. ALWAYS show the whole preview to the user and wait for a clear yes; never pass confirm on your own. Then call again with the same options and confirm. The code stops working when anything changed. Uploading a large installer can take many minutes: if the call times out, run it again, finished steps are skipped.",
+    { confirm: { type: "string", description: "Code from the preview the user agreed to" },
+      repo: { type: "string", description: "Repository name (default: the one used before, else <game>-viet-hoa)" },
+      version: { type: "string", description: "Version of the translation, like 0.2.0 (default: next after the last release)" },
+      installer: { type: "string", description: "Project-relative .exe (default: newest in release/ that is not a test build)" },
+      no_installer: { type: "boolean", description: "Only the website" },
+      use_existing: { type: "boolean", description: "Allow a repository this project did not publish. Ask the user" } }),
+  T("site_unpublish",
+    "Project mode: take the published website and installers down: turn off GitHub Pages and make the repository private. Nothing is deleted. Without confirm it only returns a preview and a code: show it to the user and wait for a clear yes.",
+    { confirm: { type: "string", description: "Code from the preview the user agreed to" } }),
   T("nikke_extract",
     "NIKKE PC (project mode): read the downloaded English locale tables from the installed cache into <project>/story/locale.sqlite3 (needs Python 3.11+ with PyCryptodome). Refuses while the game still has a Vietnamese patch from na-hook. Returns coverage, the catalog hash and vietnamese_tables (tables whose English column looks Vietnamese; import refuses them). Next: nikke_import.",
     {}),
@@ -480,6 +498,21 @@ async function handleTool(app, name, args){
         out: args.out_file ? require("../core/project").resolveWithin(project.root, args.out_file) : undefined,
         approvedOnly: args.approved_only === true, title: args.title, gameVersion: args.game_version,
       }) };
+    }
+    case "site_build": return { ok: true, data: require("../site/build").buildSite(app.requireProject(), { adopt: args.adopt === true, images: args.images || {} }) };
+    case "site_images": return { ok: true, data: require("../site/images").findImages(app.requireProject()) };
+    case "site_publish": {
+      const { planPublish, publish } = require("../site/publish");
+      const options = { repo: args.repo, version: args.version, installer: args.installer, noInstaller: args.no_installer === true, useExisting: args.use_existing === true };
+      if (args.confirm) return { ok: true, data: await publish(app.requireProject(), { ...options, confirm: args.confirm }) };
+      const { code, preview, index, notes, nothing_to_do, repo, url } = await planPublish(app.requireProject(), options);
+      return { ok: true, data: { published: false, code, preview, index, notes, nothing_to_do, repo, url, next: nothing_to_do ? "Nothing to publish." : "Show the preview to the user. Only after their clear yes call site_publish with the same options and confirm." } };
+    }
+    case "site_unpublish": {
+      const { planUnpublish, unpublish } = require("../site/publish");
+      if (args.confirm) return { ok: true, data: await unpublish(app.requireProject(), { confirm: args.confirm }) };
+      const { code, preview, nothing_to_do, repo } = await planUnpublish(app.requireProject());
+      return { ok: true, data: { down: false, code, preview, nothing_to_do, repo } };
     }
     case "nikke_extract": return { ok: true, data: await require("../games/nikke/nikke").extractLocale(app.requireProject()) };
     case "nikke_import":  return { ok: true, data: require("../games/nikke/nikke").importTables(app.requireProject(), { tables: args.tables }) };

@@ -24,6 +24,8 @@ public sealed class JobRow(string job)
     public ExtractResult? Extracted => Kind == "extract" ? Result?.To<ExtractResult>() : null;
     public PackageResult? Packaged => Kind == "package" ? Result?.To<PackageResult>() : null;
     public SubsResult? Subtitles => Kind == "subs" ? Result?.To<SubsResult>() : null;
+    public SiteResult? Site => Kind == "site" ? Result?.To<SiteResult>() : null;
+    public PublishResult? Published => Kind == "site-publish" ? Result?.To<PublishResult>() : null;
 }
 
 public sealed class JobsViewModel : ViewModel
@@ -77,6 +79,12 @@ public sealed class JobsViewModel : ViewModel
 
     public Task<JobRow?> StartSubsAsync(string root, bool approvedOnly, string? title, string? gameVersion) =>
         StartAsync("subs", root, new { kind = "subs", root, approvedOnly, title, gameVersion });
+
+    public Task<JobRow?> StartSiteAsync(string root, bool adopt) => StartAsync("site", root, new { kind = "site", root, adopt });
+
+    /// <param name="confirm">The code of the preview the user agreed to.</param>
+    public Task<JobRow?> StartPublishAsync(string root, string confirm, string? repo, string? version, bool noInstaller, bool useExisting, bool down) =>
+        StartAsync("site-publish", root, new { kind = "site-publish", root, confirm, repo, version, noInstaller, useExisting, down });
 
     public Task CancelAsync(string job) => TryAsync(() => Hook.CallAsync<object?>("jobs.cancel", new { job }));
 

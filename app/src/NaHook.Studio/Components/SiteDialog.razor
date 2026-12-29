@@ -1,0 +1,71 @@
+@inherits LiveComponent
+@inject SiteViewModel Site
+@inject Desktop Desktop
+
+<Modal Title="@T("Site_Title", Project.Name)" OnClose="OnClose">
+    <ChildContent>
+        <ErrorNote Problem="Site.Problem" />
+        @if (Site.Checking) { <p role="status"><span class="spinner" aria-hidden="true"></span> @T("Site_Checking")</p> }
+        else if (Site.Plan is { } plan) { <div class="preview" tabindex="0">@plan.Preview</div> }
+        else if (Site.Options is { } options)
+        {
+            <p>@T("Site_Intro")</p>
+            @if (options.Url is { } url) { <p>@T("Site_Published", url)</p> }
+            @if (options.Foreign)
+            {
+                <div class="note warn"><p>@T("Site_Foreign")</p><label class="check"><input type="checkbox" @bind="Site.Adopt" /> @T("Site_Adopt")</label></div>
+            }
+            <div class="actions">
+                <button type="button" class="@(options.Built ? "" : "primary")" disabled="@(!Site.CanBuild)" @onclick="BuildAsync">@T(options.Built ? "Site_Update" : "Site_Build")</button>
+                @if (options.Built) { <button type="button" @onclick="() => Desktop.OpenPage(options.Index)">@T("Site_Open")</button> }
+            </div>
+            @if (options.Built)
+            {
+                <h3>@T("Site_PublishTitle")</h3>
+                <p>@T("Site_PublishIntro")</p>
+                @if (options.Repo is null)
+                {
+                    <label for="site-repo">@T("Site_Repo")</label>
+                    <input id="site-repo" type="text" aria-describedby="site-repo-help" @bind="Site.Repo" />
+                    <p id="site-repo-help" class="muted">@T("Site_RepoHelp")</p>
+                    <label class="check"><input type="checkbox" @bind="Site.UseExisting" /> @T("Site_UseExisting")</label>
+                }
+                <label class="check"><input type="checkbox" @bind="Site.WithInstaller" /> @T("Site_Installer")</label>
+                @if (Site.WithInstaller)
+                {
+                    <label for="site-version">@T("Site_VersionLabel")</label>
+                    <input id="site-version" type="text" aria-describedby="site-version-help" @bind="Site.Version" />
+                    <p id="site-version-help" class="muted">@T("Site_VersionHelp")</p>
+                }
+                @if (options.Url is not null) { <div class="actions"><button type="button" @onclick="() => Site.PreviewAsync(down: true)">@T("Site_TakeDown")</button></div> }
+            }
+        }
+        else if (Site.Problem is null) { <p><span class="spinner" aria-hidden="true"></span> @T("Common_Loading")</p> }
+    </ChildContent>
+    <Actions>
+        @if (Site.Plan is not null)
+        {
+            <button type="button" @onclick="Site.Back">@T("Site_Back")</button>
+            <button type="button" class="@(Site.Down ? "danger" : "primary")" disabled="@(!Site.CanConfirm)" @onclick="ConfirmAsync">@T(Site.Down ? "Site_TakeDownConfirm" : "Site_Confirm")</button>
+        }
+        else
+        {
+            <button type="button" @onclick="OnClose">@T("Common_Cancel")</button>
+            @if (Site.Options is { Built: true }) { <button type="button" class="primary" disabled="@(!Site.CanPreview)" @onclick="() => Site.PreviewAsync()">@T("Site_Preview")</button> }
+        }
+    </Actions>
+</Modal>
+
+@code {
+    [Parameter, EditorRequired] public ProjectRow Project { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Watch(Site);
+        await Site.LoadAsync(Project.Root);
+    }
+
+    private async Task BuildAsync() { if (await Site.BuildAsync()) await OnClose.InvokeAsync(); }
+    private async Task ConfirmAsync() { if (await Site.ConfirmAsync()) await OnClose.InvokeAsync(); }
+}

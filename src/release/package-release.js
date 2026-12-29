@@ -266,4 +266,4 @@ function compile(project, { manifest, payloads }, icon, name, { iconOptional = f
   }
 }
 
-module.exports = { assemble, compile, freeName, prepareRelease, packageRelease, proxyPayloads, collectPatch, describePatch, patchPreflight, patchRoot, generatedPath, PATCH_DIR };
+module.exports = { assemble, compile, copyIcon, freeName, prepareRelease, packageRelease, proxyPayloads, collectPatch, describePatch, patchPreflight, patchRoot, generatedPath, PATCH_DIR };

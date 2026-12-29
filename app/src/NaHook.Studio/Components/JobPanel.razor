@@ -66,6 +66,30 @@
                 </dl>
                 <div class="actions"><button type="button" @onclick="() => Desktop.Show(subs.File)">@T("Common_OpenFolder")</button></div>
             }
+            @if (job.Site is { } site)
+            {
+                <p><strong>@T("Site_Done")</strong> @T("Package_Count", Number(site.Translated), Number(site.Total))</p>
+                @if (site.Backup is { } backup) { <p>@T("Site_Backup", backup)</p> }
+                @if (site.Kept.Count > 0) { <div class="note warn"><p>@T("Site_Kept", string.Join(", ", site.Kept))</p></div> }
+                <div class="actions">
+                    <button type="button" @onclick="() => Desktop.OpenPage(site.Index)">@T("Site_Open")</button>
+                    <button type="button" @onclick="() => Desktop.Show(site.Index)">@T("Common_OpenFolder")</button>
+                </div>
+                <p class="muted">@T("Site_Next")</p>
+            }
+            @if (job.Published is { } published)
+            {
+                @if (published.Down) { <p><strong>@T("Site_Down")</strong> @T("Site_DownNote", published.Repo)</p> }
+                else
+                {
+                    <p><strong>@T(published.Live ? "Site_Live" : "Site_Building")</strong> @(published.Version is { } version ? T("Site_Version", version) : "")</p>
+                    <p class="path">@published.Url</p>
+                    <div class="actions">
+                        <button type="button" @onclick="() => Desktop.OpenWeb(new(published.Url!))">@T("Site_OpenWeb")</button>
+                        <button type="button" @onclick="() => Desktop.CopyAsync(published.Url!)">@T("Site_Copy")</button>
+                    </div>
+                }
+            }
         }
     </section>
 }
@@ -75,7 +99,7 @@
 
     [Parameter] public JobRow? Job { get; set; }
 
-    private string Name => T(Job!.Kind switch { "extract" => "Job_Extract", "package" => "Job_Package", "subs" => "Job_Subs", _ => "Job_Setup" });
+    private string Name => T(Job!.Kind switch { "extract" => "Job_Extract", "package" => "Job_Package", "subs" => "Job_Subs", "site" => "Job_Site", "site-publish" => "Job_Publish", _ => "Job_Setup" });
 
     private static string Elapsed(TimeSpan time) => time.TotalHours >= 1 ? time.ToString(@"h\:mm\:ss") : time.ToString(@"m\:ss");
     private static string Size(long bytes) => bytes < 1024 * 1024 ? Number(Math.Max(1, bytes / 1024)) + " KB" : Number(bytes / (1024 * 1024)) + " MB";

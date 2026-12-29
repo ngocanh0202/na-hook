@@ -5,7 +5,7 @@
 const { describeError, AppError } = require("./errors");
 
 /** name -> async (payload, { log, step }) => result. Task files load heavy modules only when a task needs them. */
-const TASK_FILES = ["./projects", "./jobs", "./agents", "./packaging", "./subs"];
+const TASK_FILES = ["./projects", "./jobs", "./agents", "./packaging", "./subs", "./site"];
 const TASKS = Object.assign({}, ...TASK_FILES.map(file => require(file).tasks));
 
 async function handle({ name, payload }) {

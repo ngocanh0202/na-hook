@@ -62,6 +62,7 @@ else
                         @MenuItem(menu, "Projects_ExtractAgain", Blocked(row), () => Open(Dialog.Extract, row))
                         @MenuItem(menu, "Projects_Package", Blocked(row), () => Open(Dialog.Package, row))
                         @MenuItem(menu, "Projects_Subs", Blocked(row), () => Open(Dialog.Subs, row))
+                        @MenuItem(menu, "Projects_Site", Blocked(row), () => Open(Dialog.Site, row))
                         @MenuItem(menu, "Projects_SetGame", row.Error == "PROJECT_MISSING" || Busy(row), () => Open(Dialog.SetGame, row))
                         @MenuItem(menu, "Projects_OpenEditor", row.Error is not null, () => OpenEditorAsync(row))
                         @MenuItem(menu, "Projects_Hide", Busy(row), () => Open(Dialog.Hide, row))
@@ -77,6 +78,7 @@ else
     case Dialog.Extract: <ExtractDialog Project="_row!" OnClose="Close" /> break;
     case Dialog.Package: <PackageDialog Project="_row!" OnClose="Close" /> break;
     case Dialog.Subs: <SubsDialog Project="_row!" OnClose="Close" /> break;
+    case Dialog.Site: <SiteDialog Project="_row!" OnClose="Close" /> break;
     case Dialog.SetGame: <SetGameDialog Project="_row!" OnClose="Close" /> break;
     case Dialog.Hide:
         <ConfirmDialog Title="@T("Projects_HideTitle")" Confirm="@T("Projects_Hide")" OnCancel="Close" OnConfirm="HideAsync">
@@ -86,7 +88,7 @@ else
 }
 
 @code {
-    private enum Dialog { None, Extract, Package, Subs, SetGame, Hide }
+    private enum Dialog { None, Extract, Package, Subs, Site, SetGame, Hide }
 
     private Dialog _dialog;
     private ProjectRow? _row;

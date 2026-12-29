@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{TEN}} Việt hóa</title>
+<meta name="description" content="{{MO_TA}}">
+<meta property="og:title" content="{{TEN}} Việt hóa">
+<meta property="og:description" content="{{MO_TA}}">
+<script>try{if(localStorage.getItem('giao-dien')==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<meta name="theme-color" content="{{NEN}}">
+<link rel="icon" href="{{BIEU_TUONG}}">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;700&family=Saira+Condensed:wght@600;800&display=swap">
+<link rel="stylesheet" href="style.css?v={{V}}">
+<style>:root{--red:{{MAU}};--deep:{{MAU_DAM}};--num:{{MAU_CHU}};--dark:{{NEN}}}</style>
+</head>
+<body>
+<header class="nav">
+  <a class="logo" href="#dau">{{TEN}} <b>Việt hóa</b></a>
+  <nav aria-label="Các mục">
+    <a href="#tien-do">Tiến độ</a><a href="#cai-dat">Cài đặt</a><a href="#hoi-dap">Hỏi đáp</a>
+  </nav>
+  <button class="theme" id="doi-nen" type="button" aria-label="Chuyển sang nền sáng"><svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M5 19l1.4-1.4M17.6 6.4L19 5"/></svg><svg class="moon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></svg></button>
+  <a class="btn small" href="#tai">Tải về</a>
+</header>
+
+<main>
+<section class="hero" id="dau">
+  <div class="intro">
+    <h1>Chơi {{TEN}} bằng tiếng Việt</h1>
+    <p id="tom-tat">{{MO_TA}}</p>
+    <div class="cta"><a class="btn big" href="#tai">Tải bản Việt hóa</a><a class="btn line" href="#tien-do">Xem đã dịch tới đâu</a></div>
+  </div>
+  <dl class="stats" id="so-lieu"></dl>
+</section>
+
+<section class="band" id="tien-do">
+  <div class="head"><h2>Đã dịch tới đâu?</h2><p>Phần nào chưa dịch thì trong game vẫn hiện chữ gốc. Cập nhật ngày <b id="ngay"></b>.</p></div>
+  <div class="tools">
+    <div class="tabs" role="group" aria-label="Lọc theo tình trạng" id="loc"></div>
+    <label class="find"><span>Tìm</span><input id="tim" type="search" placeholder="Tên phần bạn cần..." autocomplete="off"></label>
+  </div>
+  <div id="bang"></div>
+</section>
+
+<section class="get" id="tai">
+  <div class="band">
+    <div>
+      <h2>Tải bản Việt hóa</h2>
+      <p id="tai-mo-ta">Đang tìm bản tải mới nhất…</p>
+      <a class="btn big white" id="nut-tai" hidden>Tải về máy</a>
+      <p class="note">Bản cài có thể cũ hơn tiến độ ở trên: phần mới dịch chỉ có khi ra bản cài mới.</p>
+    </div>
+    <div class="warn" id="canh-bao"></div>
+  </div>
+</section>
+
+<section class="band" id="cai-dat">
+  <div class="head"><h2>Cách cài</h2></div>
+  <ol class="steps" id="buoc-cai"></ol>
+</section>
+
+<section class="ask" id="hoi-dap"><div class="band">
+  <div class="head"><h2>Hỏi đáp</h2></div>
+  <div class="qa" id="cau-hoi"></div>
+</div></section>
+</main>
+
+<footer><div class="band"><div id="chan-trang"></div><a href="#dau">Về đầu trang</a></div></footer>
+<noscript><p class="band">Trang cần bật JavaScript để hiện tiến độ.</p></noscript>
+<script src="config.js"></script><script src="data.js"></script><script src="app.js?v={{V}}"></script>
+</body>
+</html>

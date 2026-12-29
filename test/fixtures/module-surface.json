@@ -66,6 +66,15 @@
       "runAppServer"
     ]
   },
+  "app/site": {
+    "type": "object",
+    "keys": [
+      "publishKind",
+      "siteKind",
+      "siteMethods",
+      "tasks"
+    ]
+  },
   "app/subs": {
     "type": "object",
     "keys": [
@@ -526,6 +535,14 @@
       "setupPython"
     ]
   },
+  "games/nikke/nikke-site": {
+    "type": "object",
+    "keys": [
+      "IMAGES",
+      "layout",
+      "text"
+    ]
+  },
   "games/nikke/proxy/build": {
     "type": "object",
     "keys": [
@@ -583,6 +600,7 @@
       "assemble",
       "collectPatch",
       "compile",
+      "copyIcon",
       "describePatch",
       "freeName",
       "generatedPath",
@@ -736,6 +754,66 @@
       "buildProxy",
       "generate",
       "msvcEnv"
+    ]
+  },
+  "site/build": {
+    "type": "object",
+    "keys": [
+      "STATE",
+      "buildSite",
+      "readState",
+      "siteDir",
+      "siteFiles",
+      "writeState"
+    ]
+  },
+  "site/content": {
+    "type": "object",
+    "keys": [
+      "colors",
+      "defaults",
+      "readConfig",
+      "writeConfig"
+    ]
+  },
+  "site/github": {
+    "type": "object",
+    "keys": [
+      "SiteError",
+      "connect",
+      "run"
+    ]
+  },
+  "site/images": {
+    "type": "object",
+    "keys": [
+      "FOLDER",
+      "findImages",
+      "importImage"
+    ]
+  },
+  "site/layouts": {
+    "type": "object",
+    "keys": [
+      "GROUPS",
+      "layoutFor"
+    ]
+  },
+  "site/progress": {
+    "type": "object",
+    "keys": [
+      "hasText",
+      "summarize"
+    ]
+  },
+  "site/publish": {
+    "type": "object",
+    "keys": [
+      "SiteError",
+      "planPublish",
+      "planUnpublish",
+      "publish",
+      "unpublish"
     ]
   },
   "translation/hy-mt": {

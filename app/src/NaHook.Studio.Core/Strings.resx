@@ -705,4 +705,172 @@
   <data name="Subs_NoVersion" xml:space="preserve">
     <value>File chưa ghi phiên bản game. Nên xuất lại và điền phiên bản trước khi chia sẻ.</value>
   </data>
+  <data name="Error_GITHUB_TOOLS_MISSING" xml:space="preserve">
+    <value>Máy chưa có Git hoặc GitHub CLI. Cài từ git-scm.com và cli.github.com, mở lại app rồi thử lại.</value>
+  </data>
+  <data name="Error_GITHUB_SIGN_IN" xml:space="preserve">
+    <value>Máy chưa đăng nhập GitHub. Mở cửa sổ lệnh, chạy “gh auth login”, làm theo hướng dẫn rồi thử lại.</value>
+  </data>
+  <data name="Error_GITHUB_FAILED" xml:space="preserve">
+    <value>GitHub không nhận yêu cầu này. Kiểm tra mạng rồi làm lại; những bước đã xong sẽ được bỏ qua.</value>
+  </data>
+  <data name="Error_SITE_REPO_TAKEN" xml:space="preserve">
+    <value>Tên repo này đã có trên GitHub và không phải do project này đăng. Hãy đặt tên khác, hoặc chọn “Dùng repo đã có”.</value>
+  </data>
+  <data name="Error_SITE_REPO_CONFLICT" xml:space="preserve">
+    <value>Trang này đã gắn với một repo khác. Hãy để trống ô tên repo.</value>
+  </data>
+  <data name="Error_SITE_HISTORY" xml:space="preserve">
+    <value>Trên GitHub có thay đổi mà máy này chưa có. Hãy tải thay đổi đó về thư mục website rồi thử lại.</value>
+  </data>
+  <data name="Error_SITE_PLAN_CHANGED" xml:space="preserve">
+    <value>Nội dung đã khác lúc bạn xem trước. Hãy xem trước lại.</value>
+  </data>
+  <data name="Error_SITE_VERSION_TAKEN" xml:space="preserve">
+    <value>Phiên bản này đã đăng rồi. Hãy điền số lớn hơn.</value>
+  </data>
+  <data name="Error_SITE_NOT_PUBLISHED" xml:space="preserve">
+    <value>Project này chưa có trang nào đang đăng.</value>
+  </data>
+  <data name="Error_SITE_CONFIG" xml:space="preserve">
+    <value>Không đọc được file website\config.js. Mở Chi tiết để xem chỗ sai.</value>
+  </data>
+  <data name="Error_SITE_NO_TEXT" xml:space="preserve">
+    <value>Project chưa có chữ của game. Hãy lấy chữ trước.</value>
+  </data>
+  <data name="Error_INSTALLER_MISSING" xml:space="preserve">
+    <value>Không tìm thấy bộ cài.</value>
+  </data>
+  <data name="Error_INSTALLER_TOO_LARGE" xml:space="preserve">
+    <value>Bộ cài từ 2 GB trở lên, vượt giới hạn của GitHub.</value>
+  </data>
+  <data name="Step_site" xml:space="preserve">
+    <value>Đang tạo trang</value>
+  </data>
+  <data name="Step_site_repo" xml:space="preserve">
+    <value>Đang chuẩn bị repo trên GitHub</value>
+  </data>
+  <data name="Step_site_site" xml:space="preserve">
+    <value>Đang gửi trang</value>
+  </data>
+  <data name="Step_site_installer" xml:space="preserve">
+    <value>Đang gửi bộ cài, có thể mất nhiều phút</value>
+  </data>
+  <data name="Step_site_pages" xml:space="preserve">
+    <value>Đang bật trang</value>
+  </data>
+  <data name="Step_site_check" xml:space="preserve">
+    <value>Đang chờ GitHub dựng trang</value>
+  </data>
+  <data name="Step_unpublish" xml:space="preserve">
+    <value>Đang gỡ trang xuống</value>
+  </data>
+  <data name="Projects_Site" xml:space="preserve">
+    <value>Trang web cho người chơi</value>
+  </data>
+  <data name="Job_Site" xml:space="preserve">
+    <value>Tạo trang web</value>
+  </data>
+  <data name="Job_Publish" xml:space="preserve">
+    <value>Đăng lên GitHub</value>
+  </data>
+  <data name="Site_Title" xml:space="preserve">
+    <value>Trang web: {0}</value>
+  </data>
+  <data name="Site_Intro" xml:space="preserve">
+    <value>Trang cho người chơi xem đã dịch tới đâu và tải bộ cài. Tạo trang chỉ ghi vào thư mục project, chưa đăng gì lên mạng.</value>
+  </data>
+  <data name="Site_Foreign" xml:space="preserve">
+    <value>Thư mục website đang có trang không do app tạo. Nếu tiếp tục, app chép trang cũ sang một thư mục dự phòng rồi thay bằng mẫu mới.</value>
+  </data>
+  <data name="Site_Adopt" xml:space="preserve">
+    <value>Tôi đồng ý thay trang cũ</value>
+  </data>
+  <data name="Site_Build" xml:space="preserve">
+    <value>Tạo trang</value>
+  </data>
+  <data name="Site_Update" xml:space="preserve">
+    <value>Cập nhật trang</value>
+  </data>
+  <data name="Site_Open" xml:space="preserve">
+    <value>Xem trang</value>
+  </data>
+  <data name="Site_OpenWeb" xml:space="preserve">
+    <value>Mở trang</value>
+  </data>
+  <data name="Site_Copy" xml:space="preserve">
+    <value>Chép địa chỉ</value>
+  </data>
+  <data name="Site_Published" xml:space="preserve">
+    <value>Đang đăng tại {0}</value>
+  </data>
+  <data name="Site_PublishTitle" xml:space="preserve">
+    <value>Đăng lên GitHub</value>
+  </data>
+  <data name="Site_PublishIntro" xml:space="preserve">
+    <value>Dùng tài khoản GitHub đã đăng nhập trên máy. App cho xem trước mọi thứ sẽ công khai, bạn đồng ý thì mới đăng.</value>
+  </data>
+  <data name="Site_Repo" xml:space="preserve">
+    <value>Tên repo</value>
+  </data>
+  <data name="Site_RepoHelp" xml:space="preserve">
+    <value>Để trống thì app tự đặt theo tên game, hoặc dùng repo đã đăng lần trước.</value>
+  </data>
+  <data name="Site_VersionLabel" xml:space="preserve">
+    <value>Phiên bản bản dịch</value>
+  </data>
+  <data name="Site_VersionHelp" xml:space="preserve">
+    <value>Dạng 0.2.0. Để trống thì app tự tăng.</value>
+  </data>
+  <data name="Site_Installer" xml:space="preserve">
+    <value>Đăng kèm bộ cài mới nhất</value>
+  </data>
+  <data name="Site_UseExisting" xml:space="preserve">
+    <value>Dùng repo đã có, dù project này chưa từng đăng lên đó</value>
+  </data>
+  <data name="Site_Preview" xml:space="preserve">
+    <value>Xem trước khi đăng</value>
+  </data>
+  <data name="Site_Checking" xml:space="preserve">
+    <value>Đang kiểm tra, bộ cài lớn thì lâu hơn</value>
+  </data>
+  <data name="Site_Confirm" xml:space="preserve">
+    <value>Đăng công khai</value>
+  </data>
+  <data name="Site_Back" xml:space="preserve">
+    <value>Quay lại</value>
+  </data>
+  <data name="Site_TakeDown" xml:space="preserve">
+    <value>Gỡ trang xuống</value>
+  </data>
+  <data name="Site_TakeDownConfirm" xml:space="preserve">
+    <value>Gỡ xuống</value>
+  </data>
+  <data name="Site_Done" xml:space="preserve">
+    <value>Đã tạo trang.</value>
+  </data>
+  <data name="Site_Backup" xml:space="preserve">
+    <value>Trang cũ đã chép sang {0}.</value>
+  </data>
+  <data name="Site_Kept" xml:space="preserve">
+    <value>Bạn đã sửa các file này nên app giữ nguyên, không thay mẫu mới: {0}</value>
+  </data>
+  <data name="Site_Next" xml:space="preserve">
+    <value>Muốn đổi chữ, màu hay ảnh thì sửa website\config.js hoặc nhờ AI. Muốn đăng thì mở lại “Trang web cho người chơi”.</value>
+  </data>
+  <data name="Site_Live" xml:space="preserve">
+    <value>Đã đăng, trang mở được.</value>
+  </data>
+  <data name="Site_Building" xml:space="preserve">
+    <value>Đã đăng. GitHub còn đang dựng trang, hãy mở lại sau vài phút.</value>
+  </data>
+  <data name="Site_Version" xml:space="preserve">
+    <value>Bản cài {0}.</value>
+  </data>
+  <data name="Site_Down" xml:space="preserve">
+    <value>Đã gỡ xuống.</value>
+  </data>
+  <data name="Site_DownNote" xml:space="preserve">
+    <value>Repo {0} giờ là riêng tư. Đăng lại lúc nào cũng được.</value>
+  </data>
 </root>

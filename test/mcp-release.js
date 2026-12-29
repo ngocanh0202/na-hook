@@ -45,7 +45,7 @@ async function main() {
   try {
     await call("initialize", { protocolVersion: "2025-06-18" });
     const listing = (await call("tools/list", {})).result.tools.map(item => item.name);
-    for (const name of ["release_prepare", "patch_preflight", "patch_build", "proxy_template", "proxy_build", "proxy_evidence", "proxy_verify", "release_package", "subs_export"]) assert.ok(listing.includes(name), name);
+    for (const name of ["release_prepare", "patch_preflight", "patch_build", "proxy_template", "proxy_build", "proxy_evidence", "proxy_verify", "release_package", "subs_export", "site_build", "site_images", "site_publish", "site_unpublish"]) assert.ok(listing.includes(name), name);
     const init = (await call("initialize", { protocolVersion: "2025-06-18" })).result;
     assert.match(init.instructions, /\d\) Installer for players/);
     assert.match(init.instructions, /project_init/);

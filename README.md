@@ -369,6 +369,28 @@ na-hook subs export --project "D:\Viet-hoa\GameX" --approved-only   # chỉ câu
 - Một câu gốc có nhiều bản dịch thì chỉ giữ một: câu đã duyệt, rồi câu gặp nhiều nhất.
 - Phiên bản game được đọc tự động với đa số game Unity (gồm NIKKE). Không đọc được thì na-hook cảnh báo; điền bằng `--game-version 1.2.3`. Tên game đổi bằng `--title`.
 
+### Trang web cho người chơi, đăng lên GitHub
+
+Từ một project đang dịch, na-hook tạo trang web tiếng Việt cho người chơi: đã dịch tới đâu, tải ở đâu, cài thế nào. Trang và bộ cài đăng được lên GitHub, mỗi game một repo và một địa chỉ.
+
+```powershell
+na-hook site build   --project "D:\Viet-hoa\GameX"    # tạo hoặc cập nhật trang trong thư mục website, chưa đăng gì
+na-hook site images  --project "D:\Viet-hoa\GameX"    # tìm ảnh trong game, chép vào website-images để chọn
+na-hook site publish --project "D:\Viet-hoa\GameX"    # xem trước những gì sẽ công khai, kèm mã xác nhận
+na-hook site publish --project "D:\Viet-hoa\GameX" --confirm <mã>   # đồng ý và đăng
+na-hook site unpublish --project "D:\Viet-hoa\GameX"  # gỡ xuống: cũng xem trước rồi mới xác nhận
+```
+
+Agent dùng `site_build`, `site_images`, `site_publish`, `site_unpublish`; trong na-hook Studio là menu **⋯ → Trang web cho người chơi**.
+
+- **Cần có để đăng:** [Git](https://git-scm.com) và [GitHub CLI](https://cli.github.com) đã đăng nhập bằng `gh auth login`. na-hook không đọc hay lưu mật khẩu, token.
+- **Sửa trang:** chữ, màu, cảnh báo, hỏi đáp nằm trong `website/config.js`; na-hook không ghi đè file này. File mẫu nào bạn đã sửa thì được giữ nguyên. Đổi ảnh: `site build --image bia=website-images/<ảnh>`; chỗ đặt ảnh là `bia`, `canh-bao`, `bieu-tuong` hoặc tên mục.
+- **Chia nhóm tiến độ:** có sẵn cho NIKKE, RPG Maker, Ren'Py; game khác chia theo file. Muốn chia lại thì đặt `website.groups.json` trong project.
+- **Bộ cài:** lấy file mới nhất trong `release/`, bỏ qua bản thử. Bản đăng trùng thì bỏ qua, bản cũ được giữ. Tùy chọn: `--version 0.2.0`, `--installer <file>`, `--no-installer`, `--repo <tên>`. GitHub nhận file dưới 2 GB.
+- **Đứt mạng giữa chừng:** xem trước rồi xác nhận lại, các bước đã xong được bỏ qua.
+- **Đã có trang tự làm:** `site build --adopt` chép trang cũ sang `website-backup-<ngày>` rồi thay bằng mẫu mới, giữ lịch sử git và ảnh.
+- **Bản quyền:** bản dịch và hình của game thuộc chủ sở hữu game. Họ có thể yêu cầu gỡ dù bạn làm miễn phí.
+
 ---
 
 ## Dùng CLI không cần agent
@@ -897,6 +919,10 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 | `release_prepare` {font?, icon?, require_approved?, package_installer?} | Luồng bản vá bằng file sau khi dịch: dựng lại bản vá, chạy preflight, và (với `package_installer:true`) tạo bộ cài Windows; trả `installer_path` |
 | `patch_build` {font?, require_approved?} | Dựng `release/patch` từ bản dịch (bỏ dòng Cần sửa; `require_approved` chỉ lấy dòng Đã duyệt): JSON RPG Maker (+ font), `zz_na_hook_vi.rpy` Ren'Py (+ font), `~mods/zz_na-hook_P.pak` Unreal. Dòng sai placeholder bị bỏ (giữ chữ gốc) thay vì làm hỏng cả build; `by_source` liệt kê theo từng file id các dòng bị giữ lại và lý do, `rollback` nói cách hoàn tác |
 | `subs_export` {out_file?, approved_only?, title?, game_version?} | Xuất bản dịch thành file phụ đề cho ScreenTrans, không đụng tới file game |
+| `site_build` {adopt?, images?} | Tạo hoặc cập nhật trang web tiến độ trong `website/`, chưa đăng gì |
+| `site_images` | Tìm ảnh bìa và biểu tượng trong file game |
+| `site_publish` {confirm?, repo?, version?, installer?, no_installer?, use_existing?} | Xem trước rồi đăng trang và bộ cài lên GitHub; chỉ đăng khi có mã xác nhận |
+| `site_unpublish` {confirm?} | Xem trước rồi gỡ trang và bộ cài xuống |
 | `patch_preflight` {proxy?, observed?} | Kiểm tra đường dẫn bản vá và hash tệp gốc; ghi điều người thử thấy trên bản sao game để đánh dấu bản vá này đã kiểm chứng |
 | `proxy_template` {dll?} | Tạo `adapter/`: runtime na-hook dạng DLL proxy (mặc định version.dll) chuyển tiếp mọi export về System32 |
 | `proxy_build` {recipe} | Biên dịch adapter (native: Visual Studio C++; managed: csc) |
@@ -1019,6 +1045,11 @@ src/release/              # đóng gói bản Việt hóa
   proxy-template.js, release.js, release-route.js  # mẫu DLL proxy (adapter/), bằng chứng thử nghiệm, xác minh DLL + phiên bản game
   subs-export.js, subs-text.js  # file phụ đề cho ScreenTrans: chọn dòng, bỏ markup, tên + phiên bản game
   game-installer.js       # bộ cài thử nghiệm có thể gỡ cho game
+src/site/                 # trang web cho người chơi
+  progress.js, layouts.js # đếm tiến độ, chia nhóm theo loại game (NIKKE: src/games/nikke/nikke-site.js)
+  content.js, build.js, template/  # chữ mặc định + config.js, dựng trang, file mẫu
+  images.js, images.ps1   # tìm và thu nhỏ ảnh trong game (.rpa, Unity: src/py/site_images.py)
+  github.js, publish.js   # gọi git/gh, xem trước, đăng, gỡ
 src/translation/machine-translation.js  # dịch máy offline (Hy-MT)
 src/translation/hy-mt.js       # client server Hy-MT cục bộ
 src/translation/mt-setup.js    # cài Ollama + model Hy-MT

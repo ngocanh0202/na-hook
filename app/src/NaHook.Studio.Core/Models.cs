@@ -29,6 +29,10 @@ public sealed record SubsOptions(string Title, string? Version);
 public sealed record SubsResult(
     string File, long SizeBytes, long Entries, long Untranslated, IReadOnlyDictionary<string, long> Held,
     long SeveralTranslations, long ParagraphMismatch, string? Version);
+public sealed record SiteOptions(bool Built, bool Foreign, string Index, string? Url, string? Repo);
+public sealed record SiteResult(string Index, string? Backup, IReadOnlyList<string> Kept, long Total, long Translated, IReadOnlyList<string> Notes);
+public sealed record SitePlan(string Code, string Preview, bool NothingToDo, string Repo);
+public sealed record PublishResult(string Repo, string? Url, bool Live, string? Version, bool Down);
 public sealed record PackageOptions(bool Supported, string? Reason, bool ApprovedOnly, string? Risk, string? Exe, IReadOnlyList<string> ExeCandidates);
 
 public sealed record AgentItem(
