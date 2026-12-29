@@ -48,8 +48,10 @@ function backUp(project, dir, now) {
   let name = base;
   for (let n = 2; fs.existsSync(path.join(project.root, name)); n++) name = base + "-" + n;
   const target = resolveWithin(project.root, name);
-  fs.cpSync(dir, target, { recursive: true, filter: file => path.relative(dir, file).split(path.sep)[0] !== ".git" });
-  for (const entry of fs.readdirSync(dir)) if (entry !== ".git" && entry !== IMAGES) fs.rmSync(path.join(dir, entry), { recursive: true });
+  const entries = fs.readdirSync(dir).filter(entry => entry !== ".git");
+  fs.mkdirSync(target);
+  for (const entry of entries) fs.cpSync(path.join(dir, entry), path.join(target, entry), { recursive: true });
+  for (const entry of entries) if (entry !== IMAGES) fs.rmSync(path.join(dir, entry), { recursive: true });
   return name;
 }
 
