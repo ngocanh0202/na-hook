@@ -7,12 +7,14 @@ const path = require("node:path");
 const { batchProjectTranslations, applyProjectTranslations, readTranslations } = require("../core/project-translation");
 const { projectProgress, projectFacts, progressStamp } = require("../core/project-registry");
 const { readGuide, writeGuide } = require("../core/translation-guide");
+const { readAgents } = require("../core/agents-file");
 const { TranslateModule } = require("../core/translate");
 const { resolveWithin } = require("../core/project");
 
 const EDIT_LOG = "remote-edits.jsonl";
 const LOCK_WAIT = 5000;
 const MAX_MESSAGES = 50;
+const MAX_AGENTS = 64 * 1024;
 const progressCache = new Map();   // root -> { stamp, value }
 
 class Refusal extends Error {
@@ -62,6 +64,13 @@ const OPERATIONS = {
     const result = await whenUnlocked(() => { changes = []; return applyProjectTranslations(project, { entries: named, glossary, revision }, { onChange: change => changes.push(change) }); }, lockWait);
     log(project, who, changes);
     return result;
+  } },
+  // AGENTS.md: the rules, and what the agents before this one left to know. Read only.
+  "agents.read": { params: [], run(project) {
+    const text = readAgents(project);
+    if (text === null) return { content: null };
+    const content = withoutFolders(text, project);
+    return content.length > MAX_AGENTS ? { content: content.slice(0, MAX_AGENTS), truncated: true } : { content };
   } },
   "guide.read": { params: [], run: project => withoutPath(readGuide(project)) },
   "guide.write": { params: ["content", "expected_hash"], write: true, async run(project, params, { who, lockWait }) {

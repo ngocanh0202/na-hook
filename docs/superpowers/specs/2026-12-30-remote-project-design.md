@@ -131,7 +131,7 @@ App (tiến độ) ─────────┘                   └─ chỉ
 - Khi đi qua ngrok, gửi kèm header bỏ qua trang cảnh báo của gói miễn phí.
 
 ### AI trên máy khách
-- `project_list` liệt kê cả project từ xa, với `project_dir` dạng `remote:<mã>`. `project_init {project_dir}` mở nó và trả về hướng dẫn dịch, vì AI không đọc được `AGENTS.md` trên máy chủ.
+- `project_list` liệt kê cả project từ xa, với `project_dir` dạng `remote:<mã>`. `project_init {project_dir}` mở nó và trả về hướng dẫn dịch cùng nội dung `AGENTS.md` (chỉ đọc, từ 0.21.1), vì AI không mở được file trên máy chủ. Trước khi dừng, AI đưa người dùng ghi chú để thêm vào mục bàn giao ở máy chủ.
 - Dùng được: `project_list`, `project_init`, `project_status`, `translation_batch`, `translation_apply`, `translation_guide`, `validate_translations`, `translation_editor`.
 - Tool khác trả lỗi nói rõ việc đó phải làm ở máy chủ. AI vẫn không được tự duyệt câu.
 

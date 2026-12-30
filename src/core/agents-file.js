@@ -48,4 +48,7 @@ function ensureAgents(project, { game } = {}) {
   });
 }
 
-module.exports = { AGENTS_FILE, CLAUDE_FILE, agentsBlock, ensureAgents };
+/** The whole file, or null when the project has none. */
+const readAgents = project => read(resolveWithin(project.root, AGENTS_FILE))?.replace(/^\uFEFF/, "") ?? null;
+
+module.exports = { AGENTS_FILE, CLAUDE_FILE, agentsBlock, ensureAgents, readAgents };

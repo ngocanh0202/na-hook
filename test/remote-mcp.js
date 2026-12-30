@@ -8,6 +8,7 @@ const { temp, clean } = makeHome("na-hook-remote-mcp-");
 const { shareProject } = require("../src/remote/share");
 const store = require("../src/remote/store");
 const { openRemote, startRemoteEditor } = require("../src/remote/project");
+const { runOperation } = require("../src/remote/operations");
 const { initProject } = require("../src/core/project");
 const { mergeSourceEntries, readTranslations } = require("../src/core/project-translation");
 
@@ -18,6 +19,8 @@ const project = make("Shared"), local = make("Local");
 const rows = () => readTranslations(path.join(project.root, "translations.json")).strings;
 
 (async () => {
+  const notes = "## Tiến độ và bàn giao\n- Seven Arbiters = Thất Phán Quan\n";
+  fs.writeFileSync(path.join(project.root, "AGENTS.md"), notes + "- Thư mục: " + project.root + "\n");
   let share = await shareProject(project, { mode: "wifi", interfaces: { lan: [{ family: "IPv4", address: "127.0.0.1" }] } });
   const { id } = await store.addRemote(share.code, "Lan"), dir = "remote:" + id;
 
@@ -34,6 +37,8 @@ const rows = () => readTranslations(path.join(project.root, "translations.json")
       const opened = await tool("project_init", { project_dir: dir });
       assert.equal(opened.data.progress.total, 1, opened.text);
       assert(opened.data.guide.content.length > 0);
+      assert.equal(opened.data.agents_md, notes + "- Thư mục: …\n");
+      assert.match(opened.data.next, /agents_md is the project's AGENTS\.md/);
       const batch = (await tool("translation_batch", { limit: 5 })).data;
       assert.equal(batch.items[0].key, "Hello from Shared");
       const entry = { id: batch.items[0].id, value: "Xin chào" };
@@ -57,6 +62,20 @@ const rows = () => readTranslations(path.join(project.root, "translations.json")
       assert.equal((await tool("translation_batch", {})).data.items[0].key, "Hello from Local");
       assert.equal((await tool("project_init", { project_dir: "remote:0000000000000000" })).isError, true);
     } finally { child.kill(); }
+  });
+
+  await test("without AGENTS.md, or with an older na-hook on the other side, the project still opens", async () => {
+    const { remoteTool } = require("../src/remote/mcp"), file = path.join(project.root, "AGENTS.md");
+    const open = async () => (await remoteTool({}, "project_init", { project_dir: dir })).data;
+    fs.unlinkSync(file);
+    assert.deepEqual([(await open()).agents_md, /could not be read/.test((await open()).next)], [null, true]);
+    fs.writeFileSync(file, "x".repeat(70000));
+    assert.deepEqual([(await open()).agents_md.length, (await open()).agents_md_truncated], [65536, true]);
+    const { RemoteClient } = require("../src/remote/client"), call = RemoteClient.prototype.call;
+    // What a version without this request answers.
+    const { error } = await runOperation(project, "agents.unknown", {}, {});
+    RemoteClient.prototype.call = function (op, params) { return op === "agents.read" ? Promise.reject(Object.assign(new Error(error.message), { code: error.code, remote: true })) : call.call(this, op, params); };
+    try { const old = await open(); assert.deepEqual([old.agents_md, old.progress.total], [null, 1]); } finally { RemoteClient.prototype.call = call; }
   });
 
   await test("the editor reads and saves on the other computer, and never claims a save that failed", async () => {

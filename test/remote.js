@@ -97,7 +97,7 @@ async function between(port, change) {
     for (const [op, params] of [["package", {}], ["constructor", {}], ["batch", { file: "C:/Windows/win.ini" }], ["apply", { file: "x.json", entries: [] }], ["progress", { root: "C:/" }], ["batch", []]]) {
       await assert.rejects(client.call(op, params), code("REMOTE_BAD_REQUEST"));
     }
-    const answers = JSON.stringify([await client.describe(), await client.call("batch", { only: "all" }), await client.call("guide.read"), await client.call("validate"), await client.call("progress")]);
+    const answers = JSON.stringify([await client.describe(), await client.call("agents.read"), await client.call("batch", { only: "all" }), await client.call("guide.read"), await client.call("validate"), await client.call("progress")]);
     const folder = path.basename(temp);
     assert(!answers.includes(folder), answers);
     fs.renameSync(file, file + ".gone"); fs.mkdirSync(file);

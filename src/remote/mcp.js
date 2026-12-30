@@ -4,8 +4,11 @@
 const { isRemote, openRemote, startRemoteEditor, PREFIX } = require("./project");
 const { listRemotes } = require("./store");
 
-const NEXT = "Translate with translation_batch and translation_apply, following the guide above. The files are on the other computer: there is no AGENTS.md or project folder to read here. " +
+const NEXT = "Translate with translation_batch and translation_apply, following the guide above. The files are on the other computer: there is no project folder to open here. " +
   "Extracting, installing into the game, packaging and publishing are done there.";
+const AGENTS = " agents_md is the project's AGENTS.md: read it first, above all its hand-over section (what the user decided, who works on what, what comes next); call project_init again to reread it. " +
+  "It cannot be changed from here: before stopping, give the user a short hand-over note to add to it on the other computer.";
+const NO_AGENTS = " AGENTS.md, with the hand-over notes, could not be read: na-hook on the other computer is older or the project has none. Ask the user what was decided and which part to work on.";
 const HERE = new Set(["mt_setup"]);   // about this computer, not about a project
 
 const remoteProjects = () => listRemotes().map(item => ({ project_dir: PREFIX + item.id, game: item.game, name: item.name, on_computer: item.machine }));
@@ -41,6 +44,15 @@ const TOOLS = {
   validate_translations: remote => remote.client.call("validate"),
 };
 
+/** AGENTS.md of the project, or null; na-hook before 0.21.1 does not know this request. */
+async function readAgents(remote) {
+  try { return await remote.client.call("agents.read"); }
+  catch (error) {
+    if (error.code === "REMOTE_BAD_REQUEST") return { content: null };
+    throw error;
+  }
+}
+
 async function closeEditor(app) {
   const running = app.editor;
   app.editor = null;
@@ -54,10 +66,11 @@ async function remoteTool(app, name, args) {
     if (!isRemote(args.project_dir)) { app.remote = null; return null; }
     if (args.game_dir) throw new Error("a project of another computer has no game_dir here: pass project_dir only");
     const remote = openRemote(args.project_dir);
-    const [progress, guide] = [await remote.client.call("progress"), await remote.client.call("guide.read")];
+    const progress = await remote.client.call("progress"), guide = await remote.client.call("guide.read"), agents = await readAgents(remote);
     if (app.editor) await closeEditor(app);
     app.remote = remote;
-    return { ok: true, data: { project_dir: remote.dir, name: remote.name, game: remote.game, on_computer: remote.machine, progress, guide, next: NEXT } };
+    return { ok: true, data: { project_dir: remote.dir, name: remote.name, game: remote.game, on_computer: remote.machine, progress, guide, agents_md: agents.content,
+      ...(agents.truncated ? { agents_md_truncated: true } : {}), next: NEXT + (agents.content === null ? NO_AGENTS : AGENTS) } };
   }
   const remote = app.remote;
   if (!remote || name === "project_list" || HERE.has(name)) return null;

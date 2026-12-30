@@ -189,7 +189,8 @@
       "AGENTS_FILE",
       "CLAUDE_FILE",
       "agentsBlock",
-      "ensureAgents"
+      "ensureAgents",
+      "readAgents"
     ]
   },
   "core/detect": {
