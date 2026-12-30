@@ -1,0 +1,14 @@
+<Modal Title="@T("Leave_Title")" OnClose="OnStay">
+    <ChildContent><p>@T("Leave_Text")</p></ChildContent>
+    <Actions>
+        <button type="button" @onclick="OnStay">@T("Close_Stay")</button>
+        <button type="button" @onclick="OnDrop">@T("Leave_Drop")</button>
+        <button type="button" class="primary" @onclick="OnSave">@T("Rows_Save")</button>
+    </Actions>
+</Modal>
+
+@code {
+    [Parameter] public EventCallback OnStay { get; set; }
+    [Parameter] public EventCallback OnDrop { get; set; }
+    [Parameter] public EventCallback OnSave { get; set; }
+}

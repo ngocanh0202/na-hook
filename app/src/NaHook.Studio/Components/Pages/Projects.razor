@@ -4,6 +4,7 @@
 @inject JobsViewModel Jobs
 @inject ShareViewModel Share
 @inject RemotesViewModel Remotes
+@inject TranslationsViewModel Rows
 @inject Desktop Desktop
 @inject NavigationManager Navigation
 
@@ -58,7 +59,7 @@ else
                 <JobPanel Job="Jobs.For(row.Root)" />
                 <div class="actions">
                     @if (row.Error == "GAME_MISSING") { <button type="button" class="primary" @onclick="() => Open(Dialog.SetGame, row)">@T("Projects_SetGame")</button> }
-                    <button type="button" disabled="@(row.Error is not null)" @onclick="() => OpenEditorAsync(row)">@T("Projects_OpenTranslation")</button>
+                    <button type="button" disabled="@(row.Error is not null)" @onclick="() => OpenRows(row)">@T("Projects_OpenTranslation")</button>
                     <button type="button" disabled="@(row.Error == "PROJECT_MISSING")" @onclick="() => GiveAsync(row)">@T("Projects_GiveToAi")</button>
                     <button type="button" class="more" popovertarget="@menu" aria-label="@T("Projects_More", row.Name)">⋯</button>
                     <div popover id="@menu" class="menu">
@@ -164,7 +165,7 @@ else
         Close();
         // A project that is no longer in sight must not stay open to others.
         if (Share.For(root) is not null) await Share.StopAsync(root);
-        await Model.HideAsync(root);
+        if (await Model.HideAsync(root) && Rows.Root == root && !Rows.Dirty) Rows.Close();
     }
 
     private async Task AddAsync()
@@ -178,6 +179,13 @@ else
     {
         await Desktop.CopyAsync(AgentPrompt.For(row.Root));
         _notice = T("Projects_GiveToAiDone");
+    }
+
+    /// <summary>The page shows the opening, and asks first when another project has text that is not saved.</summary>
+    private void OpenRows(ProjectRow row)
+    {
+        _ = Rows.OpenAsync(row.Root);
+        Navigation.NavigateTo("translations");
     }
 
     private async Task OpenEditorAsync(ProjectRow row)

@@ -1,0 +1,134 @@
+@page "/translations"
+@inherits LiveComponent
+@inject TranslationsViewModel Rows
+@inject ProjectsViewModel Projects
+@inject IJSRuntime JS
+
+<div class="rows-page">
+    <header class="page">
+        <h1>@T("Nav_Translations")</h1>
+        <div class="actions">
+            <select @key="_picks" class="pick" aria-label="@T("Rows_Project")" value="@Rows.Root" @onchange="PickAsync">
+                <option value="">@T("Rows_PickProject")</option>
+                @foreach (var project in Projects.Items.Where(row => row.Error is null)) { <option value="@project.Root">@project.Name</option> }
+            </select>
+            <button type="button" disabled="@(Rows.Root is null)" @onclick="() => _guide = true">@T("Guide_Title")</button>
+        </div>
+    </header>
+
+    <ErrorNote Problem="Rows.Problem ?? Projects.Problem" />
+    @if (Rows.Problem is not null && Rows.Root is not null) { <div class="actions"><button type="button" @onclick="Rows.RefreshAsync">@T("Common_Retry")</button></div> }
+
+    @if (Rows.Root is null) { <p class="empty">@T("Rows_Start")</p> }
+    else
+    {
+        <div class="filters">
+            <select aria-label="@T("Rows_Filter")" value="@Rows.Filter" @onchange="@(e => Rows.SetFilterAsync((string)e.Value!))">
+                @foreach (var filter in TranslationsViewModel.Filters) { <option value="@filter">@T("Filter_" + filter)</option> }
+            </select>
+            <select aria-label="@T("Rows_File")" value="@Rows.Source" @onchange="@(e => Rows.SetSourceAsync((string)e.Value!))">
+                <option value="">@T("Rows_AllFiles")</option>
+                @foreach (var source in Rows.Sources) { <option value="@source.Path">@source.Path[(source.Path.LastIndexOf('/') + 1)..] (@Number(source.Count))</option> }
+            </select>
+            <input type="search" aria-label="@T("Rows_Locator")" placeholder="@T("Rows_Locator")" value="@Rows.Locator" @oninput="@(e => Rows.SetLocatorAsync((string?)e.Value ?? string.Empty))" />
+            <input type="search" id="rows-search" aria-label="@T("Rows_Search")" placeholder="@T("Rows_Search")" value="@Rows.Query" @oninput="@(e => Rows.SetQueryAsync((string?)e.Value ?? string.Empty))" />
+        </div>
+
+        <div class="line rows-bar">
+            @if (Rows.CheckedCount > 0)
+            {
+                <span>@T("Rows_Checked", Rows.CheckedCount)</span>
+                <button type="button" disabled="@Rows.Saving" @onclick="@(() => Rows.ReviewCheckedAsync("approved"))">@T("Rows_Approve")</button>
+                <button type="button" disabled="@Rows.Saving" @onclick="@(() => Rows.ReviewCheckedAsync("changes_requested"))">@T("Rows_RequestChanges")</button>
+            }
+            else if (Rows.Page is { } counted) { <span class="muted">@T("Rows_Matched", Number(counted.Matched), Number(counted.Total))</span> }
+            <span class="grow notice" role="status">@(Rows.Done is { } done ? T(done.Key, done.Args) : "")</span>
+            @if (Rows.Loading) { <span class="muted" role="status"><span class="spinner" aria-hidden="true"></span> @T(Rows.Page is null ? "Rows_Opening" : "Rows_Updating")</span> }
+            <button type="button" aria-label="@T("Rows_PrevPage")" disabled="@(Rows.PageNumber <= 1)" @onclick="() => Rows.GoAsync(Rows.PageNumber - 1)">‹</button>
+            <span class="count">@T("Rows_Page") <input @key="_picks" class="page-number" type="number" min="1" max="@Rows.PageCount" aria-label="@T("Rows_Page")" value="@Rows.PageNumber" @onchange="JumpAsync" /> / @Number(Rows.PageCount)</span>
+            <button type="button" aria-label="@T("Rows_NextPage")" disabled="@(Rows.PageNumber >= Rows.PageCount)" @onclick="() => Rows.GoAsync(Rows.PageNumber + 1)">›</button>
+        </div>
+
+        <div class="rows-list">
+            @if (Rows.Page is { } page)
+            {
+                @if (page.Items.Count == 0) { <p class="empty">@T(page.Total == 0 ? "Rows_NoText" : "Rows_NoMatch")</p> }
+                else
+                {
+                    <table>
+                        <thead><tr>
+                            <th><input type="checkbox" aria-label="@T("Rows_CheckAll")" checked="@Rows.AllChecked" @onchange="e => Rows.CheckAll(e.Value is true)" /></th>
+                            <th>@T("Rows_Source")</th><th>@T("Rows_Target")</th><th>@T("Rows_State")</th>
+                        </tr></thead>
+                        <tbody>
+                            @foreach (var row in page.Items)
+                            {
+                                var state = RowText.State(row);
+                                <tr @key="row.Id" class="@(row.Id == Rows.Current?.Item.Id ? "open" : null)" @onclick="() => Rows.SelectAsync(row.Id)">
+                                    <td @onclick:stopPropagation><input type="checkbox" aria-label="@T("Rows_Check", row.Key)" checked="@Rows.IsChecked(row.Id)" @onchange="e => Rows.Check(row.Id, e.Value is true)" /></td>
+                                    <td><button type="button" class="cell" aria-current="@(row.Id == Rows.Current?.Item.Id ? "true" : null)"><Marked Text="@row.Key" Tags="row.Tags" /></button></td>
+                                    <td lang="vi"><div class="clip"><Marked Text="@row.Value" Tags="row.ValueTags" /></div></td>
+                                    <td class="state @state">@Named("State", state)@if (row.Issues.Count > 0) { <span title="@string.Join("\n", row.Issues.Select(RowText.Issue))"> ⚠</span> }</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            }
+        </div>
+        <RowEditor />
+    }
+</div>
+
+@if (Rows.Leaving) { <LeaveDialog OnStay="Rows.Stay" OnDrop="Rows.DropAndLeaveAsync" OnSave="Rows.SaveAndLeaveAsync" /> }
+@if (_guide && Rows.Root is { } root) { <GuideDialog Root="@root" OnClose="() => _guide = false" /> }
+
+@code {
+    private bool _guide;
+    private int _picks;
+    private DotNetObjectReference<Translations>? _self;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Watch(Rows, Projects);
+        await Rows.SetActiveAsync(true);
+        if (!Projects.Loaded) await Projects.LoadAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await JS.InvokeVoidAsync("studio.keys", _self = DotNetObjectReference.Create(this));
+    }
+
+    /// <summary>The box shows the open project again when the user decides to stay.</summary>
+    private async Task PickAsync(ChangeEventArgs change)
+    {
+        if (change.Value is string { Length: > 0 } root) await Rows.OpenAsync(root);
+        _picks++;
+    }
+
+    private async Task JumpAsync(ChangeEventArgs change)
+    {
+        if (int.TryParse((string?)change.Value, out var number)) await Rows.GoAsync(number);
+        _picks++;
+    }
+
+    [JSInvokable]
+    public Task OnKey(string key) => InvokeAsync(() => _guide || Rows.Leaving || Rows.Conflict is not null ? Task.CompletedTask : key switch
+    {
+        "save" => Rows.SaveAsync(),
+        "approve" => Rows.SaveAsync("approved"),
+        "next" => Rows.MoveAsync(1),
+        "previous" => Rows.MoveAsync(-1),
+        _ => Task.CompletedTask,
+    });
+
+    public override void Dispose()
+    {
+        _ = Rows.SetActiveAsync(false);
+        // The page is gone, or the whole window is.
+        _ = JS.InvokeVoidAsync("studio.keys", (object?)null).AsTask().ContinueWith(task => _ = task.Exception, TaskScheduler.Default);
+        _self?.Dispose();
+        base.Dispose();
+    }
+}

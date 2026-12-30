@@ -1,0 +1,68 @@
+@inherits LiveComponent
+@inject TranslationsViewModel Rows
+
+@if (Rows.Current is { } current)
+{
+    var row = current.Item;
+    <section class="row-editor" aria-label="@T("Rows_Editor")">
+        <div class="row-source">
+            <div class="line">
+                <strong class="grow">@T("Rows_Source")</strong>
+                <button type="button" class="quiet" disabled="@Rows.Saving" title="Alt+↑" @onclick="() => Rows.MoveAsync(-1)">@T("Rows_PrevRow")</button>
+                <button type="button" class="quiet" disabled="@Rows.Saving" title="Alt+↓" @onclick="() => Rows.MoveAsync(1)">@T("Rows_NextRow")</button>
+            </div>
+            <p class="game-text"><Marked Text="@row.Key" Tags="row.Tags" /></p>
+            @if (current.Previous is { } previous) { <p>@T("Rows_Previous") <span class="game-text"><Marked Text="@previous" /></span></p> }
+            @if (current.Glossary.Count > 0) { <p>@T("Rows_Glossary") @string.Join("; ", current.Glossary.Select(term => term.Term + " → " + term.Translation))</p> }
+            <details open>
+                <summary>@T("Rows_Context")</summary>
+                @if (current.Prev is { } prev) { <p class="muted">@T("Rows_Before") @prev.Key@(prev.Value.Length > 0 ? " → " + prev.Value : "")</p> }
+                @if (current.Next is { } next) { <p class="muted">@T("Rows_After") @next.Key@(next.Value.Length > 0 ? " → " + next.Value : "")</p> }
+                @if (current.Context is { } context) { <p class="muted path">@context</p> }
+                @if (row.Locator is { } locator) { <p class="muted path">@T("Rows_Place") @locator</p> }
+                @if (current.Scene is not null) { <button type="button" class="quiet" @onclick="Rows.ShowSceneAsync">@T("Rows_Scene")</button> }
+            </details>
+        </div>
+        <div class="row-target">
+            <label for="row-draft">@T("Rows_Target")</label>
+            <textarea id="row-draft" lang="vi" readonly="@Rows.Saving" value="@Rows.Draft" @oninput="e => Rows.SetDraft((string?)e.Value ?? string.Empty)" aria-describedby="row-issues"></textarea>
+            <div id="row-issues" role="alert">
+                @foreach (var issue in Rows.Refused) { <span class="reason">@RowText.Issue(issue)</span> }
+            </div>
+            @if (Rows.Refused.Count == 0 && !Rows.Dirty)
+            {
+                @foreach (var issue in row.Issues) { <p class="muted">⚠ @RowText.Issue(issue)</p> }
+            }
+            @if (Rows.Conflict is { } conflict)
+            {
+                <div class="note warn" role="alert">
+                    <p><strong>@T(conflict.SourceChanged ? "Rows_ConflictSource" : "Rows_Conflict")</strong></p>
+                    @if (conflict.SourceChanged) { <p>@T("Rows_Source") <span class="game-text">@conflict.Theirs.Key</span></p> }
+                    <p>@T("Rows_Theirs") <span class="game-text">@(conflict.Theirs.Value.Length > 0 ? conflict.Theirs.Value : T("State_untranslated"))</span></p>
+                    <p>@T("Rows_Mine") <span class="game-text">@Rows.Draft</span></p>
+                    <div class="actions">
+                        <button type="button" @onclick="Rows.UseTheirsAsync">@T("Rows_UseTheirs")</button>
+                        <button type="button" @onclick="Rows.UseMineAsync">@T("Rows_UseMine")</button>
+                        <button type="button" @onclick="Rows.KeepEditing">@T("Rows_KeepEditing")</button>
+                    </div>
+                </div>
+            }
+            <label for="row-note">@T("Rows_Note")</label>
+            <input id="row-note" type="text" maxlength="2000" readonly="@Rows.Saving" value="@Rows.Note" @oninput="e => Rows.SetNote((string?)e.Value ?? string.Empty)" />
+            @if (Rows.Conflict is null)
+            {
+                <div class="actions">
+                    <button type="button" class="primary" title="Ctrl+Enter" disabled="@Rows.Saving" @onclick="@(() => Rows.SaveAsync("approved"))">@T("Rows_SaveApprove")</button>
+                    <button type="button" title="Ctrl+S" disabled="@(Rows.Saving || !Rows.Dirty)" @onclick="() => Rows.SaveAsync()">@T("Rows_Save")</button>
+                    <button type="button" disabled="@Rows.Saving" @onclick="@(() => Rows.SaveAsync("changes_requested"))">@T("Rows_RequestChanges")</button>
+                    @if (Rows.Dirty) { <button type="button" class="quiet" disabled="@Rows.Saving" @onclick="Rows.Drop">@T("Leave_Drop")</button> }
+                    @if (Rows.Saving) { <span role="status"><span class="spinner" aria-hidden="true"></span> @T("Rows_Saving")</span> }
+                </div>
+            }
+        </div>
+    </section>
+}
+
+@code {
+    protected override void OnInitialized() => Watch(Rows);
+}

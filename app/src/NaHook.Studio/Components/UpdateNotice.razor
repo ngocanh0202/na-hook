@@ -1,6 +1,7 @@
 @inherits LiveComponent
 @inject UpdatesViewModel Updates
 @inject JobsViewModel Jobs
+@inject TranslationsViewModel Rows
 @inject CloseGuard Guard
 @inject Desktop Desktop
 
@@ -18,9 +19,9 @@
         else if (Updates is { State: UpdateState.Ready, Installer: { } installer })
         {
             <p role="status"><strong>@T("Update_Ready", release.Version)</strong></p>
-            <p>@T(Jobs.AnyRunning ? "Update_Busy" : "Update_ReadyText")</p>
+            <p>@T(Jobs.AnyRunning ? "Update_Busy" : Rows.Dirty ? "Update_Draft" : "Update_ReadyText")</p>
             <div class="actions">
-                <button type="button" class="primary" disabled="@Jobs.AnyRunning" @onclick="() => InstallAsync(installer)">@T("Update_Install")</button>
+                <button type="button" class="primary" disabled="@(Jobs.AnyRunning || Rows.Dirty)" @onclick="() => InstallAsync(installer)">@T("Update_Install")</button>
                 <button type="button" class="quiet" @onclick="() => _later = true">@T("Update_Later")</button>
             </div>
         }
@@ -43,7 +44,7 @@
 
     protected override void OnInitialized()
     {
-        Watch(Updates, Jobs);
+        Watch(Updates, Jobs, Rows);
         Updates.Changed += OnUpdates;
     }
 
@@ -55,7 +56,7 @@
 
     private async Task InstallAsync(string installer)
     {
-        if (Jobs.AnyRunning) return;
+        if (Jobs.AnyRunning || Rows.Dirty) return;
         if (await Guard.InstallAsync(installer) is { } reason) Updates.InstallFailed(reason);
     }
 

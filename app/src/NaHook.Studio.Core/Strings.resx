@@ -1074,4 +1074,265 @@
   <data name="Error_TUNNEL_NO_WINGET" xml:space="preserve">
     <value>Máy này không có winget. Hãy tự tải cloudflared về.</value>
   </data>
+  <data name="Nav_Translations" xml:space="preserve">
+    <value>Bản dịch</value>
+  </data>
+  <data name="Rows_Project" xml:space="preserve">
+    <value>Project đang mở</value>
+  </data>
+  <data name="Rows_PickProject" xml:space="preserve">
+    <value>Chọn project…</value>
+  </data>
+  <data name="Rows_Start" xml:space="preserve">
+    <value>Chọn một project để xem và sửa bản dịch.</value>
+  </data>
+  <data name="Rows_Filter" xml:space="preserve">
+    <value>Trạng thái</value>
+  </data>
+  <data name="Rows_File" xml:space="preserve">
+    <value>File nguồn</value>
+  </data>
+  <data name="Rows_AllFiles" xml:space="preserve">
+    <value>Mọi file nguồn</value>
+  </data>
+  <data name="Rows_Locator" xml:space="preserve">
+    <value>Vị trí bắt đầu bằng…</value>
+  </data>
+  <data name="Rows_Search" xml:space="preserve">
+    <value>Tìm trong gốc và bản dịch (Ctrl+F)</value>
+  </data>
+  <data name="Rows_Matched" xml:space="preserve">
+    <value>{0} câu khớp, trong tổng số {1}</value>
+  </data>
+  <data name="Rows_Checked" xml:space="preserve">
+    <value>Đã chọn {0} câu</value>
+  </data>
+  <data name="Rows_CheckAll" xml:space="preserve">
+    <value>Chọn cả trang</value>
+  </data>
+  <data name="Rows_Check" xml:space="preserve">
+    <value>Chọn câu: {0}</value>
+  </data>
+  <data name="Rows_Approve" xml:space="preserve">
+    <value>Duyệt</value>
+  </data>
+  <data name="Rows_RequestChanges" xml:space="preserve">
+    <value>Yêu cầu sửa</value>
+  </data>
+  <data name="Rows_Opening" xml:space="preserve">
+    <value>Đang mở project…</value>
+  </data>
+  <data name="Rows_Updating" xml:space="preserve">
+    <value>Đang cập nhật…</value>
+  </data>
+  <data name="Rows_Page" xml:space="preserve">
+    <value>Trang</value>
+  </data>
+  <data name="Rows_PrevPage" xml:space="preserve">
+    <value>Trang trước</value>
+  </data>
+  <data name="Rows_NextPage" xml:space="preserve">
+    <value>Trang sau</value>
+  </data>
+  <data name="Rows_NoText" xml:space="preserve">
+    <value>Project chưa có chữ nào. Hãy lấy chữ từ game ở mục Project.</value>
+  </data>
+  <data name="Rows_NoMatch" xml:space="preserve">
+    <value>Không có câu nào khớp bộ lọc.</value>
+  </data>
+  <data name="Rows_Source" xml:space="preserve">
+    <value>Tiếng gốc</value>
+  </data>
+  <data name="Rows_Target" xml:space="preserve">
+    <value>Bản dịch</value>
+  </data>
+  <data name="Rows_State" xml:space="preserve">
+    <value>Trạng thái</value>
+  </data>
+  <data name="Rows_Editor" xml:space="preserve">
+    <value>Sửa câu đang chọn</value>
+  </data>
+  <data name="Rows_PrevRow" xml:space="preserve">
+    <value>Câu trước</value>
+  </data>
+  <data name="Rows_NextRow" xml:space="preserve">
+    <value>Câu sau</value>
+  </data>
+  <data name="Rows_Previous" xml:space="preserve">
+    <value>Bản dịch cũ:</value>
+  </data>
+  <data name="Rows_Glossary" xml:space="preserve">
+    <value>Thuật ngữ:</value>
+  </data>
+  <data name="Rows_Context" xml:space="preserve">
+    <value>Ngữ cảnh</value>
+  </data>
+  <data name="Rows_Before" xml:space="preserve">
+    <value>Trước:</value>
+  </data>
+  <data name="Rows_After" xml:space="preserve">
+    <value>Sau:</value>
+  </data>
+  <data name="Rows_Place" xml:space="preserve">
+    <value>Vị trí:</value>
+  </data>
+  <data name="Rows_Scene" xml:space="preserve">
+    <value>Xem cả cảnh theo thứ tự</value>
+  </data>
+  <data name="Rows_Note" xml:space="preserve">
+    <value>Ghi chú duyệt</value>
+  </data>
+  <data name="Rows_Save" xml:space="preserve">
+    <value>Lưu</value>
+  </data>
+  <data name="Rows_SaveApprove" xml:space="preserve">
+    <value>Lưu và duyệt</value>
+  </data>
+  <data name="Rows_Saving" xml:space="preserve">
+    <value>Đang lưu…</value>
+  </data>
+  <data name="Rows_Saved" xml:space="preserve">
+    <value>Đã lưu.</value>
+  </data>
+  <data name="Rows_NoteAlone" xml:space="preserve">
+    <value>Ghi chú chưa lưu: ghi chú chỉ lưu được khi bấm Lưu và duyệt hoặc Yêu cầu sửa.</value>
+  </data>
+  <data name="Rows_Reviewed" xml:space="preserve">
+    <value>Đã cập nhật {0} câu.</value>
+  </data>
+  <data name="Rows_ReviewedSome" xml:space="preserve">
+    <value>Đã cập nhật {0} câu, bỏ qua {1} câu vừa bị đổi hoặc chưa có bản dịch.</value>
+  </data>
+  <data name="Rows_Conflict" xml:space="preserve">
+    <value>Câu này vừa được sửa ở nơi khác.</value>
+  </data>
+  <data name="Rows_ConflictSource" xml:space="preserve">
+    <value>Tiếng gốc của câu này vừa thay đổi.</value>
+  </data>
+  <data name="Rows_Theirs" xml:space="preserve">
+    <value>Bản hiện tại:</value>
+  </data>
+  <data name="Rows_Mine" xml:space="preserve">
+    <value>Bản của bạn:</value>
+  </data>
+  <data name="Rows_UseTheirs" xml:space="preserve">
+    <value>Dùng bản hiện tại</value>
+  </data>
+  <data name="Rows_UseMine" xml:space="preserve">
+    <value>Dùng bản của tôi</value>
+  </data>
+  <data name="Rows_KeepEditing" xml:space="preserve">
+    <value>Sửa tiếp</value>
+  </data>
+  <data name="Filter_all" xml:space="preserve">
+    <value>Tất cả</value>
+  </data>
+  <data name="Filter_untranslated" xml:space="preserve">
+    <value>Chưa dịch</value>
+  </data>
+  <data name="Filter_needs_review" xml:space="preserve">
+    <value>Cần xem lại</value>
+  </data>
+  <data name="Filter_unreviewed" xml:space="preserve">
+    <value>Chưa duyệt</value>
+  </data>
+  <data name="Filter_changes_requested" xml:space="preserve">
+    <value>Yêu cầu sửa</value>
+  </data>
+  <data name="Filter_flagged" xml:space="preserve">
+    <value>Có cảnh báo</value>
+  </data>
+  <data name="Filter_approved" xml:space="preserve">
+    <value>Đã duyệt</value>
+  </data>
+  <data name="Filter_update_delta" xml:space="preserve">
+    <value>Đổi sau cập nhật game</value>
+  </data>
+  <data name="State_untranslated" xml:space="preserve">
+    <value>Chưa dịch</value>
+  </data>
+  <data name="State_translated" xml:space="preserve">
+    <value>Đã dịch</value>
+  </data>
+  <data name="State_needs_review" xml:space="preserve">
+    <value>Cần xem lại</value>
+  </data>
+  <data name="State_missing" xml:space="preserve">
+    <value>Không còn trong game</value>
+  </data>
+  <data name="State_approved" xml:space="preserve">
+    <value>Đã duyệt</value>
+  </data>
+  <data name="State_changes_requested" xml:space="preserve">
+    <value>Yêu cầu sửa</value>
+  </data>
+  <data name="Issue_tag" xml:space="preserve">
+    <value>Thẻ hoặc biến {0} có {1} lần ở tiếng gốc nhưng {2} lần ở bản dịch.</value>
+  </data>
+  <data name="Issue_glossary" xml:space="preserve">
+    <value>Thuật ngữ “{0}” nên dịch là “{1}”.</value>
+  </data>
+  <data name="Issue_long" xml:space="preserve">
+    <value>Bản dịch dài gấp {0} lần tiếng gốc, có thể tràn khung.</value>
+  </data>
+  <data name="Issue_missing" xml:space="preserve">
+    <value>Câu này không còn trong game nên không sửa được.</value>
+  </data>
+  <data name="Issue_empty" xml:space="preserve">
+    <value>Chưa có bản dịch để duyệt.</value>
+  </data>
+  <data name="Issue_gone" xml:space="preserve">
+    <value>Câu này không còn trong project.</value>
+  </data>
+  <data name="Leave_Title" xml:space="preserve">
+    <value>Còn chữ chưa lưu</value>
+  </data>
+  <data name="Leave_Text" xml:space="preserve">
+    <value>Câu đang sửa ở mục Bản dịch chưa được lưu.</value>
+  </data>
+  <data name="Leave_Drop" xml:space="preserve">
+    <value>Bỏ thay đổi</value>
+  </data>
+  <data name="Guide_Title" xml:space="preserve">
+    <value>Hướng dẫn dịch</value>
+  </data>
+  <data name="Guide_Intro" xml:space="preserve">
+    <value>AI đọc hướng dẫn này mỗi lần dịch: nhân vật, cách xưng hô, văn phong, tên riêng.</value>
+  </data>
+  <data name="Guide_New" xml:space="preserve">
+    <value>Project chưa có hướng dẫn dịch. Đây là mẫu; hãy điền rồi lưu.</value>
+  </data>
+  <data name="Guide_Label" xml:space="preserve">
+    <value>Nội dung</value>
+  </data>
+  <data name="Guide_Size" xml:space="preserve">
+    <value>{0} / {1} byte</value>
+  </data>
+  <data name="Guide_TooLong" xml:space="preserve">
+    <value>{0} / {1} byte: quá dài, hãy rút gọn trước khi lưu.</value>
+  </data>
+  <data name="Guide_Conflict" xml:space="preserve">
+    <value>Hướng dẫn vừa được sửa ở nơi khác. Hãy chép phần cần giữ sang bản của bạn, rồi lưu để thay bản kia.</value>
+  </data>
+  <data name="Guide_Theirs" xml:space="preserve">
+    <value>Bản hiện tại</value>
+  </data>
+  <data name="Guide_Mine" xml:space="preserve">
+    <value>Bản của bạn</value>
+  </data>
+  <data name="Guide_Replace" xml:space="preserve">
+    <value>Lưu bản của tôi</value>
+  </data>
+  <data name="Guide_Unsaved" xml:space="preserve">
+    <value>Còn chữ chưa lưu. Bấm Bỏ thay đổi để đóng mà không lưu.</value>
+  </data>
+  <data name="Update_Draft" xml:space="preserve">
+    <value>Hãy lưu hoặc bỏ câu đang sửa ở mục Bản dịch trước khi cài.</value>
+  </data>
+  <data name="Error_TRANSLATIONS_DAMAGED" xml:space="preserve">
+    <value>Không đọc được file bản dịch. Không có gì bị ghi đè. Mở Chi tiết để xem file.</value>
+  </data>
+  <data name="Error_CANNOT_WRITE" xml:space="preserve">
+    <value>Không ghi được bản dịch: ổ đĩa đầy hoặc không có quyền ghi.</value>
+  </data>
 </root>

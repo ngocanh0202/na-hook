@@ -41,6 +41,22 @@ public sealed record ShareChanged(string Root, ShareState? Share, JobError? Erro
 public sealed record RemoteItem(string Id, string Name, string Game, string Machine, string Who);
 public sealed record RemoteChanged(string Id);
 
+public sealed record RowIssue(string Kind, IReadOnlyList<string> Args);
+public sealed record TranslationRow(
+    string Id, string Key, string Value, string Status, string? Review, string? Note, string? By, string? Source, string? Locator, bool Machine,
+    IReadOnlyList<string> Tags, IReadOnlyList<string> ValueTags, IReadOnlyList<RowIssue> Issues);
+public sealed record RowPage(long Revision, int Total, int Matched, int Offset, IReadOnlyList<TranslationRow> Items);
+public sealed record RowSource(string Path, int Count);
+public sealed record RowNeighbour(string Key, string Value);
+public sealed record GlossaryTerm(string Term, string Translation, string Note);
+public sealed record RowDetail(
+    TranslationRow Item, RowNeighbour? Prev, RowNeighbour? Next, string? Context, string? Previous, IReadOnlyList<GlossaryTerm> Glossary, string? Scene);
+public sealed record RowRefusal(string? Id, IReadOnlyList<RowIssue> Issues);
+public sealed record RowsSaved(long Revision, int Applied, int Unknown, IReadOnlyList<string> Conflicts, IReadOnlyList<RowRefusal> Rejected);
+public sealed record Guide(string Content, string? Hash, bool Exists, int LimitBytes);
+public sealed record GuideVersion(string Content, string? Hash);
+public sealed record GuideSaved(string? Hash, GuideVersion? Conflict);
+
 public sealed record AgentItem(
     string Id, string Name, bool Detected, string Status, string Path, IReadOnlyList<string> Command, IReadOnlyList<string> EnvNames, string Snippet);
 public sealed record AgentChange(string Id, string Path, string How, string? Backup);

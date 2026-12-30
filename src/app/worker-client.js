@@ -19,9 +19,10 @@ function killTree(child) {
   }
 }
 
-/** -> { promise, cancel(), pid, finish }. onLog gets each output line, onStep the names passed to step().
- *  finish: a task that must not be cut off when the app goes away. */
-function runTask(name, payload, { onLog = () => {}, onStep = () => {}, finish = false } = {}) {
+/** -> { promise, cancel(), send(), pid, finish, idle }. onLog gets each output line, onStep the names passed to step().
+ *  finish: a task that must not be cut off when the app goes away. idle(): a promise to wait for before it is cut off.
+ *  send(message): for a task that goes on and listens with receive(). */
+function runTask(name, payload, { onLog = () => {}, onStep = () => {}, finish = false, idle = () => null } = {}) {
   const child = fork(path.join(__dirname, "worker.js"), [], { silent: true, execArgv: [], windowsHide: true, detached: process.platform !== "win32" });
   let cancelled = false, reply, tail = "";
   const promise = new Promise((resolve, reject) => {
@@ -41,7 +42,7 @@ function runTask(name, payload, { onLog = () => {}, onStep = () => {}, finish = 
     });
     child.send({ name, payload }, error => { if (error) tail += error.message; });
   });
-  return { promise, pid: child.pid, finish, cancel() { if (!reply && !cancelled) { cancelled = true; killTree(child); } } };
+  return { promise, pid: child.pid, finish, idle, send: message => child.send(message, () => { /* "close" reports a dead process */ }), cancel() { if (!reply && !cancelled) { cancelled = true; killTree(child); } } };
 }
 
 module.exports = { runTask, killTree };

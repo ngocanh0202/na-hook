@@ -1,0 +1,12 @@
+@* Text of the game: always shown as text, never as markup. *@
+@foreach (var part in RowText.Parts(Text, Tags))
+{
+    @if (part.Kind == "tag") { <span class="tag">@part.Text</span> }
+    else if (part.Kind == "break") { <span class="tag" aria-hidden="true">↵</span><br /> }
+    else { @part.Text }
+}
+
+@code {
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+    [Parameter] public IReadOnlyList<string> Tags { get; set; } = [];
+}

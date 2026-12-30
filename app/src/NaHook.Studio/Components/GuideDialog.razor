@@ -1,0 +1,55 @@
+@inherits LiveComponent
+@inject GuideViewModel Guide
+
+<Modal Title="@T("Guide_Title")" OnClose="AskCloseAsync">
+    <ChildContent>
+        <ErrorNote Problem="Guide.Problem" />
+        @if (Guide.Loaded)
+        {
+            <p>@T(Guide.Exists ? "Guide_Intro" : "Guide_New")</p>
+            @if (Guide.Theirs is { } theirs)
+            {
+                <div class="note warn" role="alert">
+                    <p>@T("Guide_Conflict")</p>
+                    <label for="guide-theirs">@T("Guide_Theirs")</label>
+                    <textarea id="guide-theirs" class="guide" readonly value="@theirs"></textarea>
+                </div>
+            }
+            <label for="guide-text">@T(Guide.Theirs is null ? "Guide_Label" : "Guide_Mine")</label>
+            <textarea id="guide-text" class="guide" readonly="@Guide.Busy" value="@Guide.Content" @oninput="e => Guide.SetContent((string?)e.Value ?? string.Empty)" aria-describedby="guide-size"></textarea>
+            <p id="guide-size" class="@(Guide.Bytes > Guide.Limit ? "reason" : "muted")">@T(Guide.Bytes > Guide.Limit ? "Guide_TooLong" : "Guide_Size", Number(Guide.Bytes), Number(Guide.Limit))</p>
+            @if (_asked) { <div class="note warn" role="alert"><p>@T("Guide_Unsaved")</p></div> }
+        }
+        else if (Guide.Problem is null) { <p class="muted">@T("Common_Loading")</p> }
+    </ChildContent>
+    <Actions>
+        <button type="button" @onclick="AskCloseAsync">@T(_asked ? "Leave_Drop" : "Common_Close")</button>
+        <button type="button" class="primary" disabled="@(!Guide.CanSave)" @onclick="SaveAsync">@T(Guide.Theirs is null ? "Rows_Save" : "Guide_Replace")</button>
+    </Actions>
+</Modal>
+
+@code {
+    private bool _asked;
+
+    [Parameter, EditorRequired] public string Root { get; set; } = "";
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Watch(Guide);
+        await Guide.LoadAsync(Root);
+    }
+
+    /// <summary>The first try with unsaved text only warns.</summary>
+    private async Task AskCloseAsync()
+    {
+        if (Guide.Dirty && !_asked) _asked = true;
+        else await OnClose.InvokeAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        _asked = false;
+        if (await Guide.SaveAsync()) await OnClose.InvokeAsync();
+    }
+}

@@ -216,4 +216,4 @@ function storeInfo(filename) {
   }
 }
 
-module.exports = { storeInfo, readEntry, readStore, openMultipart, writeStore, commitEdits, migrateStore };
+module.exports = { storeInfo, readEntry, readStore, openMultipart, writeStore, commitEdits, migrateStore, indexRow };

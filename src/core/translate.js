@@ -235,14 +235,34 @@ class TranslateModule {
     opts = opts || {};
     const list = data.strings || [], glossary = data.glossary || [];
     const only = opts.only || "untranslated";
-    const query = typeof opts.query === "string" ? opts.query.trim().toLowerCase() : "";
     const limit = Math.max(1, Math.min(500, opts.limit || 50)), offset = Math.max(0, opts.offset || 0);
-    let flagged = null;
-    if (only === "flagged") {
-      flagged = new Set();
-      const v = this.validate({ strings: list, glossary });
-      for (const m of v.errors.concat(v.warnings)) { const n = /^Entry (\d+)/.exec(m); if (n) flagged.add(+n[1]); }
-    }
+    const ranked = this.select(data, { ...opts, only });
+    const items = ranked.slice(offset, offset + limit).map((i) => {
+      const e = list[i], key = e.key || "";
+      const hint = [];
+      if (key.length <= 24 && !/[.!?。]$/.test(key) && key.indexOf("\n") < 0) hint.push("short UI label: keep it short");
+      if (/%|\{/.test(key)) hint.push("template: keep placeholders, numbers/names are filled in at runtime");
+      return { index: i, key, value: e.value || "", tags: this.preserveTags(key).tags, source_fn: e.source_fn || "",
+        context: { prev: i > 0 ? list[i - 1].key : null, next: i + 1 < list.length ? list[i + 1].key : null },
+        glossary: this._glossaryHits(key, glossary), hint: hint.join("; "), review: e.review || null };
+    });
+    return { total: list.length, untranslated: list.filter((e) => !e.value).length, matched: ranked.length, offset, items };
+  }
+
+  /** Indexes of the rows that validate() has something to say about. */
+  flagged(data) {
+    const found = new Set(), v = this.validate({ strings: data.strings || [], glossary: data.glossary || [] });
+    for (const m of v.errors.concat(v.warnings)) { const n = /^Entry (\d+)/.exec(m); if (n) found.add(+n[1]); }
+    return found;
+  }
+
+  isFlagged(row, glossary) { return this.flagged({ strings: [row], glossary }).size > 0; }
+
+  /** Indexes of the rows that batch() pages through, in order. opts.flagged: a kept result of flagged(). */
+  select(data, opts) {
+    const list = data.strings || [], { only } = opts;
+    const query = typeof opts.query === "string" ? opts.query.trim().toLowerCase() : "";
+    const flagged = only === "flagged" ? opts.flagged || this.flagged(data) : null;
     const state = e => (e.review && e.review.state) || null;
     const normalize = text => String(text || "").normalize("NFC").trim().replace(/\s+/gu, " ").toLowerCase();
     const needle = opts.live ? normalize(query) : "";
@@ -264,17 +284,7 @@ class TranslateModule {
       } else if (query && String(e.key || "").toLowerCase().indexOf(query) < 0 && String(e.value || "").toLowerCase().indexOf(query) < 0) return;
       idx.push(i);
     });
-    const ranked = exact.length ? exact.concat(idx) : idx;
-    const items = ranked.slice(offset, offset + limit).map((i) => {
-      const e = list[i], key = e.key || "";
-      const hint = [];
-      if (key.length <= 24 && !/[.!?。]$/.test(key) && key.indexOf("\n") < 0) hint.push("short UI label: keep it short");
-      if (/%|\{/.test(key)) hint.push("template: keep placeholders, numbers/names are filled in at runtime");
-      return { index: i, key, value: e.value || "", tags: this.preserveTags(key).tags, source_fn: e.source_fn || "",
-        context: { prev: i > 0 ? list[i - 1].key : null, next: i + 1 < list.length ? list[i + 1].key : null },
-        glossary: this._glossaryHits(key, glossary), hint: hint.join("; "), review: e.review || null };
-    });
-    return { total: list.length, untranslated: list.filter((e) => !e.value).length, matched: ranked.length, offset, items };
+    return exact.length ? exact.concat(idx) : idx;
   }
 
   /**

@@ -66,6 +66,14 @@
       "tasks"
     ]
   },
+  "app/rows": {
+    "type": "object",
+    "keys": [
+      "RowStore",
+      "rowsMethods",
+      "tasks"
+    ]
+  },
   "app/server": {
     "type": "object",
     "keys": [
@@ -313,7 +321,8 @@
       "revisionOf",
       "rowId",
       "rowIssues",
-      "sourceEntries"
+      "sourceEntries",
+      "translationPath"
     ]
   },
   "core/project-update": {
@@ -387,6 +396,7 @@
     "type": "object",
     "keys": [
       "commitEdits",
+      "indexRow",
       "migrateStore",
       "openMultipart",
       "readEntry",

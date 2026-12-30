@@ -4,13 +4,13 @@ using NaHook.Studio.Core;
 
 namespace NaHook.Studio.Services;
 
-/// <summary>Asks before the window closes during a job or while others are connected, lets a config change finish, and stops the app-server before the app ends.</summary>
-public sealed class CloseGuard(JobsViewModel jobs, ShareViewModel share, AgentsViewModel agents, NaHookProcess server)
+/// <summary>Asks before the window closes during a job, while others are connected or with text that is not saved, lets a config change or a save finish, and stops the app-server before the app ends.</summary>
+public sealed class CloseGuard(JobsViewModel jobs, ShareViewModel share, AgentsViewModel agents, TranslationsViewModel rows, NaHookProcess server)
 {
     private Window? _window;
     private bool _closing;
 
-    /// <summary>The window wants to close while a job is running or another computer is connected.</summary>
+    /// <summary>The window wants to close while a job is running, another computer is connected or text is not saved.</summary>
     public event Action? Asked;
 
     public void Watch(Window window)
@@ -26,7 +26,7 @@ public sealed class CloseGuard(JobsViewModel jobs, ShareViewModel share, AgentsV
     {
         args.Cancel = true;
         if (_closing) return;
-        if ((jobs.AnyRunning || share.AnyConnected) && Asked is not null) Asked.Invoke();
+        if ((jobs.AnyRunning || share.AnyConnected || rows.Dirty) && Asked is not null) Asked.Invoke();
         else await CloseAsync();
     }
 
@@ -43,7 +43,7 @@ public sealed class CloseGuard(JobsViewModel jobs, ShareViewModel share, AgentsV
         var window = (_window?.Handler?.PlatformView as Microsoft.UI.Xaml.Window)?.AppWindow;
         window?.Hide();
         // An agent's own CLI may take a while; stopping it halfway would leave the agent without na-hook.
-        await Task.WhenAny(agents.Changes, Task.Delay(TimeSpan.FromMinutes(5)));
+        await Task.WhenAny(Task.WhenAll(agents.Changes, rows.Writes), Task.Delay(TimeSpan.FromMinutes(5)));
         if (installer is not null)
         {
             // /UPDATE: see IsUpdate in app/installer/setup.iss.

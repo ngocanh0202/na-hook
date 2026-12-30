@@ -88,6 +88,7 @@ App chạy `na-hook app-server` và trao đổi mỗi dòng một JSON (UTF-8) q
 
 - Lỗi có dạng `{"id":…,"error":{"code","message","details"}}`. App hiện câu tiếng Việt theo `code`; `message` chỉ nằm trong "Chi tiết". Thêm mã lỗi mới thì thêm `Error_<code>` vào `Strings.resx`.
 - Tham số viết `camelCase`, kết quả và sự kiện viết `snake_case`.
-- Đóng stdin là yêu cầu dừng: app-server dừng hết tác vụ rồi thoát.
+- Đóng stdin là yêu cầu dừng: app-server dừng hết tác vụ rồi thoát. Lần lưu bản dịch đang chạy được làm xong trước.
+- `rows.*` (mục Bản dịch) giữ project đang mở trong bộ nhớ của một tiến trình riêng (`src/app/rows.js`), đọc lại khi file đổi, và bỏ khỏi bộ nhớ sau 10 phút không dùng. Ghi vẫn qua `applyProjectTranslations`.
 
 Nhật ký của app nằm ở `%LOCALAPPDATA%\na-hook-studio\logs`, giữ 7 ngày. Không ghi câu dịch, khóa AES hay nội dung cấu hình AI vào đó.

@@ -6,11 +6,15 @@
 @inject AgentsViewModel Agents
 @inject RemotesViewModel Remotes
 @inject JobsViewModel Jobs
+@inject ShareViewModel Share
+@inject TranslationsViewModel Rows
+@inject NavigationManager Navigation
 
 <div class="shell">
     <nav aria-label="na-hook Studio">
         <span class="brand">na-hook Studio</span>
         <NavLink href="" Match="NavLinkMatch.All">@T("Nav_Projects")</NavLink>
+        <NavLink href="translations">@T("Nav_Translations")</NavLink>
         <NavLink href="agents">@T("Nav_Agents")</NavLink>
         <NavLink href="settings">@T("Nav_Settings")</NavLink>
     </nav>
@@ -31,7 +35,11 @@
     </main>
 </div>
 
-@if (_closing)
+@if (_closing && Rows.Dirty)
+{
+    <LeaveDialog OnStay="() => _closing = false" OnDrop="DropAndCloseAsync" OnSave="SaveAndCloseAsync" />
+}
+else if (_closing)
 {
     var why = Jobs.AnyRunning ? "Close_" : "Close_Share";
     <ConfirmDialog Title="@T(why + "Title")" Confirm="@T(why + "Button")" Stay="@T("Close_Stay")" Danger="true" OnCancel="() => _closing = false" OnConfirm="Guard.CloseAsync">
@@ -58,8 +66,29 @@
             _ = Projects.LoadAsync();
             _ = Remotes.LoadAsync();
             if (Agents.Loaded) _ = Agents.LoadAsync();
+            _ = Rows.RefreshAsync();
         }
         _ = InvokeAsync(StateHasChanged);
+    }
+
+    private Task DropAndCloseAsync()
+    {
+        Rows.Drop();
+        return CloseAsync();
+    }
+
+    private async Task SaveAndCloseAsync()
+    {
+        _closing = false;
+        if (await Rows.SaveAsync()) await CloseAsync();
+        else Navigation.NavigateTo("translations");   // it says why
+    }
+
+    /// <summary>The text is taken care of; a job or another computer may still need an answer.</summary>
+    private async Task CloseAsync()
+    {
+        _closing = Jobs.AnyRunning || Share.AnyConnected;
+        if (!_closing) await Guard.CloseAsync();
     }
 
     private void OnAsked() => _ = InvokeAsync(() => { _closing = true; StateHasChanged(); });

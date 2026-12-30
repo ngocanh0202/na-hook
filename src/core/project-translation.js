@@ -293,7 +293,7 @@ function recordIndex(indexes, key, index) {
   indexes.set(key, indexes.has(key) ? -1 : index);
 }
 
-function applyProjectTranslations(project, { entries = [], glossary, revision, file } = {}, { machineDraft = false, onChange = () => {} } = {}) {
+function applyProjectTranslations(project, { entries = [], glossary, revision, file } = {}, { machineDraft = false, onChange = () => {}, onSaved = () => {} } = {}) {
   const filename = translationPath(project, file);
   if (!Array.isArray(entries)) throw new Error("translation entries must be an array");
   if (glossary != null && (!Array.isArray(glossary) || glossary.some(entry => typeof entry?.term !== "string" || !entry.term.trim()
@@ -396,7 +396,7 @@ function applyProjectTranslations(project, { entries = [], glossary, revision, f
       if (before !== JSON.stringify([row.value, row.status, row.review || null])) {
         changed = true;
         onChange({ id: ref.id, key: row.key, from: previous.value, to: row.value,
-          ...(previous.review || row.review ? { review_from: previous.review, review_to: row.review || null } : {}) });
+          ...(previous.review || row.review ? { review_from: previous.review, review_to: row.review || null } : {}) }, row);
         if (multipart) multipart.markDirty(index);
       }
       result.applied++;
@@ -411,6 +411,7 @@ function applyProjectTranslations(project, { entries = [], glossary, revision, f
         const { strings, ...header } = data;
         multipartStore.commitEdits(filename, multipart, header);
       } else multipartStore.writeStore(filename, data);
+      onSaved();
     }
     return result;
   });
@@ -547,4 +548,4 @@ function importProjectTranslations(project, entries, { file } = {}) {
 }
 
 module.exports = { readTranslations, sourceEntries, mergeJsonSource, mergeSourceEntries, mergeSources, batchProjectTranslations, applyProjectTranslations,
-  mergeCaptures, importPairs, importProjectTranslations, isReleasable, reviewSummary, normalizeReview, rowIssues, revisionOf, rowId, REVIEW_STATES, BATCH_FILTERS };
+  mergeCaptures, importPairs, importProjectTranslations, isReleasable, reviewSummary, normalizeReview, rowIssues, revisionOf, rowId, translationPath, REVIEW_STATES, BATCH_FILTERS };

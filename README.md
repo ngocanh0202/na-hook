@@ -148,7 +148,7 @@ iex (irm https://raw.githubusercontent.com/ngocanh0202/na-hook/main/install.ps1)
 
 #### App na-hook Studio
 
-App Windows để quản lý project dịch, trích xuất chữ, đóng gói bản dịch và kết nối na-hook với các AI trên máy (Claude Code, Codex, Cursor…).
+App Windows để quản lý project dịch, trích xuất chữ, xem và sửa bản dịch, đóng gói bản dịch và kết nối na-hook với các AI trên máy (Claude Code, Codex, Cursor…).
 
 1. Mở [bản phát hành mới nhất](https://github.com/ngocanh0202/na-hook/releases/latest), tải `NaHookStudio-Setup-<phiên bản>.exe`.
 2. Chạy file vừa tải. Không cần quyền quản trị.
@@ -290,7 +290,9 @@ Giữa bước 3/4 và bước 5 là vòng dịch của skill 1: `translation_ba
 
 Mỗi dòng có trạng thái duyệt: **Chờ duyệt** → **Đã duyệt** hoặc **Cần sửa** (kèm ghi chú). Sửa bản dịch thì quyết định duyệt cũ bị xóa.
 
-**Trang sửa bản dịch** chạy trên máy bạn (`http://127.0.0.1:<port>/`): lọc Chưa dịch / Chờ duyệt / Cần sửa / Đã duyệt / Nguồn đã đổi / Có cảnh báo, tìm kiếm, xem file nguồn, ngữ cảnh, thuật ngữ; nút **Lưu**, **Duyệt**, **Cần sửa**. Có hai cách mở:
+**Trong app na-hook Studio** (từ bản 0.21.0): mục **Bản dịch**, hoặc nút **Mở bản dịch** ở từng project. Lọc theo trạng thái, file nguồn và vị trí, tìm, sửa, duyệt nhiều câu một lúc, sửa hướng dẫn dịch. Phím tắt: `Ctrl+S` lưu, `Ctrl+Enter` lưu và duyệt, `Alt+↓` / `Alt+↑` sang câu sau / trước, `Ctrl+F` tìm. Sửa được cả khi AI đang dịch: câu vừa bị đổi ở nơi khác thì app hiện cả hai bản để bạn chọn. Project ở máy khác vẫn mở bằng trang trên trình duyệt.
+
+**Trang sửa bản dịch** chạy trên máy bạn (`http://127.0.0.1:<port>/`): lọc Chưa dịch / Chờ duyệt / Cần sửa / Đã duyệt / Nguồn đã đổi / Có cảnh báo, tìm kiếm, xem file nguồn, ngữ cảnh, thuật ngữ; nút **Lưu**, **Duyệt**, **Cần sửa**. Các cách mở:
 
 - **Nhờ agent**: nói "mở trang sửa bản dịch" ở bất kỳ bước nào, kể cả khi agent đang dịch. Agent gọi `translation_editor`, đưa bạn địa chỉ, tạm dừng ghi bản dịch tới khi bạn bảo tiếp. Trang này chạy bên trong MCP server của agent nên **sẽ tắt khi agent khởi động lại**.
 - **Từ danh sách dự án**: chạy [`na-hook ui`](#xem-mọi-dự-án-trong-terminal-na-hook-ui), chọn dự án rồi bấm **Sửa bản dịch**. Trang dừng khi thoát `na-hook ui`.

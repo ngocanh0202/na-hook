@@ -23,7 +23,8 @@ const builtin = {
 /** Every method of the real app-server. */
 function appMethods() {
   return { ...require("./projects").projectMethods(), ...require("./jobs").jobMethods(), ...require("./agents").agentMethods(),
-    ...require("./packaging").packageMethods(), ...require("./subs").subsMethods(), ...require("./site").siteMethods(), ...require("./remote").remoteMethods() };
+    ...require("./packaging").packageMethods(), ...require("./subs").subsMethods(), ...require("./site").siteMethods(), ...require("./remote").remoteMethods(),
+    ...require("./rows").rowsMethods() };
 }
 
 function runAppServer({ input = process.stdin, output = process.stdout, methods = appMethods() } = {}) {
@@ -70,7 +71,7 @@ function runAppServer({ input = process.stdin, output = process.stdout, methods 
     lines.on("line", line => { if (line.trim()) handle(line); });
     lines.on("close", async () => {
       const tasks = [...running];
-      for (const task of tasks) if (!task.finish) task.cancel();
+      for (const task of tasks) if (!task.finish) Promise.resolve(task.idle()).then(() => task.cancel());
       await Promise.all(tasks.map(task => task.promise.catch(() => {})));
       for (const close of closers) { try { await close(); } catch { /* the app is gone */ } }
       Object.assign(console, kept);

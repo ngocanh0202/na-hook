@@ -115,6 +115,39 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 @keyframes spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 4s; } }
 
+textarea { width: 100%; min-height: 84px; resize: vertical; padding: 8px 10px; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--field); border-radius: 6px; }
+textarea.guide { min-height: 38vh; font: 13px/1.5 "Cascadia Mono", Consolas, monospace; }
+main:has(> .rows-page) { display: flex; flex-direction: column; padding-bottom: 20px; }
+main > .rows-page { flex: 1 0 480px; min-height: 0; width: 100%; max-width: none; margin-top: 0; display: flex; flex-direction: column; gap: 10px; }
+.pick { width: 240px; }
+.filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.rows-bar { min-height: 32px; gap: 8px; }
+.rows-bar > .count { white-space: nowrap; }
+.rows-bar > button[aria-label]:first-of-type { margin-left: auto; }
+input.page-number { display: inline-block; width: 84px; text-align: right; }
+.rows-list { flex: 1 1 0; min-height: 160px; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.rows-list .empty { padding: 40px 16px; }
+.rows-list table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.rows-list th { position: sticky; top: 0; z-index: 1; padding: 8px 10px; text-align: left; font-weight: 600; background: var(--side); }
+.rows-list td { padding: 8px 10px; vertical-align: top; border-top: 1px solid var(--line); }
+.rows-list th:first-child { width: 40px; }
+.rows-list th:last-child { width: 132px; }
+.rows-list tbody tr { cursor: pointer; }
+.rows-list tbody tr:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.rows-list tbody tr.open { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+button.cell { width: 100%; min-height: 0; padding: 0; border: 0; background: none; text-align: left; }
+button.cell:hover:not(:disabled) { background: none; }
+button.cell, .clip { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
+.tag { color: var(--accent); font-family: "Cascadia Mono", Consolas, monospace; font-size: .92em; }
+.state.approved { color: var(--good); }
+.state.needs_review, .state.changes_requested, .state.missing { color: var(--warn); }
+.state.untranslated { color: var(--muted); }
+.row-editor { flex: none; max-height: 52%; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; padding: 14px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.row-source > * + *, .row-target > * + *, .row-source details > * + * { margin-top: 8px; }
+.game-text { overflow-wrap: anywhere; user-select: text; }
+.note .game-text { white-space: pre-wrap; }
+@media (max-width: 900px) { .row-editor { grid-template-columns: minmax(0, 1fr); } }
+
 #blazor-error-ui { display: none; position: fixed; inset: auto 0 0; padding: 12px 20px; background: var(--bad-bg); color: var(--text); border-top: 1px solid var(--bad); }
 #blazor-error-ui a { color: var(--accent); }
 @media (max-width: 760px) { .shell { grid-template-columns: 150px minmax(0, 1fr); } main { padding: 20px; } }
