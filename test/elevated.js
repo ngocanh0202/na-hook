@@ -400,7 +400,8 @@ ok(typeof describeFridaError === "function", "describeFridaError: exported from 
   ok(typeof elevatedMod.ElevatedFridaCtrl === "function", "ElevatedFridaCtrl: exported from src/runtime/elevated-ctrl");
 
   class FakeCtrl extends FridaCtrl {
-    constructor() { super(); this.calls = []; }
+    // Its own frida: super.stop() with the real one would kill whatever runs here as 4242 (in CI: npm itself).
+    constructor() { super({ frida: { async kill() {} } }); this.calls = []; }
     async attach(t) { this.calls.push(["attach", t]); this.session = fakeSession(); this.pid = this.session.pid; this.target_name = t; this._spawned = false; return this.pid; }
     async spawn(exe, args = []) { this.calls.push(["spawn", exe, args]); this.session = fakeSession(); this.pid = this.session.pid; this.target_name = exe; this._spawned = true; return this.pid; }
     async resume() { this.calls.push(["resume"]); }
