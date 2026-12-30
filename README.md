@@ -393,6 +393,40 @@ Agent dùng `site_build`, `site_images`, `site_publish`, `site_unpublish`; trong
 
 ---
 
+### Dịch từ máy khác
+
+Project nằm ở một máy, người ở máy khác vẫn dịch được mà không phải chép file qua lại. Hai máy đều cần na-hook từ 0.20.0.
+
+**Máy giữ project** (na-hook Studio): **⋯ → Chia sẻ cho máy khác**, chọn cách kết nối, bấm **Bật chia sẻ** rồi gửi mã kết nối.
+
+| Cách kết nối | Khi nào dùng | Lưu ý |
+|---|---|---|
+| Cùng Wi-Fi | Hai máy chung mạng | Windows hỏi tường lửa thì cho phép ở mạng riêng (Private) |
+| Cloudflare | Khác mạng, không muốn tạo tài khoản | Cần `cloudflared`; app hỏi trước khi cài. Mỗi lần bật là một địa chỉ mới, phải gửi lại mã. Có lúc Cloudflare chậm công bố địa chỉ; app chờ tới 2 phút rồi báo, khi đó thử lại hoặc dùng ngrok |
+| Địa chỉ khác | ngrok hoặc đường hầm của bạn | Chạy `ngrok http <cổng>` rồi dán địa chỉ `https://…` vào app |
+
+**Máy dịch**: **Thêm từ máy khác**, dán mã và nhập tên. Project hiện trong danh sách, mở ra sửa hoặc **Giao cho AI** như project trên máy mình.
+
+Dùng bằng lệnh:
+
+```powershell
+na-hook share --project "D:\Viet-hoa\GameX"               # cùng Wi-Fi; Ctrl+C để ngừng
+na-hook share --project "D:\Viet-hoa\GameX" --cloudflare  # qua Internet
+na-hook share --project "D:\Viet-hoa\GameX" --address https://ten-cua-ban.ngrok-free.app
+na-hook share --project "D:\Viet-hoa\GameX" --new-code    # đổi mã, mã cũ hết dùng được
+
+na-hook remote add <mã> --name Lan    # ở máy dịch
+na-hook remote list
+na-hook remote open <id>              # mở trang sửa
+na-hook remote remove <id>
+```
+
+- **Máy dịch làm được:** xem tiến độ, tìm, dịch, sửa, duyệt, ghi chú, sửa hướng dẫn dịch. Lấy chữ từ game, cài vào game, đóng gói và đăng web chỉ làm ở máy giữ project.
+- **Bảo mật:** nội dung được mã hoá giữa hai máy; người cùng mạng, Cloudflare và ngrok không đọc được. Ai có mã đều sửa được bản dịch, nên chỉ gửi cho người bạn tin. Mã giữ nguyên tới khi bạn đổi.
+- **Xem ai sửa gì:** `remote-edits.jsonl` trong thư mục project ghi thời gian, tên, câu cũ và câu mới.
+- **Hai người sửa cùng một câu:** người lưu sau được báo xung đột, câu đã lưu không bị ghi đè.
+- Đóng app hoặc tắt máy giữ project là ngừng chia sẻ.
+
 ## Dùng CLI không cần agent
 
 Toàn bộ quy trình trên đều chạy được bằng lệnh, trong thư mục dự án:
@@ -951,6 +985,8 @@ Tool lỗi (chưa attach, file sai, validate fail…) trả `isError: true` đ�
 >
 > **Duyệt từ xa**: *"Gửi bản dịch cho bạn tôi duyệt"* → `translation_review_export {only:"unreviewed"}` → bạn gửi file `.html` → bạn ấy gửi lại `.json` → `translation_import {file}`.
 >
+> **Project trên máy khác**: *"Dịch tiếp NIKKE trên máy của Huy"* → `project_list` (mục `on_other_computers`) → `project_init {project_dir:"remote:…"}` → vòng `translation_batch`/`translation_apply`.
+>
 > **Unreal**: *"Dịch game UE5 này"* → `project_init` → `project_extract {aes_key?}` → vòng `translation_batch`/`translation_apply` → `release_prepare`. Muốn thử nhanh trong RAM: `unreal_extract` → `unreal_import` → … → `unreal_build` → `frida_spawn` → `unreal_mount` → `frida_resume`.
 >
 > **Đọc file không ra chữ** (sau khi bạn đồng ý dùng Frida): `frida_spawn` → `load_hook` → `frida_resume` → **nhờ bạn chơi qua nội dung** → `get_captures` → `project_import_captures` → dịch → `translate_inject` → bạn kiểm tra trong game → `get_captures {source:"untranslated"}` → lặp lại.
@@ -1050,6 +1086,11 @@ src/site/                 # trang web cho người chơi
   content.js, build.js, template/  # chữ mặc định + config.js, dựng trang, file mẫu
   images.js, images.ps1   # tìm và thu nhỏ ảnh trong game (.rpa, Unity: src/py/site_images.py)
   github.js, publish.js   # gọi git/gh, xem trước, đăng, gỡ
+src/remote/               # dịch project nằm trên máy khác
+  wire.js, code.js        # gói tin mã hoá, mã kết nối
+  server.js, operations.js  # máy giữ project: nhận kết nối, các việc được phép
+  client.js, project.js, mcp.js  # máy dịch: gọi sang, trang sửa, tool MCP
+  share.js, tunnel.js, store.js  # Wi-Fi / Cloudflare / địa chỉ riêng, danh sách và mã đã lưu
 src/translation/machine-translation.js  # dịch máy offline (Hy-MT)
 src/translation/hy-mt.js       # client server Hy-MT cục bộ
 src/translation/mt-setup.js    # cài Ollama + model Hy-MT

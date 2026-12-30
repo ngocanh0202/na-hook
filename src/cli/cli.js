@@ -1712,6 +1712,16 @@ function main(argv){
   if(argv[0]==="patch") return patchCommand(argv.slice(1));
   if(argv[0]==="subs") return subsCommand(argv.slice(1));
   if(argv[0]==="site") return siteCommand(argv.slice(1));
+  if(argv[0]==="share"||argv[0]==="remote"){
+    const remote=require("./remote-commands"), usage=argv[0]==="share"?remote.SHARE_USAGE:remote.REMOTE_USAGE;
+    if(argv.includes("--help")){ console.log(usage); return 0; }
+    const refused=error=>{ if(!(error instanceof require("../remote/errors").RemoteError)) throw error; console.error(error.message); return 1; };
+    if(argv[0]==="remote") return remote.remoteCommand(argv[1],commandOptions(argv.slice(2),{values:["name"]})).catch(refused);
+    const opts=commandOptions(argv.slice(1),{switches:["cloudflare","new-code"],values:["project","address"]});
+    const project=opts.project?rememberProject(projectFiles.readProject(path.resolve(opts.project))):new App().requireProject();
+    if(!project) throw new Error("no na-hook project at "+opts.project);
+    return remote.shareCommand(opts,project).catch(refused);
+  }
   if(argv[0]==="translate" && argv[1]==="edit"){
     const usage="Dùng: na-hook translate edit --project <thư mục project>";
     let project=null;
@@ -1766,6 +1776,7 @@ function main(argv){
     console.log('  na-hook patch build [--require-approved] | na-hook skill export | na-hook package [--proxy <dll> | --game offline|reverse1999|nikke] [--require-approved]');
     console.log('  na-hook subs export [--project <dir>] [--approved-only]  # subtitle file for ScreenTrans (game files untouched)');
     console.log('  na-hook site build | site images | site publish | site unpublish  # website with progress and download, on GitHub Pages');
+    console.log('  na-hook share [--cloudflare] | na-hook remote add <code>  # translate a project from another computer; it stays on this one');
     if(bad) console.log(yellow("note: '"+bad+"' is not a directory; use: na-hook run <dir>"));
     return 0;
   }

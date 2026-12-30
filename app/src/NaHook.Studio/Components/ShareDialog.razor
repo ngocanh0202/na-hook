@@ -1,0 +1,90 @@
+@inherits LiveComponent
+@inject ShareViewModel Share
+@inject Desktop Desktop
+
+<Modal Title="@T("Share_Title", Project.Name)" OnClose="OnClose">
+    <ChildContent>
+        <ErrorNote Problem="Share.Problem" />
+        @if (Share.Busy) { <p role="status"><span class="spinner" aria-hidden="true"></span> @T(Share.NeedsTunnel ? "Share_Installing" : "Share_Starting")</p> }
+        else if (Share.For(Project.Root) is { } on)
+        {
+            <label for="share-code">@T("Share_Code")</label>
+            <div class="line">
+                <input id="share-code" class="grow" type="text" readonly value="@on.Code" aria-describedby="share-code-help" />
+                <button type="button" class="primary" @onclick="() => CopyAsync(on.Code)">@T("Share_Copy")</button>
+            </div>
+            <p class="notice" role="status">@_copied</p>
+            <p id="share-code-help" class="muted">@T("Share_CodeHelp")</p>
+            <p role="status">@(on.Clients.Count == 0 ? T("Share_NoClients") : T("Share_Clients", string.Join(", ", on.Clients)))</p>
+            @if (on.Mode == "wifi") { <p class="muted">@T("Share_WifiHelp")</p> }
+        }
+        else if (Share.Options is { } options)
+        {
+            <p>@T("Share_Intro")</p>
+            <fieldset>
+                <legend>@T("Share_How")</legend>
+                <InputRadioGroup @bind-Value="Share.Mode">
+                    <label class="check"><InputRadio Value="@("wifi")" /> @T("Share_Wifi")</label>
+                    <label class="check"><InputRadio Value="@("cloudflare")" /> @T("Share_Cloudflare")</label>
+                    <label class="check"><InputRadio Value="@("address")" /> @T("Share_Address")</label>
+                </InputRadioGroup>
+            </fieldset>
+            @if (Share.Mode == "wifi") { <p class="muted">@T("Share_WifiHelp")</p> }
+            else if (Share.Mode == "cloudflare")
+            {
+                <p class="muted">@T("Share_CloudflareHelp")</p>
+                @if (Share.NeedsTunnel)
+                {
+                    <div class="note warn">
+                        <p>@T("Share_TunnelMissing")</p>
+                        <div class="actions">
+                            <button type="button" @onclick="Share.InstallTunnelAsync">@T("Share_TunnelInstall")</button>
+                            <button type="button" @onclick="() => Desktop.OpenWeb(new(options.DownloadPage))">@T("Share_TunnelPage")</button>
+                        </div>
+                    </div>
+                }
+            }
+            else
+            {
+                <p id="share-address-help" class="muted">@T("Share_AddressHelp")</p>
+                <pre>ngrok http @options.Port</pre>
+                <label for="share-address">@T("Share_AddressLabel")</label>
+                <input id="share-address" type="text" placeholder="https://…" aria-describedby="share-address-help" @bind="Share.Address" @bind:event="oninput" />
+            }
+        }
+        else if (Share.Problem is null) { <p><span class="spinner" aria-hidden="true"></span> @T("Common_Loading")</p> }
+    </ChildContent>
+    <Actions>
+        @if (Share.For(Project.Root) is not null)
+        {
+            <button type="button" title="@T("Share_RenewText")" disabled="@Share.Busy" @onclick="Share.RenewAsync">@T("Share_Renew")</button>
+            <button type="button" disabled="@Share.Busy" @onclick="() => Share.StopAsync(Project.Root)">@T("Share_Stop")</button>
+            <button type="button" @onclick="OnClose">@T("Common_Close")</button>
+        }
+        else
+        {
+            @if (Share.Problem?.Code == "SHARE_PORT") { <button type="button" disabled="@Share.Busy" @onclick="Share.RenewAsync">@T("Share_Renew")</button> }
+            <button type="button" @onclick="OnClose">@T("Common_Cancel")</button>
+            <button type="button" class="primary" disabled="@(!Share.CanStart)" @onclick="Share.StartAsync">@T("Share_Start")</button>
+        }
+    </Actions>
+</Modal>
+
+@code {
+    private string _copied = "";
+
+    [Parameter, EditorRequired] public ProjectRow Project { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Watch(Share);
+        await Share.LoadAsync(Project.Root);
+    }
+
+    private async Task CopyAsync(string code)
+    {
+        await Desktop.CopyAsync(code);
+        _copied = T("Share_Copied");
+    }
+}

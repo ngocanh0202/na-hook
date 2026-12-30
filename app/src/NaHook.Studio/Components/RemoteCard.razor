@@ -1,0 +1,56 @@
+@inject RemotesViewModel Remotes
+@inject Desktop Desktop
+
+<li class="card">
+    <div class="line">
+        <h2 class="grow">@Row.Name</h2>
+        @if (Row.Progress is { } count) { <span class="count">@T("Projects_Count", Number(count.Translated), Number(count.Total))</span> }
+        else if (Row.Error is null) { <span class="muted">@T("Projects_Counting")</span> }
+    </div>
+    <p class="muted">@T("Remote_From", Row.Machine)@(Row.Checking ? " · " + T("Remote_Connecting") : Row.Error is null && Row.Progress is not null ? " · " + T("Remote_Connected") : "")</p>
+    @if (Row.Progress is { } progress)
+    {
+        <div class="line">
+            <progress class="grow" max="100" value="@Row.Percent" aria-label="@Row.Name"></progress>
+            <strong>@Row.Percent%</strong>
+        </div>
+        <p class="muted">@T("Projects_NeedsReview", Number(progress.NeedsReview)) · @T("Projects_Approved", Number(progress.Approved))</p>
+    }
+    <ErrorNote Problem="Row.Error" />
+    <div class="actions">
+        @if (Row.Error is { } error)
+        {
+            @if (error.Code == "REMOTE_CODE") { <button type="button" class="primary" @onclick="OnNewCode">@T("Remote_NewCode")</button> }
+            <button type="button" disabled="@Row.Checking" @onclick="() => Remotes.RefreshAsync(Row)">@T("Common_Retry")</button>
+        }
+        <button type="button" disabled="@(Row.Error is not null)" @onclick="OpenAsync">@T("Projects_OpenTranslation")</button>
+        <button type="button" @onclick="GiveAsync">@T("Projects_GiveToAi")</button>
+        <button type="button" class="more" popovertarget="@Menu" aria-label="@T("Projects_More", Row.Name)">⋯</button>
+        <div popover id="@Menu" class="menu">
+            <button type="button" popovertarget="@Menu" popovertargetaction="hide" @onclick="OnNewCode">@T("Remote_NewCode")</button>
+            <button type="button" popovertarget="@Menu" popovertargetaction="hide" @onclick="OnRename">@T("Remote_Rename")</button>
+            <button type="button" popovertarget="@Menu" popovertargetaction="hide" @onclick="OnRemove">@T("Projects_Hide")</button>
+        </div>
+    </div>
+</li>
+
+@code {
+    private string Menu => "r" + Row.Id;
+
+    [Parameter, EditorRequired] public RemoteRow Row { get; set; } = default!;
+    [Parameter] public EventCallback OnNewCode { get; set; }
+    [Parameter] public EventCallback OnRename { get; set; }
+    [Parameter] public EventCallback OnRemove { get; set; }
+    [Parameter] public EventCallback<string> OnNotice { get; set; }
+
+    private async Task OpenAsync()
+    {
+        if (await Remotes.OpenEditorAsync(Row.Id) is { } address) Desktop.OpenWeb(address);
+    }
+
+    private async Task GiveAsync()
+    {
+        await Desktop.CopyAsync(AgentPrompt.ForRemote(Row.Id));
+        await OnNotice.InvokeAsync(T("Projects_GiveToAiDone"));
+    }
+}

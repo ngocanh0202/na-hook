@@ -873,4 +873,205 @@
   <data name="Site_DownNote" xml:space="preserve">
     <value>Repo {0} giờ là riêng tư. Đăng lại lúc nào cũng được.</value>
   </data>
+  <data name="AgentPrompt_Remote" xml:space="preserve">
+    <value>Dùng na-hook để dịch project từ xa &quot;{0}&quot;. Trước tiên gọi project_init với project_dir là đúng chuỗi đó, rồi dịch theo hướng dẫn mà nó trả về.</value>
+  </data>
+  <data name="Projects_AddRemote" xml:space="preserve">
+    <value>Thêm từ máy khác</value>
+  </data>
+  <data name="Projects_Share" xml:space="preserve">
+    <value>Chia sẻ cho máy khác</value>
+  </data>
+  <data name="Share_Title" xml:space="preserve">
+    <value>Chia sẻ {0}</value>
+  </data>
+  <data name="Share_Intro" xml:space="preserve">
+    <value>Người ở máy khác dịch project này bằng na-hook Studio của họ. Mọi thay đổi được lưu ngay tại máy này.</value>
+  </data>
+  <data name="Share_How" xml:space="preserve">
+    <value>Kết nối bằng cách nào?</value>
+  </data>
+  <data name="Share_Wifi" xml:space="preserve">
+    <value>Cùng Wi-Fi hoặc mạng LAN</value>
+  </data>
+  <data name="Share_WifiHelp" xml:space="preserve">
+    <value>Nếu Windows hỏi về tường lửa, hãy cho phép ở mạng riêng (Private).</value>
+  </data>
+  <data name="Share_Cloudflare" xml:space="preserve">
+    <value>Qua Internet bằng Cloudflare</value>
+  </data>
+  <data name="Share_CloudflareHelp" xml:space="preserve">
+    <value>Không cần tài khoản. Mỗi lần bật mất tới hai phút và có địa chỉ mới, nên phải gửi lại mã.</value>
+  </data>
+  <data name="Share_Address" xml:space="preserve">
+    <value>Địa chỉ khác, ví dụ ngrok</value>
+  </data>
+  <data name="Share_AddressHelp" xml:space="preserve">
+    <value>Chạy lệnh dưới đây, rồi dán địa chỉ https nhận được.</value>
+  </data>
+  <data name="Share_AddressLabel" xml:space="preserve">
+    <value>Địa chỉ</value>
+  </data>
+  <data name="Share_TunnelMissing" xml:space="preserve">
+    <value>Máy này chưa có cloudflared, chương trình miễn phí của Cloudflare. Cài ngay bằng winget? Windows có thể hỏi xác nhận.</value>
+  </data>
+  <data name="Share_TunnelInstall" xml:space="preserve">
+    <value>Cài cloudflared</value>
+  </data>
+  <data name="Share_TunnelPage" xml:space="preserve">
+    <value>Tự tải về</value>
+  </data>
+  <data name="Share_Start" xml:space="preserve">
+    <value>Bật chia sẻ</value>
+  </data>
+  <data name="Share_Starting" xml:space="preserve">
+    <value>Đang mở kết nối…</value>
+  </data>
+  <data name="Share_Installing" xml:space="preserve">
+    <value>Đang cài cloudflared…</value>
+  </data>
+  <data name="Share_Code" xml:space="preserve">
+    <value>Mã kết nối</value>
+  </data>
+  <data name="Share_CodeHelp" xml:space="preserve">
+    <value>Ai có mã này đều sửa được bản dịch. Chỉ gửi cho người bạn tin.</value>
+  </data>
+  <data name="Share_Copy" xml:space="preserve">
+    <value>Sao chép mã</value>
+  </data>
+  <data name="Share_Copied" xml:space="preserve">
+    <value>Đã sao chép.</value>
+  </data>
+  <data name="Share_Clients" xml:space="preserve">
+    <value>Đang kết nối: {0}</value>
+  </data>
+  <data name="Share_NoClients" xml:space="preserve">
+    <value>Chưa có máy nào kết nối.</value>
+  </data>
+  <data name="Share_Renew" xml:space="preserve">
+    <value>Đổi mã</value>
+  </data>
+  <data name="Share_RenewText" xml:space="preserve">
+    <value>Đổi mã sẽ ngắt mọi máy đang dùng mã cũ.</value>
+  </data>
+  <data name="Share_Stop" xml:space="preserve">
+    <value>Ngừng chia sẻ</value>
+  </data>
+  <data name="Share_On" xml:space="preserve">
+    <value>Đang chia sẻ</value>
+  </data>
+  <data name="Share_OnClients" xml:space="preserve">
+    <value>Đang chia sẻ · {0} máy kết nối</value>
+  </data>
+  <data name="Remote_AddTitle" xml:space="preserve">
+    <value>Thêm project từ máy khác</value>
+  </data>
+  <data name="Remote_AddIntro" xml:space="preserve">
+    <value>Ở máy giữ project, mở ⋯ → Chia sẻ cho máy khác rồi gửi mã sang đây.</value>
+  </data>
+  <data name="Remote_Code" xml:space="preserve">
+    <value>Mã kết nối</value>
+  </data>
+  <data name="Remote_Who" xml:space="preserve">
+    <value>Tên của bạn</value>
+  </data>
+  <data name="Remote_WhoHelp" xml:space="preserve">
+    <value>Máy giữ project thấy tên này ở những câu bạn sửa và duyệt.</value>
+  </data>
+  <data name="Remote_Add" xml:space="preserve">
+    <value>Thêm project</value>
+  </data>
+  <data name="Remote_Connecting" xml:space="preserve">
+    <value>Đang kết nối…</value>
+  </data>
+  <data name="Remote_From" xml:space="preserve">
+    <value>Từ máy {0}</value>
+  </data>
+  <data name="Remote_Connected" xml:space="preserve">
+    <value>Đã kết nối</value>
+  </data>
+  <data name="Remote_NewCode" xml:space="preserve">
+    <value>Nhập mã mới</value>
+  </data>
+  <data name="Remote_Rename" xml:space="preserve">
+    <value>Đổi tên của tôi</value>
+  </data>
+  <data name="Remote_Save" xml:space="preserve">
+    <value>Lưu</value>
+  </data>
+  <data name="Remote_RemoveTitle" xml:space="preserve">
+    <value>Bỏ project từ xa khỏi danh sách?</value>
+  </data>
+  <data name="Remote_RemoveText" xml:space="preserve">
+    <value>Project ở máy kia vẫn còn. Muốn dịch tiếp thì thêm lại bằng mã kết nối.</value>
+  </data>
+  <data name="Close_ShareTitle" xml:space="preserve">
+    <value>Đang có máy khác kết nối</value>
+  </data>
+  <data name="Close_ShareText" xml:space="preserve">
+    <value>Đóng app sẽ ngừng chia sẻ và ngắt các máy đang dịch.</value>
+  </data>
+  <data name="Close_ShareButton" xml:space="preserve">
+    <value>Ngừng chia sẻ và đóng</value>
+  </data>
+  <data name="Error_REMOTE_CODE_INVALID" xml:space="preserve">
+    <value>Mã kết nối không đúng dạng. Hãy sao chép lại cả dòng mã.</value>
+  </data>
+  <data name="Error_REMOTE_CODE" xml:space="preserve">
+    <value>Mã kết nối không còn đúng. Hãy xin mã mới từ máy giữ project.</value>
+  </data>
+  <data name="Error_REMOTE_OFFLINE" xml:space="preserve">
+    <value>Không kết nối được. Máy kia có thể đã tắt hoặc ngừng chia sẻ.</value>
+  </data>
+  <data name="Error_REMOTE_UNSURE" xml:space="preserve">
+    <value>Mất kết nối khi đang lưu, chưa rõ đã lưu hay chưa. Hãy tải lại để kiểm tra.</value>
+  </data>
+  <data name="Error_REMOTE_UPDATE_HERE" xml:space="preserve">
+    <value>Máy này đang dùng na-hook cũ hơn máy kia. Hãy cập nhật app trên máy này.</value>
+  </data>
+  <data name="Error_REMOTE_UPDATE_THERE" xml:space="preserve">
+    <value>Máy kia đang dùng na-hook cũ hơn. Hãy cập nhật app trên máy đó.</value>
+  </data>
+  <data name="Error_REMOTE_TOO_LARGE" xml:space="preserve">
+    <value>Lần lưu này quá lớn (tối đa 1 MiB).</value>
+  </data>
+  <data name="Error_REMOTE_BAD_REQUEST" xml:space="preserve">
+    <value>Máy kia không nhận yêu cầu này.</value>
+  </data>
+  <data name="Error_REMOTE_REFUSED" xml:space="preserve">
+    <value>Máy kia không làm được yêu cầu này. Mở Chi tiết để xem nguyên văn.</value>
+  </data>
+  <data name="Error_REMOTE_UNKNOWN" xml:space="preserve">
+    <value>Project từ xa này không còn trong danh sách.</value>
+  </data>
+  <data name="Error_SHARE_PORT" xml:space="preserve">
+    <value>Cổng đang bận. Có thể project này đang được chia sẻ ở cửa sổ khác; nếu không phải, hãy bấm Đổi mã để dùng cổng khác.</value>
+  </data>
+  <data name="Error_SHARE_NO_NETWORK" xml:space="preserve">
+    <value>Máy này chưa vào mạng nào. Hãy kết nối Wi-Fi hoặc chọn cách qua Internet.</value>
+  </data>
+  <data name="Error_SHARE_ADDRESS" xml:space="preserve">
+    <value>Địa chỉ phải bắt đầu bằng https:// hoặc http://.</value>
+  </data>
+  <data name="Error_TUNNEL_MISSING" xml:space="preserve">
+    <value>Máy này chưa có cloudflared.</value>
+  </data>
+  <data name="Error_TUNNEL_CONFIG" xml:space="preserve">
+    <value>cloudflared trên máy này đã có file cấu hình riêng nên không mở được địa chỉ tạm. Mở Chi tiết để xem file.</value>
+  </data>
+  <data name="Error_TUNNEL_FAILED" xml:space="preserve">
+    <value>Cloudflare chưa mở được địa chỉ. Hãy thử lại sau ít phút.</value>
+  </data>
+  <data name="Error_TUNNEL_NOT_PUBLISHED" xml:space="preserve">
+    <value>Cloudflare đã nhận kết nối nhưng chưa công bố địa chỉ. Hãy thử lại sau ít phút, hoặc dùng ngrok ở mục “Địa chỉ khác”.</value>
+  </data>
+  <data name="Error_TUNNEL_INSTALL" xml:space="preserve">
+    <value>Không cài được cloudflared. Hãy tự tải về rồi thử lại.</value>
+  </data>
+  <data name="Error_TUNNEL_LOST" xml:space="preserve">
+    <value>Cloudflare đã ngắt nên app ngừng chia sẻ. Hãy bật lại và gửi mã mới.</value>
+  </data>
+  <data name="Error_TUNNEL_NO_WINGET" xml:space="preserve">
+    <value>Máy này không có winget. Hãy tự tải cloudflared về.</value>
+  </data>
 </root>

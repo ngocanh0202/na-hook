@@ -42,7 +42,10 @@ async function jsonBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-async function startEditor(project, { liveHook } = {}) {
+/** backend: where rows are read and saved; a project of another computer brings its own. */
+const localBackend = project => ({ batch: query => batchProjectTranslations(project, query), apply: edit => applyProjectTranslations(project, edit) });
+
+async function startEditor(project, { liveHook, backend = localBackend(project) } = {}) {
   const token = randomBytes(24).toString("hex");
   materializeEditor(project);
   const folder = resolveWithin(project.root, project.outputs.editor);
@@ -87,7 +90,7 @@ async function startEditor(project, { liveHook } = {}) {
           if (route.searchParams.has(key)) query[key] = Number(route.searchParams.get(key));
         }
         if (live) Object.assign(query, { only: "all", live: true });
-        return send(200, batchProjectTranslations(project, query));
+        return send(200, await backend.batch(query));
       }
       if (live || req.method !== (events ? "POST" : "PATCH")) return send(405, { error: "method not allowed" });
       if (req.headers.origin !== origin || req.headers["x-na-hook-token"] !== token ||
@@ -96,7 +99,7 @@ async function startEditor(project, { liveHook } = {}) {
       }
       const payload = await jsonBody(req);
       if (events) return send(200, liveHook.events(payload.after));
-      const result = applyProjectTranslations(project, { entries: payload.entries, revision: payload.revision });
+      const result = await backend.apply({ entries: payload.entries, revision: payload.revision });
       if (liveHook && payload.hook === true && result.applied && !result.conflicts.length && !result.rejected.length) {
         try { await liveHook.reload(); result.reloaded = true; }
         catch { result.reloaded = false; }

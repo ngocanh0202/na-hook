@@ -2,6 +2,8 @@
 @inherits LiveComponent
 @inject ProjectsViewModel Model
 @inject JobsViewModel Jobs
+@inject ShareViewModel Share
+@inject RemotesViewModel Remotes
 @inject Desktop Desktop
 @inject NavigationManager Navigation
 
@@ -9,25 +11,26 @@
     <h1>@T("Nav_Projects")</h1>
     <div class="actions">
         <button type="button" @onclick="AddAsync">@T("Projects_Add")</button>
+        <button type="button" @onclick="() => OpenRemote(Dialog.AddRemote, null)">@T("Projects_AddRemote")</button>
         <button type="button" class="primary" @onclick="@(() => Navigation.NavigateTo("create"))">@T("Projects_Create")</button>
     </div>
 </header>
 
-<ErrorNote Problem="@(_dialog == Dialog.None ? Model.Problem : null)" />
+<ErrorNote Problem="@(_dialog == Dialog.None ? Model.Problem ?? Remotes.Problem ?? Share.Problem : null)" />
 <p class="notice" role="status">@_notice</p>
 
 @if (!Model.Loaded)
 {
     if (Model.Problem is null) { <p class="muted">@T("Common_Loading")</p> }
 }
-else if (Model.Items.Count == 0)
+else if (Model.Items.Count == 0 && Remotes.Items.Count == 0)
 {
     <p class="empty">@T("Projects_Empty")</p>
 }
 else
 {
     <input type="search" class="search" aria-label="@T("Projects_Search")" placeholder="@T("Projects_Search")" @bind="Model.Query" @bind:event="oninput" />
-    @if (Model.Visible.Count == 0) { <p class="empty">@T("Projects_NoMatch")</p> }
+    @if (Model.Visible.Count == 0 && Remotes.Matching(Model.Query).Count == 0) { <p class="empty">@T("Projects_NoMatch")</p> }
     <ul class="cards">
         @foreach (var row in Model.Visible)
         {
@@ -39,6 +42,7 @@ else
                     else if (row.Error is null) { <span class="muted">@T("Projects_Counting")</span> }
                 </div>
                 <p class="path muted">@row.Root</p>
+                @if (Share.For(row.Root) is { } share) { <p class="shared">@(share.Clients.Count == 0 ? T("Share_On") : T("Share_OnClients", share.Clients.Count))</p> }
                 @if (row.Progress is { } progress)
                 {
                     <div class="line">
@@ -63,12 +67,17 @@ else
                         @MenuItem(menu, "Projects_Package", Blocked(row), () => Open(Dialog.Package, row))
                         @MenuItem(menu, "Projects_Subs", Blocked(row), () => Open(Dialog.Subs, row))
                         @MenuItem(menu, "Projects_Site", Blocked(row), () => Open(Dialog.Site, row))
+                        @MenuItem(menu, "Projects_Share", row.Error is not null, () => Open(Dialog.Share, row))
                         @MenuItem(menu, "Projects_SetGame", row.Error == "PROJECT_MISSING" || Busy(row), () => Open(Dialog.SetGame, row))
                         @MenuItem(menu, "Projects_OpenEditor", row.Error is not null, () => OpenEditorAsync(row))
                         @MenuItem(menu, "Projects_Hide", Busy(row), () => Open(Dialog.Hide, row))
                     </div>
                 </div>
             </li>
+        }
+        @foreach (var row in Remotes.Matching(Model.Query))
+        {
+            <RemoteCard @key="row.Id" Row="row" OnNewCode="() => OpenRemote(Dialog.AddRemote, row)" OnRename="() => OpenRemote(Dialog.Rename, row)" OnRemove="() => OpenRemote(Dialog.RemoveRemote, row)" OnNotice="text => _notice = text" />
         }
     </ul>
 }
@@ -79,25 +88,40 @@ else
     case Dialog.Package: <PackageDialog Project="_row!" OnClose="Close" /> break;
     case Dialog.Subs: <SubsDialog Project="_row!" OnClose="Close" /> break;
     case Dialog.Site: <SiteDialog Project="_row!" OnClose="Close" /> break;
+    case Dialog.Share: <ShareDialog Project="_row!" OnClose="Close" /> break;
+    case Dialog.AddRemote: <AddRemoteDialog Who="@_remote?.Who" OnClose="Close" /> break;
     case Dialog.SetGame: <SetGameDialog Project="_row!" OnClose="Close" /> break;
     case Dialog.Hide:
         <ConfirmDialog Title="@T("Projects_HideTitle")" Confirm="@T("Projects_Hide")" OnCancel="Close" OnConfirm="HideAsync">
             <p class="path">@_row!.Root</p><p>@T("Projects_HideText")</p>
         </ConfirmDialog>
         break;
+    case Dialog.RemoveRemote:
+        <ConfirmDialog Title="@T("Remote_RemoveTitle")" Confirm="@T("Projects_Hide")" OnCancel="Close" OnConfirm="RemoveRemoteAsync">
+            <p>@_remote!.Name · @T("Remote_From", _remote.Machine)</p><p>@T("Remote_RemoveText")</p>
+        </ConfirmDialog>
+        break;
+    case Dialog.Rename:
+        <ConfirmDialog Title="@T("Remote_Rename")" Confirm="@T("Remote_Save")" OnCancel="Close" OnConfirm="RenameAsync">
+            <label for="remote-name">@T("Remote_Who")</label>
+            <input id="remote-name" type="text" maxlength="60" @bind="_who" />
+            <p class="muted">@T("Remote_WhoHelp")</p>
+        </ConfirmDialog>
+        break;
 }
 
 @code {
-    private enum Dialog { None, Extract, Package, Subs, Site, SetGame, Hide }
+    private enum Dialog { None, Extract, Package, Subs, Site, Share, SetGame, Hide, AddRemote, Rename, RemoveRemote }
 
     private Dialog _dialog;
     private ProjectRow? _row;
-    private string _notice = "";
+    private RemoteRow? _remote;
+    private string _notice = "", _who = "";
 
     protected override async Task OnInitializedAsync()
     {
-        Watch(Model, Jobs);
-        await Model.LoadAsync();
+        Watch(Model, Jobs, Share, Remotes);
+        await Task.WhenAll(Model.LoadAsync(), Remotes.LoadAsync());
     }
 
     private bool Busy(ProjectRow row) => Jobs.For(row.Root) is { Running: true };
@@ -110,12 +134,36 @@ else
         return Task.CompletedTask;
     }
 
-    private void Close() => (_dialog, _row) = (Dialog.None, null);
+    private void OpenRemote(Dialog dialog, RemoteRow? row) => (_dialog, _remote, _who, _notice) = (dialog, row, row?.Who ?? "", "");
+
+    private void Close()
+    {
+        (_dialog, _row, _remote) = (Dialog.None, null, null);
+        // Already shown in the dialog.
+        if (Share.Problem is not null) Share.ClearProblem();
+        if (Remotes.Problem is not null) Remotes.ClearProblem();
+    }
+
+    private async Task RemoveRemoteAsync()
+    {
+        var id = _remote!.Id;
+        Close();
+        await Remotes.RemoveAsync(id);
+    }
+
+    private async Task RenameAsync()
+    {
+        var (id, who) = (_remote!.Id, _who);
+        Close();
+        if (!string.IsNullOrWhiteSpace(who)) await Remotes.RenameAsync(id, who);
+    }
 
     private async Task HideAsync()
     {
         var root = _row!.Root;
         Close();
+        // A project that is no longer in sight must not stay open to others.
+        if (Share.For(root) is not null) await Share.StopAsync(root);
         await Model.HideAsync(root);
     }
 

@@ -4,6 +4,8 @@
 @inject CloseGuard Guard
 @inject ProjectsViewModel Projects
 @inject AgentsViewModel Agents
+@inject RemotesViewModel Remotes
+@inject JobsViewModel Jobs
 
 <div class="shell">
     <nav aria-label="na-hook Studio">
@@ -31,8 +33,9 @@
 
 @if (_closing)
 {
-    <ConfirmDialog Title="@T("Close_Title")" Confirm="@T("Close_Button")" Stay="@T("Close_Stay")" Danger="true" OnCancel="() => _closing = false" OnConfirm="Guard.CloseAsync">
-        <p>@T("Close_Text")</p>
+    var why = Jobs.AnyRunning ? "Close_" : "Close_Share";
+    <ConfirmDialog Title="@T(why + "Title")" Confirm="@T(why + "Button")" Stay="@T("Close_Stay")" Danger="true" OnCancel="() => _closing = false" OnConfirm="Guard.CloseAsync">
+        <p>@T(why + "Text")</p>
     </ConfirmDialog>
 }
 
@@ -53,6 +56,7 @@
         {
             _down = false;
             _ = Projects.LoadAsync();
+            _ = Remotes.LoadAsync();
             if (Agents.Loaded) _ = Agents.LoadAsync();
         }
         _ = InvokeAsync(StateHasChanged);

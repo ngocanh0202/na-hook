@@ -59,6 +59,13 @@
       "tasks"
     ]
   },
+  "app/remote": {
+    "type": "object",
+    "keys": [
+      "remoteMethods",
+      "tasks"
+    ]
+  },
   "app/server": {
     "type": "object",
     "keys": [
@@ -141,6 +148,15 @@
       "mergeMcpConfig",
       "normalizeMcpCommand",
       "splitArgs"
+    ]
+  },
+  "cli/remote-commands": {
+    "type": "object",
+    "keys": [
+      "REMOTE_USAGE",
+      "SHARE_USAGE",
+      "remoteCommand",
+      "shareCommand"
     ]
   },
   "cli/tui": {
@@ -670,6 +686,107 @@
     "keys": [
       "cleanText",
       "paragraphs"
+    ]
+  },
+  "remote/client": {
+    "type": "object",
+    "keys": [
+      "RemoteClient"
+    ]
+  },
+  "remote/code": {
+    "type": "object",
+    "keys": [
+      "decodeCode",
+      "encodeCode",
+      "originOf"
+    ]
+  },
+  "remote/errors": {
+    "type": "object",
+    "keys": [
+      "RemoteError"
+    ]
+  },
+  "remote/mcp": {
+    "type": "object",
+    "keys": [
+      "remoteProjects",
+      "remoteTool"
+    ]
+  },
+  "remote/operations": {
+    "type": "object",
+    "keys": [
+      "EDIT_LOG",
+      "describeShare",
+      "isWrite",
+      "runOperation"
+    ]
+  },
+  "remote/project": {
+    "type": "object",
+    "keys": [
+      "PREFIX",
+      "isRemote",
+      "openRemote",
+      "startRemoteEditor"
+    ]
+  },
+  "remote/server": {
+    "type": "object",
+    "keys": [
+      "PATH",
+      "startShare"
+    ]
+  },
+  "remote/share": {
+    "type": "object",
+    "keys": [
+      "MODES",
+      "lanAddresses",
+      "portOf",
+      "renewCode",
+      "shareProject"
+    ]
+  },
+  "remote/store": {
+    "type": "object",
+    "keys": [
+      "addRemote",
+      "listRemotes",
+      "remoteOf",
+      "removeRemote",
+      "renameUser",
+      "renewSecret",
+      "shareOf",
+      "updateShare"
+    ]
+  },
+  "remote/tunnel": {
+    "type": "object",
+    "keys": [
+      "DOWNLOAD_PAGE",
+      "canInstall",
+      "findCloudflared",
+      "installCloudflared",
+      "startTunnel"
+    ]
+  },
+  "remote/wire": {
+    "type": "object",
+    "keys": [
+      "MAX_REPLY",
+      "MAX_REQUEST",
+      "NO_SESSION",
+      "PROTOCOL",
+      "helloKeys",
+      "openReply",
+      "openRequest",
+      "requestHead",
+      "sealReply",
+      "sealRequest",
+      "sessionKeys"
     ]
   },
   "runtime/elevated-ctrl": {

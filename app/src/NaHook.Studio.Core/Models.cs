@@ -35,6 +35,12 @@ public sealed record SitePlan(string Code, string Preview, bool NothingToDo, str
 public sealed record PublishResult(string Repo, string? Url, bool Live, string? Version, bool Down);
 public sealed record PackageOptions(bool Supported, string? Reason, bool ApprovedOnly, string? Risk, string? Exe, IReadOnlyList<string> ExeCandidates);
 
+public sealed record ShareOptions(string Mode, string? Address, int Port, bool Tunnel, string DownloadPage);
+public sealed record ShareState(string Mode, int Port, string Code, IReadOnlyList<string> Clients);
+public sealed record ShareChanged(string Root, ShareState? Share, JobError? Error);
+public sealed record RemoteItem(string Id, string Name, string Game, string Machine, string Who);
+public sealed record RemoteChanged(string Id);
+
 public sealed record AgentItem(
     string Id, string Name, bool Detected, string Status, string Path, IReadOnlyList<string> Command, IReadOnlyList<string> EnvNames, string Snippet);
 public sealed record AgentChange(string Id, string Path, string How, string? Backup);

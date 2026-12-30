@@ -4,13 +4,13 @@ using NaHook.Studio.Core;
 
 namespace NaHook.Studio.Services;
 
-/// <summary>Asks before the window closes during a job, lets a config change finish, and stops the app-server before the app ends.</summary>
-public sealed class CloseGuard(JobsViewModel jobs, AgentsViewModel agents, NaHookProcess server)
+/// <summary>Asks before the window closes during a job or while others are connected, lets a config change finish, and stops the app-server before the app ends.</summary>
+public sealed class CloseGuard(JobsViewModel jobs, ShareViewModel share, AgentsViewModel agents, NaHookProcess server)
 {
     private Window? _window;
     private bool _closing;
 
-    /// <summary>The window wants to close while a job is running.</summary>
+    /// <summary>The window wants to close while a job is running or another computer is connected.</summary>
     public event Action? Asked;
 
     public void Watch(Window window)
@@ -26,7 +26,7 @@ public sealed class CloseGuard(JobsViewModel jobs, AgentsViewModel agents, NaHoo
     {
         args.Cancel = true;
         if (_closing) return;
-        if (jobs.AnyRunning && Asked is not null) Asked.Invoke();
+        if ((jobs.AnyRunning || share.AnyConnected) && Asked is not null) Asked.Invoke();
         else await CloseAsync();
     }
 

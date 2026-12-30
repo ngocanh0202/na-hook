@@ -1,0 +1,39 @@
+@inherits LiveComponent
+@inject RemotesViewModel Remotes
+
+<Modal Title="@T("Remote_AddTitle")" OnClose="OnClose">
+    <ChildContent>
+        <ErrorNote Problem="Remotes.Problem" />
+        <p>@T("Remote_AddIntro")</p>
+        <label for="remote-code">@T("Remote_Code")</label>
+        <input id="remote-code" type="text" autocomplete="off" spellcheck="false" placeholder="nahook1-…" @bind="_code" @bind:event="oninput" />
+        <label for="remote-who">@T("Remote_Who")</label>
+        <input id="remote-who" type="text" maxlength="60" aria-describedby="remote-who-help" @bind="_who" />
+        <p id="remote-who-help" class="muted">@T("Remote_WhoHelp")</p>
+        @if (Remotes.Adding) { <p role="status"><span class="spinner" aria-hidden="true"></span> @T("Remote_Connecting")</p> }
+    </ChildContent>
+    <Actions>
+        <button type="button" @onclick="OnClose">@T("Common_Cancel")</button>
+        <button type="button" class="primary" disabled="@(Remotes.Adding || string.IsNullOrWhiteSpace(_code))" @onclick="AddAsync">@T("Remote_Add")</button>
+    </Actions>
+</Modal>
+
+@code {
+    private string _code = "", _who = "";
+
+    /// <summary>The name used before, when a new code is entered for a known project.</summary>
+    [Parameter] public string? Who { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    protected override void OnInitialized()
+    {
+        Remotes.ClearProblem();
+        Watch(Remotes);
+        _who = Who ?? Environment.MachineName;
+    }
+
+    private async Task AddAsync()
+    {
+        if (await Remotes.AddAsync(_code, _who)) await OnClose.InvokeAsync();
+    }
+}

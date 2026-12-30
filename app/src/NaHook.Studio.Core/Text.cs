@@ -32,6 +32,9 @@ public static class AgentPrompt
 {
     /// <summary>What to paste into an AI so that it opens the right project.</summary>
     public static string For(string root) => Text.T("AgentPrompt", root);
+
+    /// <summary>The same for a project of another computer; there are no files to read here.</summary>
+    public static string ForRemote(string id) => Text.T("AgentPrompt_Remote", "remote:" + id);
 }
 
 /// <summary>An error ready to show: a Vietnamese sentence, and the original text for "Chi tiết".</summary>

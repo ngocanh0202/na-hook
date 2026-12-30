@@ -293,7 +293,7 @@ function recordIndex(indexes, key, index) {
   indexes.set(key, indexes.has(key) ? -1 : index);
 }
 
-function applyProjectTranslations(project, { entries = [], glossary, revision, file } = {}, { machineDraft = false } = {}) {
+function applyProjectTranslations(project, { entries = [], glossary, revision, file } = {}, { machineDraft = false, onChange = () => {} } = {}) {
   const filename = translationPath(project, file);
   if (!Array.isArray(entries)) throw new Error("translation entries must be an array");
   if (glossary != null && (!Array.isArray(glossary) || glossary.some(entry => typeof entry?.term !== "string" || !entry.term.trim()
@@ -321,6 +321,7 @@ function applyProjectTranslations(project, { entries = [], glossary, revision, f
         const before = JSON.stringify(data.glossary || []);
         translator.apply(data, [], glossary);
         changed = before !== JSON.stringify(data.glossary);
+        if (changed) onChange({ glossary: true, from: JSON.parse(before), to: data.glossary });
       }
     }
 
@@ -378,7 +379,8 @@ function applyProjectTranslations(project, { entries = [], glossary, revision, f
         result.rejected.push({ ...ref, errors: ["nothing to approve: the entry has no translation"] });
         continue;
       }
-      const before = JSON.stringify([row.value || "", row.status, row.review || null]);
+      const previous = { value: row.value || "", review: row.review || null };
+      const before = JSON.stringify([previous.value, row.status, previous.review]);
       const valueChanged = value !== (row.value || "");
       if (valueChanged) {
         if (machineDraft && value) row.machine_provider = "hy-mt";
@@ -393,6 +395,8 @@ function applyProjectTranslations(project, { entries = [], glossary, revision, f
       } else if (valueChanged) delete row.review;
       if (before !== JSON.stringify([row.value, row.status, row.review || null])) {
         changed = true;
+        onChange({ id: ref.id, key: row.key, from: previous.value, to: row.value,
+          ...(previous.review || row.review ? { review_from: previous.review, review_to: row.review || null } : {}) });
         if (multipart) multipart.markDirty(index);
       }
       result.applied++;
